@@ -23,6 +23,7 @@ import { mountPayments } from './payments.mjs';
 import { mountSuppliers } from './suppliers.mjs';
 import { mountClaims } from './claims.mjs';
 import { mountGateway, createSimulator, QR_MINUTES } from './gateway.mjs';
+import { mountWeekly, weekOf } from './weekly.mjs';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,8 +44,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.1.0';
-export const MIN_APP = '2.1.0';
+export const API_VERSION = '2.2.0';
+export const MIN_APP = '2.2.0';
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -436,6 +437,17 @@ export function createApp(
           [clock.now()],
         )
       ).rows[0].n;
+      // Weeks whose money waits to be handed over, and handovers the manager has not confirmed.
+      const week = (
+        await c.query(
+          `SELECT (SELECT count(*) FROM weekly_summaries WHERE cancelled_at IS NULL AND confirmed_at IS NULL)::integer AS to_confirm,
+          (SELECT count(*) FROM (SELECT DISTINCT (d-extract(dow FROM d)::integer) AS start FROM (
+              SELECT coalesce(business_date,(created_at ${BKK})::date) AS d FROM sales WHERE status='active') x
+            WHERE d>=$1::date-77 AND d<$1::date) y
+            WHERE NOT EXISTS(SELECT 1 FROM weekly_summaries w WHERE w.week_start=y.start AND w.cancelled_at IS NULL))::integer AS waiting`,
+          [weekOf(day.open)],
+        )
+      ).rows[0];
       await c.query('COMMIT');
       res.json({
         products,
@@ -445,6 +457,7 @@ export function createApp(
         holds,
         approvals,
         day,
+        week,
         gateway: { provider: gw.provider, simulated: gw.simulated === true, qr_minutes: QR_MINUTES, follow },
         serverTime: new Date().toISOString(),
       });
@@ -760,6 +773,7 @@ export function createApp(
   mountSuppliers({ ...context, drawer });
   mountClaims({ ...context, drawer });
   mountGateway(context);
+  mountWeekly({ ...context, drawer });
   app.get('/api/requests/:key', async (req, res) => {
     const key = z.uuid().parse(req.params.key);
     const row = (

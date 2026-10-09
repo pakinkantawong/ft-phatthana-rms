@@ -36,6 +36,8 @@ const records = [
   'sale_cancellation_items',
   'refunds',
   'manager_settlements',
+  'bank_deposits',
+  'weekly_summaries',
   'cash_movements',
   'daily_closes',
   'daily_close_items',

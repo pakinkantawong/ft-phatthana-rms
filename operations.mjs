@@ -564,7 +564,7 @@ export function mountOperations({
   });
 
   // ---- Cash drawer and daily close ----
-  const cashSQL = `SELECT c.id::integer AS id,c.business_date,c.type,c.amount,c.reason,c.created_at,u.name AS actor,c.reference,c.adjustment,
+  const cashSQL = `SELECT c.id::integer AS id,c.business_date,c.type,c.amount,c.reason,c.created_at,u.name AS actor,c.reference,c.adjustment,c.kind,
     c.reverses::integer AS reverses,EXISTS(SELECT 1 FROM cash_movements x WHERE x.reverses=c.id) AS reversed
     FROM cash_movements c JOIN users u ON u.id=c.actor`;
   app.get('/api/cash', async (req, res) => {
@@ -601,7 +601,7 @@ export function mountOperations({
   async function recordCash(
     c,
     req,
-    { type, amount, reason, adjustment = false, reference = '', reverses = null },
+    { type, amount, reason, adjustment = false, reference = '', reverses = null, kind = null },
   ) {
     const day = await bookingDay(c);
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended('cash:'||$1,0))", [day]);
@@ -621,8 +621,8 @@ export function mountOperations({
     if (type === 'out') await assertDrawerHolds(c, day, amount);
     const id = (
       await c.query(
-        'INSERT INTO cash_movements(business_date,type,amount,reason,actor,adjustment,reference,reverses) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
-        [day, type, amount, reason, req.user.id, adjustment, reference, reverses],
+        'INSERT INTO cash_movements(business_date,type,amount,reason,actor,adjustment,reference,reverses,kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+        [day, type, amount, reason, req.user.id, adjustment, reference, reverses, kind],
       )
     ).rows[0].id;
     await audit(c, req, `cash.${type}`, `CASH-${id}`, {
@@ -631,6 +631,7 @@ export function mountOperations({
       ...(adjustment ? { adjustment } : {}),
       ...(reference ? { reference } : {}),
       ...(reverses ? { reverses } : {}),
+      ...(kind ? { kind } : {}),
     });
     return (await c.query(`${cashSQL} WHERE c.id=$1`, [id])).rows[0];
   }
@@ -687,6 +688,7 @@ export function mountOperations({
           reason: `ยกเลิกรายการ: ${m.reason}`,
           adjustment: m.adjustment,
           reverses: id,
+          kind: m.kind,
         });
       }),
     );
@@ -1501,7 +1503,9 @@ export function mountOperations({
   });
   // The manager's own check that bills, money and stock agree. Read-only.
   app.get('/api/reconcile', manager, async (req, res) => res.json(await reconcile(pool)));
-  return { recordCash, assertDrawerHolds, drawerPays };
+  // What the drawer holds now, by the records: the figure the round being traded in works with.
+  const drawerCash = async c => (await daySummary(c, await bookingDay(c))).expected_cash;
+  return { recordCash, assertDrawerHolds, drawerPays, drawerCash };
 }
 
 // ---- Read-only check that the records agree with each other: bills with their lines, bill

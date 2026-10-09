@@ -75,6 +75,18 @@ SELECT s.code AS "รหัสผู้ขาย", s.name AS "ชื่อผู
     WHERE g.supplier_id=s.id AND x.cancelled_at IS NULL) AS "หักบิลจากเคลม (บาท)"
 FROM suppliers s ORDER BY s.code;
 
+-- The week's handover of money to the manager, with what became of it.
+CREATE VIEW report."ส่งมอบเงินรายสัปดาห์" AS
+SELECT 'WK-'||lpad(w.number::text,5,'0') AS "เลขที่ส่งมอบ", w.week_start AS "สัปดาห์เริ่ม (อาทิตย์)", w.week_end AS "สิ้นสุด (เสาร์)",
+  (w.total_sales/100.0)::numeric(12,2) AS "ยอดขาย (บาท)", (w.total_cost/100.0)::numeric(12,2) AS "ต้นทุนขาย (บาท)", (w.gross_profit/100.0)::numeric(12,2) AS "กำไรขั้นต้น (บาท)",
+  (w.drawer_cash/100.0)::numeric(12,2) AS "เงินในลิ้นชักตอนส่งมอบ (บาท)", (w.expected_handover/100.0)::numeric(12,2) AS "ควรส่งมอบ (บาท)",
+  (w.handed_amount/100.0)::numeric(12,2) AS "ส่งมอบจริง (บาท)", w.receiver_name AS "ผู้รับเงิน", h.name AS "ผู้ส่งมอบ",
+  to_char(w.handed_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาส่งมอบ", k.name AS "ผู้จัดการที่ยืนยัน",
+  ((SELECT coalesce(sum(m.amount),0) FROM manager_settlements m WHERE m.weekly_summary_id=w.id)/100.0)::numeric(12,2) AS "หักชดเชยผู้จัดการ (บาท)",
+  ((SELECT coalesce(sum(d.amount),0) FROM bank_deposits d WHERE d.weekly_summary_id=w.id AND d.cancelled_at IS NULL)/100.0)::numeric(12,2) AS "นำฝากแล้ว (บาท)",
+  CASE WHEN w.cancelled_at IS NOT NULL THEN 'ยกเลิกแล้ว' WHEN w.confirmed_at IS NOT NULL THEN 'ผู้จัดการยืนยันแล้ว' ELSE 'รอผู้จัดการยืนยัน' END AS "สถานะ"
+FROM weekly_summaries w JOIN users h ON h.id=w.handed_by LEFT JOIN users k ON k.id=w.confirmed_by ORDER BY w.week_start DESC, w.number DESC;
+
 -- Payments asked of the payment gateway (QR), with where each stands.
 CREATE VIEW report."ชำระผ่าน QR" AS
 SELECT g.internal_ref AS "เลขอ้างอิง", to_char(g.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาสร้าง", u.name AS "ผู้สร้าง",
@@ -170,7 +182,18 @@ SELECT key AS "ID", user_id AS "CreatedBy", key AS "RequestKey", fingerprint AS 
 CREATE VIEW se02."CashMovement" AS
 SELECT id AS "ID", business_date AS "BusinessDate", actor AS "CreatedBy", type AS "MovementType", amount AS "Amount",
   reason AS "Reason", created_at AS "MovementDateTime", reference AS "ReferenceDoc", adjustment AS "IsAdjustment",
-  reverses AS "ReversesMovement_ID" FROM cash_movements;
+  reverses AS "ReversesMovement_ID", kind AS "MovementKind",
+  (SELECT w.id FROM weekly_summaries w WHERE 'WK-'||lpad(w.number::text,5,'0')=cash_movements.reference) AS "WeeklySummary_ID" FROM cash_movements;
+-- ERD 1 of SE02 v.3. A week whose money has not been handed over yet has no row here.
+CREATE VIEW se02."WeeklySummary" AS
+SELECT id AS "ID", handed_by AS "HandedBy", confirmed_by AS "ConfirmedBy", week_start AS "WeekStartDate", week_end AS "WeekEndDate",
+  total_sales AS "TotalSales", total_cost AS "TotalCost", gross_profit AS "GrossProfit", expected_handover AS "ExpectedHandover",
+  handed_amount AS "HandedAmount", receiver_name AS "ReceiverName", handed_at AS "HandoverDateTime",
+  CASE WHEN cancelled_at IS NOT NULL THEN 'CANCELLED' WHEN confirmed_at IS NOT NULL THEN 'CONFIRMED' ELSE 'HANDED' END AS "Status",
+  confirmed_at AS "ConfirmedDateTime", 'WK-'||lpad(number::text,5,'0') AS "HandoverNo" FROM weekly_summaries;
+CREATE VIEW se02."BankDeposit" AS
+SELECT id AS "ID", weekly_summary_id AS "WeeklySummary_ID", recorded_by AS "RecordedBy", amount AS "Amount", deposited_on AS "DepositDate",
+  nullif(reference_no,'') AS "ReferenceNo", evidence_id AS "EvidenceRef", cancelled_at AS "CancelledDateTime" FROM bank_deposits;
 -- ERD 1 of SE02 v.3. A day that nobody has counted yet has no row here: it is AUTO_CLOSED by rule.
 CREATE VIEW se02."DailyClose" AS
 SELECT id AS "ID", actor AS "CountedBy", confirmed_by AS "ConfirmedBy", business_date AS "BusinessDate",
@@ -220,7 +243,8 @@ CREATE VIEW se02."RefundRecord" AS
 SELECT id AS "ID", cancellation_id AS "SaleCancellation_ID", payment_record_id AS "PaymentRecord_ID", actor AS "RefundedBy",
   amount AS "Amount", paid_from AS "FundSource", evidence_id AS "EvidenceRef", created_at AS "RefundedDateTime", reason AS "RefundReason" FROM refunds;
 CREATE VIEW se02."ManagerSettlement" AS
-SELECT id AS "ID", refund_id AS "Refund_ID", actor AS "RecordedBy", amount AS "Amount", business_date AS "SettledDate", note AS "Note" FROM manager_settlements;
+SELECT id AS "ID", refund_id AS "Refund_ID", actor AS "RecordedBy", amount AS "Amount", business_date AS "SettledDate", note AS "Note",
+  upper(paid_from) AS "Source", weekly_summary_id AS "WeeklySummary_ID" FROM manager_settlements;
 
 -- ERD 4
 CREATE VIEW se02."LegacyReceipt" AS

@@ -17,6 +17,7 @@
 !suppliers.mjs
 !claims.mjs
 !gateway.mjs
+!weekly.mjs
 !migrations/
 !migrations/*.sql
 !views/
