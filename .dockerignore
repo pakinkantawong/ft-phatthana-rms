@@ -12,6 +12,7 @@
 !migration-runner.mjs
 !catalog.mjs
 !operations.mjs
+!exchanges.mjs
 !labels.mjs
 !assets/
 !assets/fonts/
