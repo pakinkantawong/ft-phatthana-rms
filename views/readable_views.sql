@@ -61,7 +61,7 @@ SELECT 'GR-'||lpad(g.number::text,5,'0') AS "เลขที่ใบรับ",
   s.name AS "ผู้ขาย", g.supplier_invoice_no AS "เลขที่บิลผู้ขาย", p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์", i.product_id AS "รหัสสินค้า",
   CASE i.location WHEN 'box' THEN 'กล่อง' ELSE 'เชลฟ์' END AS "เก็บที่", i.quantity AS "จำนวน",
   (i.unit_cost/100.0)::numeric(12,2) AS "ราคาซื้อต่อชิ้น (บาท)", (i.unit_cost*i.quantity/100.0)::numeric(12,2) AS "รวม (บาท)",
-  (g.total_cost/100.0)::numeric(12,2) AS "ยอดทั้งใบ (บาท)", CASE WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<=0 THEN 'ยังไม่จ่าย' WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<g.total_cost THEN 'จ่ายบางส่วน' ELSE 'จ่ายครบ' END AS "การจ่ายเงิน",
+  (g.total_cost/100.0)::numeric(12,2) AS "ยอดทั้งใบ (บาท)", CASE WHEN ((SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)+(SELECT coalesce(sum(x.amount),0) FROM claim_settlements x WHERE x.deduct_receipt_id=g.id AND x.cancelled_at IS NULL))<=0 THEN 'ยังไม่จ่าย' WHEN ((SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)+(SELECT coalesce(sum(x.amount),0) FROM claim_settlements x WHERE x.deduct_receipt_id=g.id AND x.cancelled_at IS NULL))<g.total_cost THEN 'จ่ายบางส่วน' ELSE 'จ่ายครบ' END AS "การจ่ายเงิน",
   CASE WHEN g.cancelled_at IS NULL THEN 'ปกติ' ELSE 'ยกเลิกแล้ว' END AS "สถานะ"
 FROM goods_receipt_items i JOIN goods_receipts g ON g.id=i.receipt_id LEFT JOIN suppliers s ON s.id=g.supplier_id
 JOIN products p ON p.id=i.product_id JOIN users u ON u.id=g.received_by ORDER BY g.number DESC, i.product_id;
@@ -70,8 +70,37 @@ CREATE VIEW report."ผู้ขาย" AS
 SELECT s.code AS "รหัสผู้ขาย", s.name AS "ชื่อผู้ขาย", s.contact_name AS "ผู้ติดต่อ", s.phone AS "โทรศัพท์", s.address AS "ที่อยู่",
   CASE WHEN s.active THEN 'ใช้งาน' ELSE 'ปิดใช้งาน' END AS "สถานะ",
   (SELECT (coalesce(sum(g.total_cost),0)/100.0)::numeric(12,2) FROM goods_receipts g WHERE g.supplier_id=s.id AND g.cancelled_at IS NULL) AS "ยอดรับสินค้า (บาท)",
-  (SELECT (coalesce(sum(x.amount),0)/100.0)::numeric(12,2) FROM supplier_payments x WHERE x.supplier_id=s.id AND x.cancelled_at IS NULL) AS "จ่ายแล้ว (บาท)"
+  (SELECT (coalesce(sum(x.amount),0)/100.0)::numeric(12,2) FROM supplier_payments x WHERE x.supplier_id=s.id AND x.cancelled_at IS NULL) AS "จ่ายแล้ว (บาท)",
+  (SELECT (coalesce(sum(x.amount),0)/100.0)::numeric(12,2) FROM claim_settlements x JOIN goods_receipts g ON g.id=x.deduct_receipt_id
+    WHERE g.supplier_id=s.id AND x.cancelled_at IS NULL) AS "หักบิลจากเคลม (บาท)"
 FROM suppliers s ORDER BY s.code;
+
+-- Payments asked of the payment gateway (QR), with where each stands.
+CREATE VIEW report."ชำระผ่าน QR" AS
+SELECT g.internal_ref AS "เลขอ้างอิง", to_char(g.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาสร้าง", u.name AS "ผู้สร้าง",
+  (g.amount/100.0)::numeric(12,2) AS "ยอดที่ต้องรับ (บาท)",
+  CASE g.status WHEN 'PENDING' THEN 'รอชำระ' WHEN 'SUCCEEDED' THEN 'ชำระสำเร็จ' WHEN 'FAILED' THEN 'ชำระไม่สำเร็จ' WHEN 'EXPIRED' THEN 'หมดอายุ'
+    WHEN 'CANCELLED' THEN 'ยกเลิก' ELSE 'ยังไม่ทราบผล' END AS "สถานะการชำระ",
+  to_char(g.paid_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "ชำระเมื่อ",
+  (SELECT 'FT-'||lpad(s.number::text,5,'0') FROM sales s WHERE s.id=g.sale_id) AS "บิล",
+  (coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=g.payment_record_id AND a.account='unallocated'),0)/100.0)::numeric(12,2) AS "เงินที่ยังไม่ได้ออกบิลหรือคืน (บาท)",
+  g.provider AS "ผู้ให้บริการ"
+FROM gateway_payments g JOIN users u ON u.id=g.created_by ORDER BY g.number DESC;
+
+-- Claims sent to suppliers, one line per item, with where the claim stands.
+CREATE VIEW report."เคลมผู้ขาย" AS
+SELECT 'CL-'||lpad(k.number::text,5,'0') AS "เลขที่เคลม", to_char(k.requested_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาขอเคลม",
+  s.name AS "ผู้ขาย", 'GR-'||lpad(g.number::text,5,'0') AS "บิลซื้อเดิม (ใบรับ)", k.reason AS "เหตุผล",
+  p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์", i.product_id AS "รหัสสินค้า",
+  CASE i.location WHEN 'box' THEN 'กล่อง' ELSE 'เชลฟ์' END AS "หยิบจาก", i.quantity AS "จำนวน",
+  (i.unit_cost/100.0)::numeric(12,2) AS "ราคาซื้อต่อชิ้น (บาท)", (k.total_cost/100.0)::numeric(12,2) AS "มูลค่าเคลมทั้งใบ (บาท)",
+  ((SELECT coalesce(sum(x.amount),0) FROM claim_settlements x WHERE x.claim_id=k.id AND x.cancelled_at IS NULL)/100.0)::numeric(12,2) AS "ได้คืนแล้ว (บาท)",
+  CASE k.status WHEN 'REQUESTED' THEN 'รออนุมัติ' WHEN 'APPROVED' THEN 'อนุมัติแล้ว รอส่งคืน' WHEN 'REJECTED' THEN 'ไม่อนุมัติ'
+    WHEN 'SHIPPED' THEN 'ส่งคืนแล้ว รอผลเคลม' ELSE 'ปิดเคลมแล้ว' END AS "สถานะ",
+  r.name AS "ผู้ขอ", d.name AS "ผู้ตัดสิน"
+FROM supplier_claim_items i JOIN supplier_claims k ON k.id=i.claim_id JOIN suppliers s ON s.id=k.supplier_id
+JOIN goods_receipts g ON g.id=k.receipt_id JOIN products p ON p.id=i.product_id JOIN users r ON r.id=k.requested_by
+LEFT JOIN users d ON d.id=k.decided_by ORDER BY k.number DESC, i.product_id;
 
 CREATE VIEW report."จ่ายเงินผู้ขาย" AS
 SELECT 'SP-'||lpad(x.number::text,5,'0') AS "เลขที่จ่าย", to_char(x.paid_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาจ่าย",
@@ -133,7 +162,8 @@ SELECT * FROM (VALUES ('staff','พนักงาน','ขาย รับส�
 CREATE VIEW se02."User" AS
 SELECT id AS "ID", role AS "Role_ID", username AS "Username", name AS "FullName", active AS "IsActive" FROM users;
 CREATE VIEW se02."AuditLog" AS
-SELECT id AS "ID", actor AS "User_ID", action AS "ActionType", reference AS "ReferenceNo", created_at AS "ActionDateTime", details AS "Details" FROM audit_logs;
+SELECT id AS "ID", actor AS "User_ID", action AS "ActionType", reference AS "ReferenceNo", created_at AS "ActionDateTime",
+  actor_type AS "ActorType", source_event AS "SourceEventRef", details AS "Details" FROM audit_logs;
 CREATE VIEW se02."RequestLog" AS
 SELECT key AS "ID", user_id AS "CreatedBy", key AS "RequestKey", fingerprint AS "RequestHash",
   'completed'::text AS "Status", response->>'id' AS "ResultRef", created_at AS "CreatedDateTime" FROM requests;
@@ -171,8 +201,18 @@ CREATE VIEW se02."PaymentAttempt" AS
 SELECT a.id AS "ID", s.id AS "Sale_ID", a.actor AS "CreatedBy", a.request_key AS "RequestKey", a.created_at AS "CreatedDateTime"
 FROM payment_attempts a LEFT JOIN payment_records r ON r.attempt_id=a.id LEFT JOIN sales s ON s.payment_record_id=r.id;
 CREATE VIEW se02."PaymentRecord" AS
-SELECT id AS "ID", attempt_id AS "PaymentAttempt_ID", method AS "Channel", amount AS "Amount", evidence_id AS "EvidenceRef", created_at AS "ReceivedDateTime",
-  coalesce(business_date,(created_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate" FROM payment_records;
+SELECT r.id AS "ID", r.attempt_id AS "PaymentAttempt_ID", (SELECT g.id FROM gateway_payments g WHERE g.payment_record_id=r.id) AS "GatewayPayment_ID",
+  CASE WHEN r.source='gateway' THEN 'GATEWAY_QR' WHEN r.method='เงินสด' THEN 'CASH' ELSE 'TRANSFER' END AS "Channel",
+  r.amount AS "Amount", r.evidence_id AS "EvidenceRef", r.created_at AS "ReceivedDateTime",
+  coalesce(r.business_date,(r.created_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate" FROM payment_records r;
+CREATE VIEW se02."GatewayPayment" AS
+SELECT id AS "ID", payment_record_id AS "PaymentRecord_ID", sale_id AS "Sale_ID", created_by AS "CreatedBy", provider AS "Provider",
+  internal_ref AS "InternalRef", provider_ref AS "ProviderRef", amount AS "RequestedAmount", currency AS "Currency", qr_payload AS "QrPayload",
+  status AS "Status", created_at AS "CreatedDateTime", expires_at AS "ExpiresDateTime", paid_at AS "PaidDateTime",
+  last_checked_at AS "LastCheckedDateTime", closed_at AS "ClosedDateTime" FROM gateway_payments;
+CREATE VIEW se02."PaymentEvent" AS
+SELECT id AS "ID", gateway_payment_id AS "GatewayPayment_ID", provider_event_id AS "ProviderEventId", source||':'||event_type AS "EventType",
+  received_at AS "ReceivedDateTime", verification AS "VerificationResult", processing AS "ProcessingStatus" FROM payment_events;
 CREATE VIEW se02."PaymentAllocation" AS
 SELECT id AS "ID", payment_id AS "PaymentRecord_ID", sale_id AS "Sale_ID", refund_id AS "Refund_ID",
   upper(account) AS "AllocationType", amount AS "Amount", created_at AS "CreatedDateTime" FROM payment_allocations;
@@ -224,7 +264,7 @@ SELECT id AS "ID", product_id AS "SKU_ID", location AS "Location_ID", actor AS "
 CREATE VIEW se02."GoodsReceipt" AS
 SELECT g.id AS "ID", g.supplier_id AS "Supplier_ID", g.received_by AS "ReceivedBy", 'GR-'||lpad(g.number::text,5,'0') AS "ReceiptNo",
   g.supplier_invoice_no AS "SupplierInvoiceNo", g.received_at AS "ReceivedDate", g.total_cost AS "TotalCost",
-  CASE WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<=0 THEN 'UNPAID' WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<g.total_cost THEN 'PARTIAL' ELSE 'PAID' END AS "PaymentStatus", g.request_key AS "RequestKey",
+  CASE WHEN ((SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)+(SELECT coalesce(sum(x.amount),0) FROM claim_settlements x WHERE x.deduct_receipt_id=g.id AND x.cancelled_at IS NULL))<=0 THEN 'UNPAID' WHEN ((SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)+(SELECT coalesce(sum(x.amount),0) FROM claim_settlements x WHERE x.deduct_receipt_id=g.id AND x.cancelled_at IS NULL))<g.total_cost THEN 'PARTIAL' ELSE 'PAID' END AS "PaymentStatus", g.request_key AS "RequestKey",
   coalesce(g.business_date,(g.received_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate",
   g.cancelled_at AS "CancelledDateTime", g.cancelled_by AS "CancelledBy", g.cancel_reason AS "CancelReason" FROM goods_receipts g;
 CREATE VIEW se02."ReceiptItem" AS
@@ -270,3 +310,18 @@ SELECT b.id AS "ID", b.batch_id AS "ReconciliationBatch_ID", b.sale_id AS "Sale_
 CREATE VIEW se02."EmergencyBillItem" AS
 SELECT i.bill_id AS "EmergencyBill_ID", i.product_id AS "SKU_ID", b.location AS "Location_ID", i.quantity AS "Quantity", i.price AS "UnitPrice"
 FROM emergency_bill_items i JOIN emergency_bills b ON b.id=i.bill_id;
+
+-- ERD 8 of SE02 v.3: claims sent to suppliers
+CREATE VIEW se02."SupplierClaim" AS
+SELECT id AS "ID", supplier_id AS "Supplier_ID", receipt_id AS "GoodsReceipt_ID", requested_by AS "RequestedBy", decided_by AS "ApprovedBy",
+  'CL-'||lpad(number::text,5,'0') AS "ClaimNo", reason AS "Reason", status AS "Status", requested_at AS "RequestedDateTime",
+  CASE WHEN status<>'REJECTED' THEN decided_at END AS "ApprovedDateTime", shipped_at AS "ShippedDateTime", closed_at AS "ClosedDateTime",
+  total_cost AS "TotalCost", decision_reason AS "RejectReason" FROM supplier_claims;
+CREATE VIEW se02."SupplierClaimItem" AS
+SELECT i.claim_id AS "SupplierClaim_ID", k.receipt_id AS "GoodsReceipt_ID", i.product_id AS "SKU_ID", i.location AS "Location_ID",
+  i.quantity AS "Quantity", i.unit_cost AS "UnitCost", nullif(i.reason,'') AS "Reason"
+FROM supplier_claim_items i JOIN supplier_claims k ON k.id=i.claim_id;
+CREATE VIEW se02."ClaimSettlement" AS
+SELECT id AS "ID", claim_id AS "SupplierClaim_ID", recorded_by AS "RecordedBy", type AS "SettlementType", amount AS "Amount",
+  settled_on AS "SettledDate", nullif(ref_doc_no,'') AS "RefDocNo", evidence_id AS "EvidenceRef",
+  deduct_receipt_id AS "DeductedReceipt_ID", channel AS "Channel", cancelled_at AS "CancelledDateTime" FROM claim_settlements;

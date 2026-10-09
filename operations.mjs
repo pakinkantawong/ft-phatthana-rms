@@ -1167,6 +1167,17 @@ export function mountOperations({
           ).rowCount
         )
           throw new ApiError(409, `ใบรับ ${g.doc} มีการจ่ายเงินผู้ขายแล้ว ยกเลิกรายการจ่ายเงินก่อน`);
+        // Goods of this receipt in a claim, or a claim's amount taken off this bill, rest on it.
+        if (
+          (
+            await c.query(
+              `SELECT 1 FROM supplier_claims WHERE receipt_id=$1 AND status<>'REJECTED'
+              UNION ALL SELECT 1 FROM claim_settlements WHERE deduct_receipt_id=$1 AND cancelled_at IS NULL`,
+              [id],
+            )
+          ).rowCount
+        )
+          throw new ApiError(409, `ใบรับ ${g.doc} มีรายการเคลมผู้ขายอ้างถึงอยู่ ยกเลิกใบรับไม่ได้`);
         const items = (
           await c.query(
             'SELECT product_id,location,quantity FROM goods_receipt_items WHERE receipt_id=$1 ORDER BY product_id,location',
@@ -1408,7 +1419,8 @@ export function mountOperations({
       await pool.query(
         `SELECT *,date::text AS at FROM (
       SELECT m.id,m.created_at AS date,'stock' AS kind,m.type AS action,m.reference,jsonb_build_object('sku',m.product_id,'qty',m.quantity,'location',m.location) AS details,u.name AS actor FROM movements m JOIN users u ON u.id=m.actor
-      UNION ALL SELECT a.id,a.created_at,'audit',a.action,a.reference,a.details,u.name FROM audit_logs a JOIN users u ON u.id=a.actor) x
+      UNION ALL SELECT a.id,a.created_at,'audit',a.action,a.reference,a.details,
+        CASE a.actor_type WHEN 'GATEWAY' THEN 'Payment Gateway' WHEN 'SYSTEM' THEN 'ระบบ' ELSE u.name END FROM audit_logs a JOIN users u ON u.id=a.actor) x
       WHERE $1::timestamptz IS NULL OR (date,kind,id)<($1::timestamptz,$2::text,$3::bigint) ORDER BY date DESC,kind DESC,id DESC LIMIT $4`,
         [...cursor, q.limit + 1],
       )
@@ -1417,7 +1429,9 @@ export function mountOperations({
       last = page.at(-1);
     res.json({ rows: page, next: rows.length > q.limit ? `${last.at}|${last.kind}|${last.id}` : null });
   });
-  // ---- Sales over a period, for planning what to order: each day's bills and the best sellers.
+  // ---- Sales over a period (FR-31): each day's bills and what the goods sold that day had cost,
+  // and the best sellers. The pages add the days up into weeks, months and a year, so every
+  // figure belongs to the day its bill belongs to: a week across the end of a month is split.
   app.get('/api/reports/sales', manager, async (req, res) => {
     const q = z.object({ from: date, to: date }).strict().parse(req.query);
     const span = (Date.parse(q.to) - Date.parse(q.from)) / 86400000;
@@ -1429,10 +1443,13 @@ export function mountOperations({
       const days = (
         await c.query(
           `SELECT d::date::text AS date,coalesce(x.bills,0)::integer AS bills,coalesce(x.total,0)::integer AS total,
-        coalesce(x.cash,0)::integer AS cash,coalesce(x.promptpay,0)::integer AS promptpay
+        coalesce(x.cash,0)::integer AS cash,coalesce(x.promptpay,0)::integer AS promptpay,
+        coalesce(k.cost,0)::integer AS cost,coalesce(k.costed,0)::integer AS costed
         FROM generate_series($1::date,$2::date,interval '1 day') d LEFT JOIN (
           SELECT ${day} AS day,count(*) AS bills,sum(s.total) AS total,sum(s.total) FILTER (WHERE s.method='เงินสด') AS cash,sum(s.total) FILTER (WHERE s.method='พร้อมเพย์') AS promptpay
-          FROM sales s WHERE s.status='active' AND ${day} BETWEEN $1 AND $2 GROUP BY 1) x ON x.day=d::date ORDER BY 1`,
+          FROM sales s WHERE s.status='active' AND ${day} BETWEEN $1 AND $2 GROUP BY 1) x ON x.day=d::date LEFT JOIN (
+          SELECT ${day} AS day,sum(i.unit_cost::bigint*i.quantity) AS cost,sum(i.net) AS costed
+          FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE s.status='active' AND i.unit_cost IS NOT NULL AND ${day} BETWEEN $1 AND $2 GROUP BY 1) k ON k.day=d::date ORDER BY 1`,
           [q.from, q.to],
         )
       ).rows;

@@ -34,11 +34,13 @@ const payDoc = n => `SP-${String(n).padStart(5, '0')}`;
 /** Where a receipt stands, from its cost and what has been paid for it (ERD: PaymentStatus). */
 export const paymentStatus = (cost, paid) => (paid <= 0 ? 'UNPAID' : paid < cost ? 'PARTIAL' : 'PAID');
 
-// A receipt with what it cost and what has been paid for it. Cancelled payments count for nothing.
+// A receipt with what it cost, what has been paid for it, and what the supplier took off its bill
+// for a claim (claims.mjs). Cancelled payments and cancelled claim results count for nothing.
 export const receiptSQL = `SELECT g.id,'GR-'||lpad(g.number::text,5,'0') AS number,g.supplier_id,g.supplier_invoice_no,g.received_at,
   g.total_cost::integer AS total_cost,g.cancelled_at IS NOT NULL AS cancelled,u.name AS actor,
   (SELECT coalesce(sum(i.quantity),0)::integer FROM goods_receipt_items i WHERE i.receipt_id=g.id) AS pieces,
-  (SELECT coalesce(sum(p.amount),0)::integer FROM supplier_payments p WHERE p.receipt_id=g.id AND p.cancelled_at IS NULL) AS paid
+  (SELECT coalesce(sum(p.amount),0)::integer FROM supplier_payments p WHERE p.receipt_id=g.id AND p.cancelled_at IS NULL) AS paid,
+  (SELECT coalesce(sum(x.amount),0)::integer FROM claim_settlements x WHERE x.deduct_receipt_id=g.id AND x.cancelled_at IS NULL) AS deducted
   FROM goods_receipts g JOIN users u ON u.id=g.received_by`;
 
 export function mountSuppliers({ app, pool, manager, mutate, ApiError, bookingDay, drawer }) {
@@ -49,18 +51,23 @@ export function mountSuppliers({ app, pool, manager, mutate, ApiError, bookingDa
       reference,
       JSON.stringify(details),
     ]);
+  // An amount taken off the bill for a claim settles the receipt like money paid.
   const withStatus = r => ({
     ...r,
-    status: paymentStatus(r.total_cost, r.paid),
-    unpaid: r.total_cost - r.paid,
+    status: paymentStatus(r.total_cost, r.paid + r.deducted),
+    unpaid: r.total_cost - r.paid - r.deducted,
   });
-  // What the shop still owes each supplier: receipts that stand, less the payments that stand.
+  // What the shop still owes each supplier: receipts that stand, less the payments that stand
+  // and less what claims took off the bills.
   const listSQL = `SELECT s.id,s.code,s.name,s.contact_name,s.phone,s.address,s.active,s.version,
     (SELECT count(*)::integer FROM goods_receipts g WHERE g.supplier_id=s.id AND g.cancelled_at IS NULL) AS receipts,
     (SELECT coalesce(sum(g.total_cost),0)::integer FROM goods_receipts g WHERE g.supplier_id=s.id AND g.cancelled_at IS NULL) AS received,
-    (SELECT coalesce(sum(p.amount),0)::integer FROM supplier_payments p WHERE p.supplier_id=s.id AND p.cancelled_at IS NULL) AS paid
+    (SELECT coalesce(sum(p.amount),0)::integer FROM supplier_payments p WHERE p.supplier_id=s.id AND p.cancelled_at IS NULL) AS paid,
+    (SELECT coalesce(sum(x.amount),0)::integer FROM claim_settlements x JOIN goods_receipts g ON g.id=x.deduct_receipt_id
+      WHERE g.supplier_id=s.id AND x.cancelled_at IS NULL) AS deducted,
+    (SELECT count(*)::integer FROM supplier_claims k WHERE k.supplier_id=s.id AND k.status IN ('REQUESTED','APPROVED','SHIPPED')) AS open_claims
     FROM suppliers s`;
-  const owed = s => ({ ...s, unpaid: s.received - s.paid });
+  const owed = s => ({ ...s, unpaid: s.received - s.paid - s.deducted });
   app.get('/api/suppliers', async (req, res) =>
     res.json({ rows: (await pool.query(`${listSQL} ORDER BY s.active DESC,s.code`)).rows.map(owed) }),
   );
@@ -148,10 +155,11 @@ export function mountSuppliers({ app, pool, manager, mutate, ApiError, bookingDa
         if (!g) throw new ApiError(404, 'ไม่พบใบรับสินค้า');
         if (g.cancelled) throw new ApiError(409, `ใบรับ ${g.number} ยกเลิกแล้ว จ่ายเงินไม่ได้`);
         if (!g.supplier_id) throw new ApiError(409, `ใบรับ ${g.number} ไม่ได้ระบุผู้ขาย`);
-        if (b.amount > g.total_cost - g.paid)
+        const owing = g.total_cost - g.paid - g.deducted;
+        if (b.amount > owing)
           throw new ApiError(
             409,
-            `ใบรับ ${g.number} ค้างจ่าย ${((g.total_cost - g.paid) / 100).toFixed(2)} บาท จ่ายเกินนั้นไม่ได้`,
+            `ใบรับ ${g.number} ค้างจ่าย ${(owing / 100).toFixed(2)} บาท จ่ายเกินนั้นไม่ได้`,
           );
         if (
           b.evidence_id &&
@@ -205,8 +213,8 @@ export function mountSuppliers({ app, pool, manager, mutate, ApiError, bookingDa
           amount: b.amount,
           channel: b.channel,
           paid,
-          unpaid: g.total_cost - paid,
-          status: paymentStatus(g.total_cost, paid),
+          unpaid: g.total_cost - paid - g.deducted,
+          status: paymentStatus(g.total_cost, paid + g.deducted),
         };
       }),
     );

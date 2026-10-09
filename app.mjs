@@ -15,11 +15,14 @@
 //   POST /api/stock/receipts
 //   POST /api/stock/transfers
 //   GET  /api/requests/:key
+//   POST /gateway/webhook      (handled in gateway.mjs)
 import { cleanUsername, mountCatalog } from './catalog.mjs';
 import { mountOperations } from './operations.mjs';
 import { mountEmergency } from './emergency.mjs';
 import { mountPayments } from './payments.mjs';
 import { mountSuppliers } from './suppliers.mjs';
+import { mountClaims } from './claims.mjs';
+import { mountGateway, createSimulator, QR_MINUTES } from './gateway.mjs';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.0.0';
-export const MIN_APP = '2.0.0';
+export const API_VERSION = '2.1.0';
+export const MIN_APP = '2.1.0';
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -162,7 +165,10 @@ export async function insertSale(
     if (received !== total)
       throw new ApiError(400, 'เมื่อใช้เงินรับเดิม ยอดรับต้องตรงยอดบิลและไม่รับเงินซ้ำ');
     const p = (await c.query('SELECT * FROM payment_records WHERE id=$1 FOR UPDATE', [paymentId])).rows[0];
-    if (!p || (!paymentManager && p.actor !== actor)) throw new ApiError(404, 'ไม่พบเงินรับ');
+    // Money the gateway confirmed went to the shop's account, not through one cashier's hands:
+    // anyone at the till may make its bill.
+    if (!p || (!paymentManager && p.actor !== actor && p.source !== 'gateway'))
+      throw new ApiError(404, 'ไม่พบเงินรับ');
     const available = Number(
       (
         await c.query(
@@ -224,8 +230,17 @@ export async function insertSale(
 // the shelf count is what the customer can be handed. `sellFromBox` restores the older, wider
 // behaviour and exists for the tests of the stock engine; production never sets it.
 export const SHELF_ONLY = 'ขายได้จากเชลฟ์เท่านั้น ถ้าของอยู่ในกล่อง ให้ย้ายมาเชลฟ์ก่อนขาย';
+// A QR payment is confirmed by the payment gateway, never by the cashier's own word (SE02 v.3
+// FR-12). `manualQr` restores the older tick and exists for the tests of the payment ledger;
+// production never sets it.
+export const QR_ONLY = 'รับชำระผ่าน QR ต้องสร้างรายการชำระ แล้วรอผลยืนยันจาก Payment Gateway';
 // `webDir` is the folder of the built web pages (flutter build web); without it only the API is served.
-export function createApp(pool, secret, { sellFromBox = false, webDir = null, https = true } = {}) {
+// `gateway` is the payment gateway to talk to; without one the simulator stands in for it.
+export function createApp(
+  pool,
+  secret,
+  { sellFromBox = false, webDir = null, https = true, manualQr = false, gateway = null } = {},
+) {
   if (!secret || secret.length < 32) throw Error('JWT_SECRET must contain at least 32 characters');
   const app = express();
   const sockets = new Set();
@@ -256,6 +271,25 @@ export function createApp(pool, secret, { sellFromBox = false, webDir = null, ht
         },
       },
     }),
+  );
+  // The gateway's notification is checked against its raw bytes, so it is read before any JSON
+  // parsing. Nobody signs in to send it: it is believed only if its signature is right.
+  const gw =
+    gateway ?? createSimulator(pool, { now: () => clock.now(), secret: process.env.GATEWAY_WEBHOOK_SECRET });
+  const hook = {};
+  const broadcast = () => {
+    for (const socket of sockets)
+      if (socket.readyState === WebSocket.OPEN && socket.user)
+        socket.send(JSON.stringify({ type: 'stock.changed' }));
+  };
+  app.post(
+    '/gateway/webhook',
+    rateLimit({ windowMs: 60000, limit: 300, standardHeaders: true, legacyHeaders: false }),
+    express.raw({ type: () => true, limit: '64kb' }),
+    async (req, res) => {
+      const answer = await hook.receive(req.body, req.headers['x-gateway-signature']);
+      res.status(answer.status).json(answer.body);
+    },
   );
   app.use(express.json({ limit: '128kb' }));
   app.get('/health', async (req, res) => {
@@ -389,11 +423,19 @@ export function createApp(pool, secret, { sellFromBox = false, webDir = null, ht
         req.user.role === 'manager'
           ? (
               await c.query(
-                `SELECT (SELECT count(*) FROM exchanges WHERE status='pending')::integer AS exchanges,(SELECT count(*) FROM stock_counts WHERE status='submitted')::integer AS counts,(SELECT count(*) FROM emergency_batches WHERE status='submitted')::integer AS emergency`,
+                `SELECT (SELECT count(*) FROM exchanges WHERE status='pending')::integer AS exchanges,(SELECT count(*) FROM stock_counts WHERE status='submitted')::integer AS counts,(SELECT count(*) FROM emergency_batches WHERE status='submitted')::integer AS emergency,(SELECT count(*) FROM supplier_claims WHERE status='REQUESTED')::integer AS claims`,
               )
             ).rows[0]
           : null;
       const day = await currentDay();
+      // QR payments somebody still has to look at: a result not known, or money with no bill yet.
+      const follow = (
+        await c.query(
+          `SELECT count(*)::integer AS n FROM gateway_payments g WHERE g.status='UNKNOWN' OR (g.status='PENDING' AND g.expires_at<=$1)
+          OR (g.status='SUCCEEDED' AND coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=g.payment_record_id AND a.account='unallocated'),0)>0)`,
+          [clock.now()],
+        )
+      ).rows[0].n;
       await c.query('COMMIT');
       res.json({
         products,
@@ -403,6 +445,7 @@ export function createApp(pool, secret, { sellFromBox = false, webDir = null, ht
         holds,
         approvals,
         day,
+        gateway: { provider: gw.provider, simulated: gw.simulated === true, qr_minutes: QR_MINUTES, follow },
         serverTime: new Date().toISOString(),
       });
     } catch (e) {
@@ -465,18 +508,19 @@ export function createApp(pool, secret, { sellFromBox = false, webDir = null, ht
     } finally {
       c.release();
     }
-    if (!replay)
-      for (const socket of sockets)
-        if (socket.readyState === WebSocket.OPEN && socket.user)
-          socket.send(JSON.stringify({ type: 'stock.changed' }));
+    if (!replay) broadcast();
     return response;
   }
   app.post('/api/sales', async (req, res) => {
     const body = saleSchema.parse(req.body);
     const entries = Object.entries(body.cart).sort(([a], [b]) => a.localeCompare(b));
     if (!entries.length || entries.length > 100) throw new ApiError(400, 'เลือกสินค้า 1–100 รายการ');
-    if (body.method === 'พร้อมเพย์' && !body.confirmed)
-      throw new ApiError(400, 'ติ๊กยืนยันว่าเงินเข้าบัญชีร้านครบก่อน');
+    // By QR the bill is made from money the gateway has confirmed (gateway.mjs makes it the
+    // moment the money is confirmed; a bill made later names that money).
+    if (body.method === 'พร้อมเพย์' && !body.payment_record_id) {
+      if (!manualQr) throw new ApiError(400, QR_ONLY);
+      if (!body.confirmed) throw new ApiError(400, 'ติ๊กยืนยันว่าเงินเข้าบัญชีร้านครบก่อน');
+    }
     if (Object.keys(body.locations ?? {}).some(id => !(id in body.cart)))
       throw new ApiError(400, 'ตำแหน่งหยิบอ้างถึงสินค้าที่ไม่อยู่ในบิล');
     if (!sellFromBox && [body.location, ...Object.values(body.locations ?? {})].some(l => l !== 'shelf'))
@@ -704,11 +748,18 @@ export function createApp(pool, secret, { sellFromBox = false, webDir = null, ht
     currentDay,
     bookingDay,
     closesAt,
+    clock,
+    manualQr,
+    gateway: gw,
+    hook,
+    broadcast,
   };
   Object.assign(drawer, mountOperations(context));
   mountEmergency(context);
   mountPayments(context);
   mountSuppliers({ ...context, drawer });
+  mountClaims({ ...context, drawer });
+  mountGateway(context);
   app.get('/api/requests/:key', async (req, res) => {
     const key = z.uuid().parse(req.params.key);
     const row = (

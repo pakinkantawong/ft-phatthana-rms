@@ -7,7 +7,9 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-export function mountPayments({ app, pool, mutate, ApiError, bookingDay }) {
+export function mountPayments({ app, pool, mutate, ApiError, bookingDay, manualQr }) {
+  // Money the gateway confirmed is everyone's to follow up; money a cashier took is theirs and
+  // the manager's.
   const summary = `SELECT p.id,p.amount,p.method,p.source,p.created_at,p.actor,u.name AS actor_name,a.note,p.evidence_id,
     coalesce((SELECT sum(amount) FROM payment_allocations WHERE payment_id=p.id AND account='unallocated'),0)::integer AS available
     FROM payment_records p JOIN payment_attempts a ON a.id=p.attempt_id JOIN users u ON u.id=p.actor`;
@@ -15,7 +17,7 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay }) {
     const q = z.object({ before: z.uuid().optional() }).parse(req.query);
     const rows = (
       await pool.query(
-        `SELECT * FROM (${summary}) p WHERE ($1 OR actor=$2) AND available>0
+        `SELECT * FROM (${summary}) p WHERE ($1 OR actor=$2 OR source='gateway') AND available>0
       AND ($3::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM payment_records WHERE id=$3)) ORDER BY created_at DESC,id DESC LIMIT 51`,
         [req.user.role === 'manager', req.user.id, q.before ?? null],
       )
@@ -25,7 +27,7 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay }) {
   app.get('/api/payments/:id', async (req, res) => {
     const id = z.uuid().parse(req.params.id);
     const p = (
-      await pool.query(`${summary} WHERE p.id=$1 AND ($2 OR p.actor=$3)`, [
+      await pool.query(`${summary} WHERE p.id=$1 AND ($2 OR p.actor=$3 OR p.source='gateway')`, [
         id,
         req.user.role === 'manager',
         req.user.id,
@@ -50,6 +52,12 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay }) {
       })
       .strict()
       .parse(req.body);
+    // Money paid by QR is recorded by the system itself, when the gateway confirms it.
+    if (b.method === 'พร้อมเพย์' && !manualQr)
+      throw new ApiError(
+        400,
+        'เงินที่ลูกค้าจ่ายผ่าน QR ระบบบันทึกให้เองเมื่อ Payment Gateway ยืนยัน บันทึกเองได้เฉพาะเงินสด',
+      );
     res.status(201).json(
       await mutate(req, async c => {
         if (b.evidence_id) {
