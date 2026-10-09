@@ -1,0 +1,25 @@
+# F.T. Phatthana Cloud RMS on Render: one free web service that hands out the web pages and
+# answers the API. The database is PostgreSQL elsewhere (Neon); its address is typed into
+# DATABASE_URL in the Render dashboard, never written here.
+services:
+  - type: web
+    name: ft-phatthana-rms
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: REQUIRE_CLOUD
+        value: 'true'
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: '10000'
+      - key: TRUST_PROXY_HOPS
+        value: '1'

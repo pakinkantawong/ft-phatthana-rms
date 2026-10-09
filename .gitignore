@@ -1,0 +1,10 @@
+node_modules/
+.env
+.runtime/
+credentials.txt
+*.log
+
+.env.*
+!.env.example
+!.env.cloud.example
+cloud-credentials.txt

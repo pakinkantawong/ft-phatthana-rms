@@ -1,0 +1,272 @@
+-- Read-only views for people, not for the API. They store nothing: this file drops and
+-- rebuilds both schemas every time it is applied (migrate.mjs does that after every
+-- migration), so the working tables in "public" can keep changing underneath them.
+--   report : everyday questions with Thai column headings (open in the Neon console).
+--   se02   : the same data under the entity and attribute names of the SE02 ER diagrams.
+-- Money is stored in satang; the report views show baht.
+
+DROP SCHEMA IF EXISTS report CASCADE;
+DROP SCHEMA IF EXISTS se02 CASCADE;
+CREATE SCHEMA report;
+CREATE SCHEMA se02;
+
+-- ------------------------------------------------------------------ report (Thai headings)
+CREATE VIEW report."สินค้าคงเหลือ" AS
+SELECT coalesce(k.name,'') AS "หมวดหมู่", p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์",
+  p.id AS "รหัสสินค้า", (p.price/100.0)::numeric(12,2) AS "ราคาขาย (บาท)",
+  s.quantity AS "เชลฟ์", b.quantity AS "กล่อง", s.quantity+b.quantity AS "รวม",
+  p.threshold AS "จุดเตือนเชลฟ์", p.box_threshold AS "จุดเตือนกล่อง",
+  CASE WHEN s.quantity=0 THEN 'หมด' WHEN s.quantity<=p.threshold THEN 'ใกล้หมด' ELSE 'ปกติ' END AS "สถานะเชลฟ์",
+  CASE WHEN b.quantity=0 THEN 'หมด' WHEN b.quantity<=p.box_threshold THEN 'ใกล้หมด' ELSE 'ปกติ' END AS "สถานะกล่อง"
+FROM products p
+JOIN stock b ON b.product_id=p.id AND b.location='box'
+JOIN stock s ON s.product_id=p.id AND s.location='shelf'
+JOIN product_models m ON m.id=p.model_id
+LEFT JOIN product_categories k ON k.id=m.category_id
+WHERE p.deleted_at IS NULL
+ORDER BY 1,2,3,4;
+
+CREATE VIEW report."บิลขาย" AS
+SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS "เลขบิล",
+  to_char(s.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาขาย",
+  s.actor_name AS "ผู้ขาย", s.method AS "ช่องทางชำระ",
+  (s.subtotal/100.0)::numeric(12,2) AS "ยอดก่อนลด (บาท)", (s.discount/100.0)::numeric(12,2) AS "ส่วนลด (บาท)",
+  (s.total/100.0)::numeric(12,2) AS "ยอดสุทธิ (บาท)", (s.received/100.0)::numeric(12,2) AS "รับเงิน (บาท)",
+  (s.change/100.0)::numeric(12,2) AS "เงินทอน (บาท)",
+  CASE s.status WHEN 'cancelled' THEN 'ยกเลิกแล้ว' ELSE 'ปกติ' END AS "สถานะ",
+  CASE s.source WHEN 'emergency' THEN 'บิลฉุกเฉิน' ELSE 'แอป' END AS "ที่มา"
+FROM sales s ORDER BY s.number DESC;
+
+CREATE VIEW report."รายการในบิล" AS
+SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS "เลขบิล",
+  i.name AS "ชื่อสินค้า", i.color AS "สี", i.size AS "ไซซ์", i.product_id AS "รหัสสินค้า",
+  i.quantity AS "จำนวน", (i.price/100.0)::numeric(12,2) AS "ราคาต่อชิ้น (บาท)", (i.net/100.0)::numeric(12,2) AS "ยอดสุทธิ (บาท)",
+  CASE i.location WHEN 'box' THEN 'กล่อง' ELSE 'เชลฟ์' END AS "หยิบจาก"
+FROM sale_items i JOIN sales s ON s.id=i.sale_id ORDER BY s.number DESC, i.product_id;
+
+CREATE VIEW report."ยอดขายรายวัน" AS
+SELECT (s.created_at AT TIME ZONE 'Asia/Bangkok')::date AS "วันที่", s.method AS "ช่องทางชำระ",
+  count(*)::integer AS "จำนวนบิล", (sum(s.total)/100.0)::numeric(14,2) AS "ยอดขาย (บาท)"
+FROM sales s WHERE s.status='active' GROUP BY 1,2 ORDER BY 1 DESC, 2;
+
+CREATE VIEW report."ความเคลื่อนไหวสต็อก" AS
+SELECT to_char(m.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลา", m.type AS "ประเภท",
+  p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์", m.product_id AS "รหัสสินค้า", m.quantity AS "จำนวน",
+  CASE m.location WHEN 'box' THEN 'กล่อง' ELSE 'เชลฟ์' END AS "ตำแหน่ง", m.balance AS "คงเหลือหลังรายการ", m.reference AS "เอกสารอ้างอิง", u.name AS "ผู้ทำรายการ"
+FROM movements m JOIN products p ON p.id=m.product_id JOIN users u ON u.id=m.actor ORDER BY m.id DESC;
+
+CREATE VIEW report."ใบรับสินค้าเข้า" AS
+SELECT 'GR-'||lpad(g.number::text,5,'0') AS "เลขที่ใบรับ",
+  to_char(g.received_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลารับ", u.name AS "ผู้รับ",
+  s.name AS "ผู้ขาย", g.supplier_invoice_no AS "เลขที่บิลผู้ขาย", p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์", i.product_id AS "รหัสสินค้า",
+  CASE i.location WHEN 'box' THEN 'กล่อง' ELSE 'เชลฟ์' END AS "เก็บที่", i.quantity AS "จำนวน",
+  (i.unit_cost/100.0)::numeric(12,2) AS "ราคาซื้อต่อชิ้น (บาท)", (i.unit_cost*i.quantity/100.0)::numeric(12,2) AS "รวม (บาท)",
+  (g.total_cost/100.0)::numeric(12,2) AS "ยอดทั้งใบ (บาท)", CASE WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<=0 THEN 'ยังไม่จ่าย' WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<g.total_cost THEN 'จ่ายบางส่วน' ELSE 'จ่ายครบ' END AS "การจ่ายเงิน",
+  CASE WHEN g.cancelled_at IS NULL THEN 'ปกติ' ELSE 'ยกเลิกแล้ว' END AS "สถานะ"
+FROM goods_receipt_items i JOIN goods_receipts g ON g.id=i.receipt_id LEFT JOIN suppliers s ON s.id=g.supplier_id
+JOIN products p ON p.id=i.product_id JOIN users u ON u.id=g.received_by ORDER BY g.number DESC, i.product_id;
+
+CREATE VIEW report."ผู้ขาย" AS
+SELECT s.code AS "รหัสผู้ขาย", s.name AS "ชื่อผู้ขาย", s.contact_name AS "ผู้ติดต่อ", s.phone AS "โทรศัพท์", s.address AS "ที่อยู่",
+  CASE WHEN s.active THEN 'ใช้งาน' ELSE 'ปิดใช้งาน' END AS "สถานะ",
+  (SELECT (coalesce(sum(g.total_cost),0)/100.0)::numeric(12,2) FROM goods_receipts g WHERE g.supplier_id=s.id AND g.cancelled_at IS NULL) AS "ยอดรับสินค้า (บาท)",
+  (SELECT (coalesce(sum(x.amount),0)/100.0)::numeric(12,2) FROM supplier_payments x WHERE x.supplier_id=s.id AND x.cancelled_at IS NULL) AS "จ่ายแล้ว (บาท)"
+FROM suppliers s ORDER BY s.code;
+
+CREATE VIEW report."จ่ายเงินผู้ขาย" AS
+SELECT 'SP-'||lpad(x.number::text,5,'0') AS "เลขที่จ่าย", to_char(x.paid_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาจ่าย",
+  s.name AS "ผู้ขาย", 'GR-'||lpad(g.number::text,5,'0') AS "จ่ายสำหรับใบรับ", (x.amount/100.0)::numeric(12,2) AS "จำนวนเงิน (บาท)",
+  CASE x.channel WHEN 'drawer' THEN 'เงินสดจากลิ้นชัก' WHEN 'transfer' THEN 'โอนจากบัญชีร้าน' ELSE 'ช่องทางอื่น' END AS "ช่องทาง",
+  x.reference_no AS "เลขอ้างอิง", u.name AS "ผู้บันทึก", CASE WHEN x.cancelled_at IS NULL THEN 'ปกติ' ELSE 'ยกเลิกแล้ว' END AS "สถานะ"
+FROM supplier_payments x JOIN suppliers s ON s.id=x.supplier_id JOIN goods_receipts g ON g.id=x.receipt_id JOIN users u ON u.id=x.recorded_by
+ORDER BY x.number DESC;
+
+-- The rounds that have been counted: the latest count of each day (the system closes a round at 17:00).
+CREATE VIEW report."รอบวัน" AS
+SELECT to_char(k.business_date,'YYYY-MM-DD') AS "รอบวัน",
+  to_char(k.business_date,'YYYY-MM-DD')||' 17:00' AS "ระบบปิดรอบเมื่อ",
+  (k.expected_cash/100.0)::numeric(12,2) AS "เงินสดตามบันทึก (บาท)", (k.counted_cash/100.0)::numeric(12,2) AS "เงินสดที่นับได้ (บาท)",
+  (k.difference/100.0)::numeric(12,2) AS "ผลต่าง (บาท)",
+  to_char(k.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "นับเมื่อ", n.name AS "ผู้นับ",
+  to_char(k.confirmed_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "ผู้จัดการยืนยันเมื่อ", f.name AS "ผู้ยืนยัน",
+  CASE WHEN k.confirmed_at IS NULL THEN 'นับแล้ว รอผู้จัดการยืนยัน' ELSE 'ยืนยันแล้ว' END AS "สถานะ", k.revision AS "นับกี่ครั้ง"
+FROM daily_closes k JOIN users n ON n.id=k.actor LEFT JOIN users f ON f.id=k.confirmed_by
+WHERE k.revision=(SELECT max(x.revision) FROM daily_closes x WHERE x.business_date=k.business_date) ORDER BY k.business_date DESC;
+
+CREATE VIEW report."เงินเข้าออกลิ้นชัก" AS
+SELECT to_char(m.business_date,'YYYY-MM-DD') AS "วันขาย",
+  to_char(m.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลา",
+  CASE m.type WHEN 'opening' THEN 'เงินต้น (นับ)' WHEN 'in' THEN 'เงินเข้า' ELSE 'เงินออก' END AS "ประเภท",
+  (CASE m.type WHEN 'out' THEN -m.amount ELSE m.amount END/100.0)::numeric(12,2) AS "จำนวน (บาท)",
+  m.reason AS "เหตุผล", m.reference AS "เอกสารอ้างอิง", u.name AS "ผู้ทำรายการ",
+  CASE WHEN m.adjustment THEN 'ปรับยอดให้ตรงเงินจริง' ELSE '' END AS "ปรับยอด",
+  CASE WHEN m.reverses IS NOT NULL THEN 'เป็นรายการยกเลิก'
+       WHEN EXISTS(SELECT 1 FROM cash_movements x WHERE x.reverses=m.id) THEN 'ถูกยกเลิกแล้ว' ELSE 'ปกติ' END AS "สถานะ"
+FROM cash_movements m JOIN users u ON u.id=m.actor ORDER BY m.id DESC;
+
+CREATE VIEW report."ประวัติราคา" AS
+SELECT to_char(h.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลา",
+  p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์", h.product_id AS "รหัสสินค้า",
+  (h.old_price/100.0)::numeric(12,2) AS "ราคาเดิม (บาท)", (h.price/100.0)::numeric(12,2) AS "ราคาใหม่ (บาท)",
+  coalesce(u.name,'ข้อมูลเริ่มต้น') AS "ผู้แก้", h.reason AS "เหตุผล"
+FROM price_history h JOIN products p ON p.id=h.product_id LEFT JOIN users u ON u.id=h.actor ORDER BY h.id DESC;
+
+CREATE VIEW report."ผู้ใช้งาน" AS
+SELECT u.username AS "รหัสพนักงาน", u.name AS "ชื่อที่แสดง",
+  CASE u.role WHEN 'manager' THEN 'ผู้จัดการ' ELSE 'พนักงาน' END AS "สิทธิ์",
+  CASE WHEN NOT u.active THEN 'ปิดบัญชี' WHEN u.locked_until>now() THEN 'พักชั่วคราว' ELSE 'ใช้งาน' END AS "สถานะ"
+FROM users u ORDER BY u.username;
+
+CREATE VIEW report."ประวัติการทำรายการ" AS
+SELECT to_char(a.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลา", u.name AS "ผู้ทำรายการ",
+  a.action AS "รายการ", a.reference AS "เอกสารอ้างอิง", a.details AS "รายละเอียด"
+FROM audit_logs a JOIN users u ON u.id=a.actor ORDER BY a.id DESC;
+
+-- ------------------------------------------------------------------ se02 (names of the ER diagrams)
+-- Attributes the system does not store are left out; docs/DATABASE.md lists every difference.
+-- Password hashes and evidence image bytes are deliberately not exposed in any view.
+
+-- ERD 1
+CREATE VIEW se02."Role" AS
+SELECT * FROM (VALUES ('staff','พนักงาน','ขาย รับสินค้า ย้ายสินค้า ขอเปลี่ยนสินค้า ตรวจนับ'),
+  ('manager','ผู้จัดการ','ทำงานแทนพนักงานได้ทั้งหมด และอนุมัติ จัดการสินค้า บัญชี ปิดวัน')) AS r("ID","RoleName","Description");
+CREATE VIEW se02."User" AS
+SELECT id AS "ID", role AS "Role_ID", username AS "Username", name AS "FullName", active AS "IsActive" FROM users;
+CREATE VIEW se02."AuditLog" AS
+SELECT id AS "ID", actor AS "User_ID", action AS "ActionType", reference AS "ReferenceNo", created_at AS "ActionDateTime", details AS "Details" FROM audit_logs;
+CREATE VIEW se02."RequestLog" AS
+SELECT key AS "ID", user_id AS "CreatedBy", key AS "RequestKey", fingerprint AS "RequestHash",
+  'completed'::text AS "Status", response->>'id' AS "ResultRef", created_at AS "CreatedDateTime" FROM requests;
+CREATE VIEW se02."CashMovement" AS
+SELECT id AS "ID", business_date AS "BusinessDate", actor AS "CreatedBy", type AS "MovementType", amount AS "Amount",
+  reason AS "Reason", created_at AS "MovementDateTime", reference AS "ReferenceDoc", adjustment AS "IsAdjustment",
+  reverses AS "ReversesMovement_ID" FROM cash_movements;
+-- ERD 1 of SE02 v.3. A day that nobody has counted yet has no row here: it is AUTO_CLOSED by rule.
+CREATE VIEW se02."DailyClose" AS
+SELECT id AS "ID", actor AS "CountedBy", confirmed_by AS "ConfirmedBy", business_date AS "BusinessDate",
+  (business_date + time '17:00') AT TIME ZONE 'Asia/Bangkok' AS "AutoClosedDateTime", expected_cash AS "ExpectedCash",
+  counted_cash AS "CountedCash", created_at AS "CountedDateTime", difference AS "Difference", confirmed_at AS "ConfirmedDateTime",
+  CASE WHEN confirmed_at IS NULL THEN 'COUNTED' ELSE 'CONFIRMED' END AS "Status", revision AS "RevisionNo" FROM daily_closes;
+CREATE VIEW se02."DailyCloseItem" AS
+SELECT close_id AS "DailyClose_ID", category AS "ItemType", method AS "PaymentChannelSnapshot", count AS "Count", amount AS "AmountSnapshot" FROM daily_close_items;
+
+-- ERD 2
+CREATE VIEW se02."Sale" AS
+SELECT id AS "ID", actor AS "SoldBy", 'FT-'||lpad(number::text,greatest(5,length(number::text)),'0') AS "BillNo",
+  created_at AS "SaleDateTime", recorded_at AS "RecordedDateTime", method AS "PaymentChannel",
+  subtotal AS "GrossAmount", discount AS "DiscountAmount", total AS "NetAmount", status AS "Status",
+  coalesce(business_date,(created_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate" FROM sales;
+CREATE VIEW se02."SaleItem" AS
+SELECT i.sale_id AS "Sale_ID", i.product_id AS "SKU_ID", i.location AS "Location_ID", i.quantity AS "Quantity",
+  h.quantity AS "HeldQuantity", i.price AS "ListPrice", i.price*i.quantity-i.net AS "DiscountAmount",
+  concat_ws(' ',i.name,nullif(i.color,''),nullif(i.size,'')) AS "ItemSnapshot", i.net AS "LineNetAmount", h.net AS "RemainingNetAmount"
+FROM sale_items i LEFT JOIN holdings h ON h.sale_id=i.sale_id AND h.product_id=i.product_id;
+CREATE VIEW se02."SaleCancellation" AS
+SELECT id AS "ID", sale_id AS "Sale_ID", actor AS "ApprovedBy", reason AS "Reason", created_at AS "CancelledDateTime" FROM sale_cancellations;
+CREATE VIEW se02."SaleCancellationItem" AS
+SELECT cancellation_id AS "SaleCancellation_ID", product_id AS "SKU_ID", location AS "ReturnLocation_ID", quantity AS "Quantity" FROM sale_cancellation_items;
+
+-- ERD 3
+CREATE VIEW se02."PaymentAttempt" AS
+SELECT a.id AS "ID", s.id AS "Sale_ID", a.actor AS "CreatedBy", a.request_key AS "RequestKey", a.created_at AS "CreatedDateTime"
+FROM payment_attempts a LEFT JOIN payment_records r ON r.attempt_id=a.id LEFT JOIN sales s ON s.payment_record_id=r.id;
+CREATE VIEW se02."PaymentRecord" AS
+SELECT id AS "ID", attempt_id AS "PaymentAttempt_ID", method AS "Channel", amount AS "Amount", evidence_id AS "EvidenceRef", created_at AS "ReceivedDateTime",
+  coalesce(business_date,(created_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate" FROM payment_records;
+CREATE VIEW se02."PaymentAllocation" AS
+SELECT id AS "ID", payment_id AS "PaymentRecord_ID", sale_id AS "Sale_ID", refund_id AS "Refund_ID",
+  upper(account) AS "AllocationType", amount AS "Amount", created_at AS "CreatedDateTime" FROM payment_allocations;
+CREATE VIEW se02."RefundRecord" AS
+SELECT id AS "ID", cancellation_id AS "SaleCancellation_ID", payment_record_id AS "PaymentRecord_ID", actor AS "RefundedBy",
+  amount AS "Amount", paid_from AS "FundSource", evidence_id AS "EvidenceRef", created_at AS "RefundedDateTime", reason AS "RefundReason" FROM refunds;
+CREATE VIEW se02."ManagerSettlement" AS
+SELECT id AS "ID", refund_id AS "Refund_ID", actor AS "RecordedBy", amount AS "Amount", business_date AS "SettledDate", note AS "Note" FROM manager_settlements;
+
+-- ERD 4
+CREATE VIEW se02."LegacyReceipt" AS
+SELECT id AS "ID", actor AS "RegisteredBy", paper_no AS "ReceiptNo", sold_on AS "ReceiptDate", evidence_id AS "EvidenceRef" FROM legacy_receipts;
+CREATE VIEW se02."LegacyReceiptItem" AS
+SELECT id AS "ID", legacy_id AS "LegacyReceipt_ID", product_id AS "SkuRef", original_quantity AS "Quantity",
+  quantity AS "HeldQuantity", unit_price AS "ListPrice", net AS "RemainingNetAmount" FROM holdings WHERE legacy_id IS NOT NULL;
+CREATE VIEW se02."Exchange" AS
+SELECT e.id AS "ID", h.sale_id AS "OriginalSale_ID", h.exchange_id AS "PreviousExchange_ID", h.legacy_id AS "LegacyReceipt_ID",
+  e.requested_by AS "RequestedBy", e.decided_by AS "DecidedBy", 'EX-'||lpad(e.number::text,5,'0') AS "ExchangeNo", e.status AS "Status",
+  e.requested_at AS "RequestedDateTime", e.decided_at AS "DecidedDateTime", e.decision_reason AS "RejectReason"
+FROM exchanges e JOIN holdings h ON h.id=e.holding_id;
+CREATE VIEW se02."ExchangeItem" AS
+SELECT e.id AS "Exchange_ID", e.from_product AS "ReturnSKU_ID", e.to_product AS "NewSKU_ID",
+  e.return_location AS "ReturnLocation_ID", e.pick_location AS "PickLocation_ID", e.quantity AS "Quantity",
+  n.quantity AS "HeldQuantity", h.unit_price AS "OriginalListPrice", e.value AS "AllocatedNetAmount", n.net AS "RemainingNetAmount"
+FROM exchanges e JOIN holdings h ON h.id=e.holding_id LEFT JOIN holdings n ON n.exchange_id=e.id;
+
+-- ERD 5
+CREATE VIEW se02."Product" AS
+SELECT m.id AS "ID", m.name AS "ProductName", k.name AS "Category",
+  EXISTS(SELECT 1 FROM products p WHERE p.model_id=m.id AND p.deleted_at IS NULL) AS "IsActive"
+FROM product_models m LEFT JOIN product_categories k ON k.id=m.category_id;
+CREATE VIEW se02."SKU" AS
+SELECT id AS "ID", model_id AS "Product_ID", id AS "SkuCode", color AS "Color", size AS "Size", unit AS "UnitOfSale",
+  threshold AS "ReorderPoint", box_threshold AS "BoxReorderPoint", CASE WHEN deleted_at IS NULL THEN 'active' ELSE 'removed' END AS "Status" FROM products;
+CREATE VIEW se02."StockLocation" AS
+SELECT * FROM (VALUES ('box','BOX','กล่อง (ของสำรอง)','box'),('shelf','SHELF','เชลฟ์ (หน้าร้าน)','shelf')) AS l("ID","LocationCode","Description","LocationType");
+CREATE VIEW se02."BarcodeRef" AS
+SELECT b.product_id AS "SKU_ID", b.code AS "Barcode", b.code=p.barcode AS "IsPrimary" FROM barcode_refs b JOIN products p ON p.id=b.product_id;
+CREATE VIEW se02."PriceHistory" AS
+SELECT id AS "ID", product_id AS "SKU_ID", actor AS "CreatedBy", price AS "ListPrice", created_at AS "EffectiveFrom",
+  lead(created_at) OVER (PARTITION BY product_id ORDER BY id) AS "EffectiveTo" FROM price_history;
+CREATE VIEW se02."StockBalance" AS
+SELECT product_id AS "SKU_ID", location AS "Location_ID", quantity AS "Quantity" FROM stock;
+CREATE VIEW se02."StockMovement" AS
+SELECT id AS "ID", product_id AS "SKU_ID", location AS "Location_ID", actor AS "CreatedBy", quantity AS "Quantity",
+  type AS "MovementType", reference AS "RefDoc_ID", created_at AS "CreatedDateTime" FROM movements;
+
+-- ERD 6
+CREATE VIEW se02."GoodsReceipt" AS
+SELECT g.id AS "ID", g.supplier_id AS "Supplier_ID", g.received_by AS "ReceivedBy", 'GR-'||lpad(g.number::text,5,'0') AS "ReceiptNo",
+  g.supplier_invoice_no AS "SupplierInvoiceNo", g.received_at AS "ReceivedDate", g.total_cost AS "TotalCost",
+  CASE WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<=0 THEN 'UNPAID' WHEN (SELECT coalesce(sum(x.amount),0) FROM supplier_payments x WHERE x.receipt_id=g.id AND x.cancelled_at IS NULL)<g.total_cost THEN 'PARTIAL' ELSE 'PAID' END AS "PaymentStatus", g.request_key AS "RequestKey",
+  coalesce(g.business_date,(g.received_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate",
+  g.cancelled_at AS "CancelledDateTime", g.cancelled_by AS "CancelledBy", g.cancel_reason AS "CancelReason" FROM goods_receipts g;
+CREATE VIEW se02."ReceiptItem" AS
+SELECT receipt_id AS "GoodsReceipt_ID", product_id AS "SKU_ID", location AS "Location_ID", quantity AS "Quantity",
+  unit_cost AS "UnitCost", unit_cost*quantity AS "LineCost" FROM goods_receipt_items;
+CREATE VIEW se02."Supplier" AS
+SELECT id AS "ID", code AS "SupplierCode", name AS "SupplierName", nullif(contact_name,'') AS "ContactName", nullif(phone,'') AS "Phone",
+  nullif(address,'') AS "Address", active AS "IsActive" FROM suppliers;
+CREATE VIEW se02."SupplierPayment" AS
+SELECT id AS "ID", supplier_id AS "Supplier_ID", receipt_id AS "GoodsReceipt_ID", recorded_by AS "RecordedBy", amount AS "Amount",
+  channel AS "Channel", nullif(reference_no,'') AS "ReferenceNo", evidence_id AS "EvidenceRef", paid_at AS "PaidDateTime",
+  cancelled_at AS "CancelledDateTime" FROM supplier_payments;
+CREATE VIEW se02."StockTransfer" AS
+SELECT id AS "ID", created_by AS "CreatedBy", 'TR-'||lpad(number::text,5,'0') AS "TransferNo", request_key AS "RequestKey", created_at AS "CreatedDateTime" FROM stock_transfers;
+CREATE VIEW se02."StockTransferItem" AS
+SELECT transfer_id AS "StockTransfer_ID", product_id AS "SKU_ID", from_location AS "FromLocation_ID", to_location AS "ToLocation_ID", quantity AS "Quantity" FROM stock_transfer_items;
+
+-- ERD 7
+CREATE VIEW se02."StockCount" AS
+SELECT id AS "ID", created_by AS "CreatedBy", 'SC-'||lpad(number::text,5,'0') AS "CountNo", created_at AS "CutoffDateTime",
+  location AS "Scope", status AS "Status" FROM stock_counts;
+CREATE VIEW se02."StockCountItem" AS
+SELECT i.count_id AS "StockCount_ID", i.product_id AS "SKU_ID", k.location AS "Location_ID", i.system_quantity AS "SystemQty",
+  i.counted AS "CountedQty", i.counted-i.system_quantity AS "Difference", k.submitted_at AS "CountedDateTime"
+FROM stock_count_items i JOIN stock_counts k ON k.id=i.count_id;
+CREATE VIEW se02."StockAdjustment" AS
+SELECT id AS "ID", count_id AS "StockCount_ID", approved_by AS "ApprovedBy", delta AS "Quantity", before AS "BeforeQty", after AS "AfterQty",
+  reason AS "Reason", created_at AS "ApprovedDateTime", product_id AS "SKU_ID", location AS "Location_ID" FROM stock_adjustments;
+
+-- ERD 8
+CREATE VIEW se02."ReconciliationBatch" AS
+SELECT id AS "ID", created_by AS "CreatedBy", decided_by AS "ApprovedBy", 'EB-'||lpad(number::text,5,'0') AS "BatchNo",
+  status AS "Status", decided_at AS "ApprovedDateTime" FROM emergency_batches;
+CREATE VIEW se02."SkuHold" AS
+SELECT id AS "ID", CASE WHEN source='emergency' THEN source_id END AS "ReconciliationBatch_ID",
+  CASE WHEN source='count' THEN source_id END AS "StockCount_ID", product_id AS "SKU_ID", location AS "Location_ID",
+  created_at AS "HoldStart", released_at AS "HoldEnd", CASE WHEN released_at IS NULL THEN 'active' ELSE 'released' END AS "Status" FROM sku_holds;
+CREATE VIEW se02."EmergencyBill" AS
+SELECT b.id AS "ID", b.batch_id AS "ReconciliationBatch_ID", b.sale_id AS "Sale_ID", b.created_by AS "ImportedBy", b.paper_no AS "EmergencyBillNo",
+  b.sold_at AS "SaleDateTime", b.created_at AS "ImportedDateTime", b.method AS "PaymentChannel",
+  (SELECT coalesce(sum(i.price*i.quantity),0) FROM emergency_bill_items i WHERE i.bill_id=b.id)-b.discount AS "TotalAmount",
+  b.request_key AS "PendingRequest_ID", coalesce(b.resolution,'pending') AS "Status" FROM emergency_bills b;
+CREATE VIEW se02."EmergencyBillItem" AS
+SELECT i.bill_id AS "EmergencyBill_ID", i.product_id AS "SKU_ID", b.location AS "Location_ID", i.quantity AS "Quantity", i.price AS "UnitPrice"
+FROM emergency_bill_items i JOIN emergency_bills b ON b.id=i.bill_id;

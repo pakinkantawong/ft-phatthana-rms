@@ -1,0 +1,42 @@
+{
+  "name": "ft-rms",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.mjs",
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "migrate": "node migrate.mjs",
+    "start:cloud": "node --env-file=.env.cloud server.mjs",
+    "db:check:cloud": "node --env-file=.env.cloud check-database.mjs",
+    "db:migrate:cloud": "node --env-file=.env.cloud migrate.mjs",
+    "test:config": "node --test test/database-config.test.mjs",
+    "test:api": "node --test test/api.test.mjs",
+    "check": "node --check app.mjs && node --check database.mjs && node --check server.mjs && node --check migrate.mjs && node --check dev.mjs && node --check scripts/prepare-deploy.mjs && node --check migration-runner.mjs && node --check catalog.mjs && node --check operations.mjs && node --check emergency.mjs && node --check payments.mjs && node --check suppliers.mjs && node --check scripts/set-password.mjs && node --check scripts/backup-database.mjs && node --check scripts/clear-test-data.mjs && node --check scripts/reconcile.mjs && node --check scripts/opening-balance.mjs",
+    "prepare:deploy": "node scripts/prepare-deploy.mjs",
+    "format": "npx --yes prettier@3 --write \"*.mjs\" \"scripts/*.mjs\" \"test/*.mjs\"",
+    "migrate:check": "node migrate.mjs --dry-run",
+    "user:password:cloud": "node --env-file=.env.cloud scripts/set-password.mjs",
+    "db:backup:cloud": "node --env-file=.env.cloud scripts/backup-database.mjs backup",
+    "db:backup:verify": "node scripts/backup-database.mjs verify",
+    "db:compare:cloud": "node --env-file=.env.cloud scripts/backup-database.mjs compare",
+    "data:clear:cloud": "node --env-file=.env.cloud scripts/clear-test-data.mjs",
+    "db:reconcile:cloud": "node --env-file=.env.cloud scripts/reconcile.mjs",
+    "data:opening:cloud": "node --env-file=.env.cloud scripts/opening-balance.mjs"
+  },
+  "dependencies": {
+    "argon2": "^0.45.1",
+    "dotenv": "^18.0.3",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.7.0",
+    "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.0",
+    "ws": "^8.21.3",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^18.4.0-beta.17"
+  }
+}
