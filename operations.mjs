@@ -946,7 +946,9 @@ export function mountOperations({
     confirmed_at: last?.confirmed_at ?? null,
   });
   // The rounds that were traded in or had money recorded, newest first, with where each stands.
-  // Read by everyone: staff count, the manager confirms.
+  // Read by everyone: staff count, the manager confirms. The payment record that the database
+  // writes for a bill carries no day of its own: the bill names the round, so a bill made after
+  // 17:00 does not bring back the calendar day's round, which had already closed.
   app.get('/api/days', async (req, res) => {
     const day = await currentDay();
     const dates = (
@@ -956,6 +958,7 @@ export function mountOperations({
         UNION SELECT business_date FROM cash_movements UNION SELECT business_date FROM refunds
         UNION SELECT business_date FROM manager_settlements UNION SELECT business_date FROM daily_closes
         UNION SELECT coalesce(business_date,(created_at ${BKK})::date) FROM payment_records
+          WHERE source NOT IN ('sale','legacy_sale')
         UNION SELECT business_date FROM goods_receipts WHERE paid_cash>0 AND business_date IS NOT NULL) x
         WHERE d IS NOT NULL AND d<$1 ORDER BY d DESC LIMIT 60`,
         [day.open],
