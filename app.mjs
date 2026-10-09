@@ -19,6 +19,7 @@
 import { cleanUsername, mountCatalog } from './catalog.mjs';
 import { mountOperations } from './operations.mjs';
 import { mountLabels } from './labels.mjs';
+import { mountExchanges } from './exchanges.mjs';
 import { mountPayments } from './payments.mjs';
 import { mountSuppliers } from './suppliers.mjs';
 import { mountClaims } from './claims.mjs';
@@ -44,8 +45,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.3.1';
-export const MIN_APP = '2.3.0';
+export const API_VERSION = '2.4.0';
+export const MIN_APP = '2.4.0';
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -71,7 +72,7 @@ const saleSchema = z
 const stockSchema = z
   .object({ id: z.string().min(1).max(40), quantity, location, transfer: z.boolean() })
   .strict();
-const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
+const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
 const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.discount,s.total,s.received,s.change,s.status,s.source,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
@@ -151,6 +152,15 @@ export async function insertSale(
       ])
     ).rows[0];
     if (!row || row.quantity < p.qty) throw new ApiError(409, `${p.id} มีสินค้าไม่พอ`);
+    // Pieces kept aside for an approved exchange are not for sale (FR-17).
+    const held = (
+      await c.query(
+        "SELECT coalesce(sum(quantity),0)::integer AS n FROM stock_reservations WHERE product_id=$1 AND location=$2 AND status='HELD'",
+        [p.id, p.location],
+      )
+    ).rows[0].n;
+    if (row.quantity - held < p.qty)
+      throw new ApiError(409, `${p.id} มีสินค้าไม่พอ: กันไว้สำหรับการเปลี่ยนสินค้า ${held} ชิ้น`);
     await assertFree(c, p.id, p.location, holdSource);
   }
   const gross = lines.map(p => p.price * p.qty),
@@ -429,6 +439,13 @@ export function createApp(
             ).rows[0]
           : null;
       const day = await currentDay();
+      // Exchanges that are not finished: waiting for the manager, or approved and waiting for the
+      // cashier to choose the new goods and settle the difference.
+      const exchanges = (
+        await c.query(
+          "SELECT count(*) FILTER (WHERE status='pending')::integer AS pending,count(*) FILTER (WHERE status='approved')::integer AS approved FROM exchanges WHERE status IN ('pending','approved')",
+        )
+      ).rows[0];
       // QR payments somebody still has to look at: a result not known, or money with no bill yet.
       const follow = (
         await c.query(
@@ -456,6 +473,7 @@ export function createApp(
         movements,
         holds,
         approvals,
+        exchanges,
         day,
         week,
         gateway: { provider: gw.provider, simulated: gw.simulated === true, qr_minutes: QR_MINUTES, follow },
@@ -766,8 +784,11 @@ export function createApp(
     gateway: gw,
     hook,
     broadcast,
+    // Filled by the exchange module: what a QR for an exchange asks for, and finishing it.
+    exchange: {},
   };
   Object.assign(drawer, mountOperations(context));
+  mountExchanges({ ...context, drawer });
   mountLabels(context);
   mountPayments(context);
   mountSuppliers({ ...context, drawer });
@@ -797,6 +818,12 @@ export function createApp(
         fields: e.issues.map(i => i.path.join('.')),
       });
     if (e.code === '23505') return res.status(409).json({ error: 'รหัสสินค้าหรือรหัสพนักงานซ้ำ' });
+    // The database refused to take goods that are kept aside for an exchange (FR-17).
+    if (e.constraint === 'stock_reserved')
+      return res.status(409).json({
+        error:
+          'สินค้าบนเชลฟ์ส่วนนี้กันไว้สำหรับการเปลี่ยนสินค้า จึงนำออกไม่ได้ ให้ทำรายการเปลี่ยนให้เสร็จหรือยกเลิกก่อน',
+      });
     if (e.code === '55P03')
       return res.status(409).json({ error: 'มีรายการอื่นกำลังใช้งานสินค้า กรุณาลองใหม่' });
     if (e instanceof SyntaxError && 'body' in e) return res.status(400).json({ error: 'JSON ไม่ถูกต้อง' });

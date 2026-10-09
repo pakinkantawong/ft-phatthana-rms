@@ -247,21 +247,25 @@ SELECT id AS "ID", refund_id AS "Refund_ID", actor AS "RecordedBy", amount AS "A
   upper(paid_from) AS "Source", weekly_summary_id AS "WeeklySummary_ID" FROM manager_settlements;
 
 -- ERD 4
-CREATE VIEW se02."LegacyReceipt" AS
-SELECT id AS "ID", actor AS "RegisteredBy", paper_no AS "ReceiptNo", sold_on AS "ReceiptDate", evidence_id AS "EvidenceRef" FROM legacy_receipts;
-CREATE VIEW se02."LegacyReceiptItem" AS
-SELECT id AS "ID", legacy_id AS "LegacyReceipt_ID", product_id AS "SkuRef", original_quantity AS "Quantity",
-  quantity AS "HeldQuantity", unit_price AS "ListPrice", net AS "RemainingNetAmount" FROM holdings WHERE legacy_id IS NOT NULL;
 CREATE VIEW se02."Exchange" AS
-SELECT e.id AS "ID", h.sale_id AS "OriginalSale_ID", h.exchange_id AS "PreviousExchange_ID", h.legacy_id AS "LegacyReceipt_ID",
-  e.requested_by AS "RequestedBy", e.decided_by AS "DecidedBy", 'EX-'||lpad(e.number::text,5,'0') AS "ExchangeNo", e.status AS "Status",
-  e.requested_at AS "RequestedDateTime", e.decided_at AS "DecidedDateTime", e.decision_reason AS "RejectReason"
-FROM exchanges e JOIN holdings h ON h.id=e.holding_id;
-CREATE VIEW se02."ExchangeItem" AS
-SELECT e.id AS "Exchange_ID", e.from_product AS "ReturnSKU_ID", e.to_product AS "NewSKU_ID",
-  e.return_location AS "ReturnLocation_ID", e.pick_location AS "PickLocation_ID", e.quantity AS "Quantity",
-  n.quantity AS "HeldQuantity", h.unit_price AS "OriginalListPrice", e.value AS "AllocatedNetAmount", n.net AS "RemainingNetAmount"
-FROM exchanges e JOIN holdings h ON h.id=e.holding_id LEFT JOIN holdings n ON n.exchange_id=e.id;
+SELECT e.id AS "ID", e.original_sale_id AS "OriginalSale_ID", e.previous_exchange_id AS "PreviousExchange_ID",
+  e.requested_by AS "RequestedBy", e.decided_by AS "DecidedBy", 'EX-'||lpad(e.number::text,5,'0') AS "ExchangeNo", upper(e.status) AS "Status",
+  e.requested_at AS "RequestedDateTime", e.decided_at AS "DecidedDateTime", e.completed_at AS "CompletedDateTime", e.decision_reason AS "RejectReason",
+  e.return_value_total AS "ReturnValueTotal", e.new_value_total AS "NewValueTotal", e.difference AS "DifferenceAmount"
+FROM exchanges e;
+CREATE VIEW se02."ExchangeReturnItem" AS
+SELECT r.id AS "ID", r.exchange_id AS "Exchange_ID",
+  CASE WHEN h.sale_id IS NOT NULL THEN h.id END AS "SourceSaleItem_ID", CASE WHEN h.exchange_id IS NOT NULL THEN h.id END AS "SourceNewItem_ID",
+  r.product_id AS "SKU_ID", 'shelf' AS "ReturnLocation_ID", r.inspected_by AS "InspectedBy", r.quantity AS "Quantity", r.return_value AS "ReturnValue",
+  r.unit_cost AS "UnitCost", r.condition_result AS "ConditionResult", nullif(r.condition_note,'') AS "ConditionNote"
+FROM exchange_return_items r JOIN holdings h ON h.id=r.holding_id;
+CREATE VIEW se02."ExchangeNewItem" AS
+SELECT n.id AS "ID", n.exchange_id AS "Exchange_ID", n.product_id AS "SKU_ID", 'shelf' AS "PickLocation_ID", n.quantity AS "Quantity",
+  n.unit_price AS "UnitPrice", n.unit_cost AS "UnitCost", n.line_amount AS "LineAmount", h.quantity AS "ExchangeableQty", h.net AS "RemainingValue"
+FROM exchange_new_items n LEFT JOIN holdings h ON h.exchange_id=n.exchange_id AND h.product_id=n.product_id WHERE n.removed_at IS NULL;
+CREATE VIEW se02."StockReservation" AS
+SELECT id AS "ID", new_item_id AS "ExchangeNewItem_ID", product_id AS "SKU_ID", location AS "Location_ID", quantity AS "Quantity",
+  status AS "Status", reserved_at AS "ReservedDateTime", released_at AS "ReleasedDateTime" FROM stock_reservations;
 
 -- ERD 5
 CREATE VIEW se02."Product" AS

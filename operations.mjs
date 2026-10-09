@@ -1,16 +1,10 @@
-// The shop's other jobs: size/colour exchanges, cancelling a bill, refunds, the cash drawer,
-// business days and the day close, cancelling a goods receipt, stock counts, the activity record,
-// the sales report and the records check.
+// The shop's other jobs: cancelling a bill, refunds, the cash drawer, business days and the day
+// close, cancelling a goods receipt, stock counts, the activity record, the sales report and the
+// records check. (Exchanging goods is in exchanges.mjs.)
 //
 // Routes:
 //   POST /api/evidence
 //   GET  /api/evidence/:id
-//   GET  /api/holdings
-//   POST /api/legacy-receipts
-//   POST /api/exchanges
-//   GET  /api/exchanges
-//   POST /api/exchanges/:id/approve
-//   POST /api/exchanges/:id/reject
 //   POST /api/sales/:id/cancel
 //   POST /api/refunds
 //   GET  /api/refunds
@@ -123,252 +117,6 @@ export function mountOperations({
     res.set('Cache-Control', 'private, no-store').type(row.mime).send(row.bytes);
   });
 
-  // ---- Exchange rights (holdings), paper receipts and size/colour exchanges ----
-  const holdingSQL = `SELECT h.id::integer AS id,h.product_id,h.unit_price,h.original_quantity,h.quantity,h.net,p.name,p.color,p.size,p.model_id,p.price AS current_price,
-    coalesce((SELECT sum(e.quantity) FROM exchanges e WHERE e.holding_id=h.id AND e.status='pending'),0)::integer AS pending
-    FROM holdings h JOIN products p ON p.id=h.product_id`;
-  app.get('/api/holdings', async (req, res) => {
-    const m = /^(FT|EX|LG)-?(\d{1,18})$/i.exec(
-      z
-        .string()
-        .trim()
-        .max(40)
-        .parse(req.query.doc ?? '')
-        .replace(/\s/g, ''),
-    );
-    if (!m) throw new ApiError(400, 'กรอกเลขเอกสาร เช่น FT-00012, EX-00003 หรือ LG-00001');
-    const [kind, n] = [m[1].toUpperCase(), m[2]];
-    const head = (
-      await pool.query(
-        kind === 'FT'
-          ? `SELECT id,created_at AS date,status FROM sales WHERE number=$1`
-          : kind === 'EX'
-            ? `SELECT id,decided_at AS date,status FROM exchanges WHERE number=$1 AND status='approved'`
-            : `SELECT id,sold_on AS date,'active' AS status FROM legacy_receipts WHERE number=$1`,
-        [n],
-      )
-    ).rows[0];
-    if (!head) throw new ApiError(404, 'ไม่พบเอกสารนี้');
-    const column = { FT: 'sale_id', EX: 'exchange_id', LG: 'legacy_id' }[kind];
-    const rows = (await pool.query(`${holdingSQL} WHERE h.${column}=$1 ORDER BY h.id`, [head.id])).rows;
-    res.json({ document: { kind, number: doc(kind, n), date: head.date, status: head.status }, rows });
-  });
-  app.post('/api/legacy-receipts', async (req, res) => {
-    const b = z
-      .object({
-        paper_no: text(40),
-        sold_on: date,
-        note,
-        evidence_id: z.uuid().nullable().optional(),
-        items: z
-          .array(
-            z
-              .object({
-                id: sku,
-                qty: z.number().int().min(1).max(999),
-                price: amount,
-                net: z.number().int().min(0).max(1000000000),
-              })
-              .strict(),
-          )
-          .min(1)
-          .max(50),
-      })
-      .strict()
-      .parse(req.body);
-    if (new Set(b.items.map(i => i.id)).size !== b.items.length)
-      throw new ApiError(400, 'สินค้าซ้ำในบิลเดียวกัน');
-    res.status(201).json(
-      await mutate(req, async c => {
-        if ((await c.query(`SELECT ${today}<$1::date AS future`, [b.sold_on])).rows[0].future)
-          throw new ApiError(400, 'วันที่บิลต้องไม่เกินวันนี้');
-        if (
-          (
-            await c.query('SELECT 1 FROM legacy_receipts WHERE paper_no=$1 AND sold_on=$2', [
-              b.paper_no,
-              b.sold_on,
-            ])
-          ).rowCount
-        )
-          throw new ApiError(409, 'บันทึกบิลกระดาษเลขนี้ไว้แล้ว');
-        const id = randomUUID();
-        const n = (
-          await c.query(
-            'INSERT INTO legacy_receipts(id,paper_no,sold_on,note,evidence_id,actor) VALUES($1,$2,$3,$4,$5,$6) RETURNING number',
-            [id, b.paper_no, b.sold_on, b.note, await evidence(c, b.evidence_id, req), req.user.id],
-          )
-        ).rows[0].number;
-        for (const i of b.items) {
-          if (!(await c.query('SELECT 1 FROM products WHERE id=$1', [i.id])).rowCount)
-            throw new ApiError(404, `ไม่พบสินค้า ${i.id}`);
-          if (i.net > i.price * i.qty) throw new ApiError(400, 'ราคาสุทธิต้องไม่เกินราคาเต็ม');
-          await c.query(
-            'INSERT INTO holdings(legacy_id,product_id,unit_price,original_quantity,quantity,net) VALUES($1,$2,$3,$4,$4,$5)',
-            [id, i.id, i.price, i.qty, i.net],
-          );
-        }
-        await audit(c, req, 'legacy.recorded', doc('LG', n), {
-          paper_no: b.paper_no,
-          sold_on: b.sold_on,
-          items: b.items,
-        });
-        return { id, number: doc('LG', n) };
-      }),
-    );
-  });
-  // Validation shared by request and approval; the holding row must already be locked for approval.
-  async function checkExchange(c, x, { approving = false } = {}) {
-    const h = (await c.query(`${holdingSQL} WHERE h.id=$1`, [x.holding_id])).rows[0];
-    if (!h) throw new ApiError(404, 'ไม่พบรายการสินค้าในบิล');
-    const t = (await c.query('SELECT * FROM products WHERE id=$1', [x.to_product])).rows[0];
-    if (!t) throw new ApiError(404, 'ไม่พบสินค้าที่ต้องการเปลี่ยน');
-    if (t.id === h.product_id) throw new ApiError(400, 'เลือกไซซ์หรือสีที่ต่างจากเดิม');
-    if (t.model_id !== h.model_id)
-      throw new ApiError(409, 'เปลี่ยนได้เฉพาะสินค้าแบบเดียวกันที่ต่างไซซ์หรือสี');
-    if (h.current_price !== h.unit_price || t.price !== h.unit_price)
-      throw new ApiError(409, 'ราคาตอนนี้ไม่เท่าราคาในบิล จึงเปลี่ยนไม่ได้');
-    const other = h.pending - (approving ? x.quantity : 0);
-    if (x.quantity > h.quantity - other)
-      throw new ApiError(409, `บิลนี้เปลี่ยนได้อีก ${Math.max(0, h.quantity - other)} ชิ้น`);
-    return h;
-  }
-  app.post('/api/exchanges', async (req, res) => {
-    const b = z
-      .object({
-        holding_id: z.coerce.number().int().positive(),
-        quantity: z.number().int().min(1).max(999),
-        to_product: sku,
-        return_location: location,
-        pick_location: location,
-        resellable: z.literal(true),
-        note,
-      })
-      .strict()
-      .parse(req.body);
-    res.status(201).json(
-      await mutate(req, async c => {
-        await c.query('SELECT 1 FROM holdings WHERE id=$1 FOR UPDATE', [b.holding_id]);
-        const h = await checkExchange(c, b);
-        const id = randomUUID();
-        const n = (
-          await c.query(
-            'INSERT INTO exchanges(id,holding_id,quantity,from_product,to_product,return_location,pick_location,note,requested_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING number',
-            [
-              id,
-              h.id,
-              b.quantity,
-              h.product_id,
-              b.to_product,
-              b.return_location,
-              b.pick_location,
-              b.note,
-              req.user.id,
-            ],
-          )
-        ).rows[0].number;
-        await audit(c, req, 'exchange.requested', doc('EX', n), {
-          holding: h.id,
-          from: h.product_id,
-          to: b.to_product,
-          quantity: b.quantity,
-        });
-        return { id, number: doc('EX', n), status: 'pending' };
-      }),
-    );
-  });
-  const exchangeSQL = `SELECT e.*,'EX-'||lpad(e.number::text,5,'0') AS document,r.name AS requested_name,d.name AS decided_name,
-    f.name AS from_name,f.color AS from_color,f.size AS from_size,t.name AS to_name,t.color AS to_color,t.size AS to_size,h.unit_price,
-    CASE WHEN h.sale_id IS NOT NULL THEN (SELECT 'FT-'||lpad(number::text,5,'0') FROM sales WHERE id=h.sale_id)
-         WHEN h.legacy_id IS NOT NULL THEN (SELECT 'LG-'||lpad(number::text,5,'0') FROM legacy_receipts WHERE id=h.legacy_id)
-         ELSE (SELECT 'EX-'||lpad(number::text,5,'0') FROM exchanges WHERE id=h.exchange_id) END AS source_document
-    FROM exchanges e JOIN holdings h ON h.id=e.holding_id JOIN users r ON r.id=e.requested_by LEFT JOIN users d ON d.id=e.decided_by
-    JOIN products f ON f.id=e.from_product JOIN products t ON t.id=e.to_product`;
-  app.get('/api/exchanges', async (req, res) => {
-    const q = z.object({ status: z.enum(['pending', 'approved', 'rejected']).optional() }).parse(req.query);
-    res.json({
-      rows: (
-        await pool.query(
-          `${exchangeSQL} WHERE ($1::text IS NULL OR e.status=$1) AND ($2 OR e.requested_by=$3) ORDER BY e.number DESC LIMIT 100`,
-          [q.status ?? null, req.user.role === 'manager', req.user.id],
-        )
-      ).rows,
-    });
-  });
-  app.post('/api/exchanges/:id/approve', manager, async (req, res) => {
-    const id = z.uuid().parse(req.params.id);
-    res.json(
-      await mutate(req, async c => {
-        const x = (await c.query('SELECT * FROM exchanges WHERE id=$1 FOR UPDATE', [id])).rows[0];
-        if (!x) throw new ApiError(404, 'ไม่พบคำขอเปลี่ยนสินค้า');
-        if (x.status !== 'pending') throw new ApiError(409, 'คำขอนี้มีคนอนุมัติหรือไม่อนุมัติไปแล้ว');
-        await c.query('SELECT 1 FROM holdings WHERE id=$1 FOR UPDATE', [x.holding_id]);
-        const h = await checkExchange(c, x, { approving: true });
-        // Lock both stock rows in a fixed order to avoid deadlocks with other stock commands.
-        const pairs = [
-          [x.from_product, x.return_location],
-          [x.to_product, x.pick_location],
-        ].sort((a, b) => `${a}`.localeCompare(`${b}`));
-        const qty = {};
-        for (const [p, l] of pairs) qty[`${p}:${l}`] = await lockStock(c, p, l);
-        if (qty[`${x.to_product}:${x.pick_location}`] < x.quantity)
-          throw new ApiError(
-            409,
-            `${x.to_product} ที่${x.pick_location === 'box' ? 'กล่อง' : 'เชลฟ์'}มีสินค้าไม่พอ`,
-          );
-        // Keep the first purchase's net value: a partial exchange takes R*k/h rounded down to satang.
-        const value = x.quantity === h.quantity ? h.net : Math.floor((h.net * x.quantity) / h.quantity);
-        await c.query('UPDATE holdings SET quantity=quantity-$2,net=net-$3 WHERE id=$1', [
-          h.id,
-          x.quantity,
-          value,
-        ]);
-        await c.query(
-          'INSERT INTO holdings(exchange_id,product_id,unit_price,original_quantity,quantity,net) VALUES($1,$2,$3,$4,$4,$5)',
-          [x.id, x.to_product, h.unit_price, x.quantity, value],
-        );
-        await c.query('UPDATE stock SET quantity=quantity+$3 WHERE product_id=$1 AND location=$2', [
-          x.from_product,
-          x.return_location,
-          x.quantity,
-        ]);
-        await c.query('UPDATE stock SET quantity=quantity-$3 WHERE product_id=$1 AND location=$2', [
-          x.to_product,
-          x.pick_location,
-          x.quantity,
-        ]);
-        const ref = doc('EX', x.number);
-        await move(c, req, x.from_product, 'เปลี่ยน-รับคืน', x.quantity, x.return_location, ref);
-        await move(c, req, x.to_product, 'เปลี่ยน-จ่ายออก', x.quantity, x.pick_location, ref);
-        await c.query(
-          "UPDATE exchanges SET status='approved',value=$2,decided_by=$3,decided_at=now() WHERE id=$1",
-          [x.id, value, req.user.id],
-        );
-        await audit(c, req, 'exchange.approved', ref, { value });
-        return (await c.query(`${exchangeSQL} WHERE e.id=$1`, [x.id])).rows[0];
-      }),
-    );
-  });
-  app.post('/api/exchanges/:id/reject', manager, async (req, res) => {
-    const id = z.uuid().parse(req.params.id);
-    const b = z
-      .object({ reason: text(300) })
-      .strict()
-      .parse(req.body);
-    res.json(
-      await mutate(req, async c => {
-        const x = (await c.query('SELECT * FROM exchanges WHERE id=$1 FOR UPDATE', [id])).rows[0];
-        if (!x) throw new ApiError(404, 'ไม่พบคำขอเปลี่ยนสินค้า');
-        if (x.status !== 'pending') throw new ApiError(409, 'คำขอนี้มีคนอนุมัติหรือไม่อนุมัติไปแล้ว');
-        await c.query(
-          "UPDATE exchanges SET status='rejected',decided_by=$2,decided_at=now(),decision_reason=$3 WHERE id=$1",
-          [id, req.user.id, b.reason],
-        );
-        await audit(c, req, 'exchange.rejected', doc('EX', x.number), { reason: b.reason });
-        return { ok: true };
-      }),
-    );
-  });
-
   // ---- Whole-bill cancellation, refunds and manager advances ----
   const refundBody = z
     .object({
@@ -379,7 +127,12 @@ export function mountOperations({
       evidence_id: z.uuid().nullable().optional(),
     })
     .strict();
-  async function insertRefund(c, req, r, { saleId = null, cancellationId = null, reason }) {
+  async function insertRefund(
+    c,
+    req,
+    r,
+    { saleId = null, cancellationId = null, exchangeId = null, reason },
+  ) {
     if (r.method === 'พร้อมเพย์' && !r.evidence_id)
       throw new ApiError(400, 'คืนเงินพร้อมเพย์ต้องแนบหลักฐานการโอน');
     if (r.payment_record_id && !saleId) {
@@ -402,7 +155,7 @@ export function mountOperations({
       r.paid_from === 'drawer' && r.method === 'เงินสด' ? await drawerPays(c, r.amount) : await bookingDay(c);
     const n = (
       await c.query(
-        `INSERT INTO refunds(id,sale_id,cancellation_id,amount,method,paid_from,evidence_id,reason,actor,business_date,payment_record_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$11,$10) RETURNING number`,
+        `INSERT INTO refunds(id,sale_id,cancellation_id,amount,method,paid_from,evidence_id,reason,actor,business_date,payment_record_id,exchange_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$11,$10,$12) RETURNING number`,
         [
           id,
           saleId,
@@ -415,6 +168,7 @@ export function mountOperations({
           req.user.id,
           r.payment_record_id ?? null,
           day,
+          exchangeId,
         ],
       )
     ).rows[0].number;
@@ -423,6 +177,7 @@ export function mountOperations({
       method: r.method,
       paid_from: r.paid_from,
       sale: saleId,
+      ...(exchangeId ? { exchange: exchangeId } : {}),
     });
     return doc('RF', n);
   }
@@ -449,7 +204,8 @@ export function mountOperations({
         if (
           (
             await c.query(
-              `SELECT 1 FROM holdings h WHERE h.sale_id=$1 AND (h.quantity<>h.original_quantity OR EXISTS(SELECT 1 FROM exchanges e WHERE e.holding_id=h.id AND e.status<>'rejected')) FOR UPDATE OF h`,
+              `SELECT 1 FROM holdings h WHERE h.sale_id=$1 AND (h.quantity<>h.original_quantity
+                OR EXISTS(SELECT 1 FROM exchanges e WHERE e.original_sale_id=$1 AND e.status NOT IN ('rejected','cancelled'))) FOR UPDATE OF h`,
               [id],
             )
           ).rowCount
@@ -927,6 +683,22 @@ export function mountOperations({
       rows,
     };
   }
+  // Exchanges finished on the days from..to, and what their differences came to (FR-18, FR-19).
+  // Shown apart: the money is already counted where it was received or given back.
+  const exchangesOf = async (c, from, to) => {
+    const r = (
+      await c.query(
+        `SELECT count(*)::integer AS count,
+      coalesce(sum(difference) FILTER (WHERE difference>0 AND difference_method='เงินสด'),0)::integer AS received_cash,
+      coalesce(sum(difference) FILTER (WHERE difference>0 AND difference_method='พร้อมเพย์'),0)::integer AS received_qr,
+      coalesce(-sum(difference) FILTER (WHERE difference<0),0)::integer AS refunded,
+      coalesce((SELECT sum(f.amount) FROM refunds f JOIN exchanges x ON x.id=f.exchange_id WHERE x.status='completed' AND x.business_date BETWEEN $1 AND $2 AND f.paid_from='manager'),0)::integer AS refunded_by_manager
+      FROM exchanges WHERE status='completed' AND business_date BETWEEN $1 AND $2`,
+        [from, to],
+      )
+    ).rows[0];
+    return { ...r, received: r.received_cash + r.received_qr };
+  };
   // ---- The round of a day: closed by the system at 17:00, then counted, then confirmed by the
   // manager (SE02 v.3 FR-27, FR-28; ERD DailyClose: AUTO_CLOSED / COUNTED / CONFIRMED).
   const closeSQL = `SELECT d.id,d.business_date::text AS date,d.revision,d.counted_cash,d.expected_cash,d.difference,d.summary,d.note,d.created_at,
@@ -990,7 +762,8 @@ export function mountOperations({
         .rows;
       const entries = await dayEntries(c, d),
         stock_out = await dayStockOut(c, d),
-        stock_in = await dayStockIn(c, d);
+        stock_in = await dayStockIn(c, d),
+        exchanges = await exchangesOf(c, d, d);
       const day = await currentDay();
       await c.query('COMMIT');
       // Compared value by value: jsonb hands the stored summary back with its keys in another order.
@@ -1000,6 +773,7 @@ export function mountOperations({
         entries,
         stock_out,
         stock_in,
+        exchanges,
         business: { ...day, is_open: d === day.open, closed: d < day.open },
         round: roundState(d, day.open, closes[0]),
         closes,
@@ -1478,6 +1252,16 @@ export function mountOperations({
           [q.from, q.to],
         )
       ).rows[0];
+      const exchanges = await exchangesOf(c, q.from, q.to);
+      const swapped = (
+        await c.query(
+          `SELECT coalesce((SELECT sum(r.unit_cost::bigint*r.quantity) FROM exchange_return_items r JOIN exchanges e ON e.id=r.exchange_id
+            WHERE e.status='completed' AND e.business_date BETWEEN $1 AND $2 AND r.unit_cost IS NOT NULL),0)::integer AS cost_back,
+          coalesce((SELECT sum(n.unit_cost::bigint*n.quantity) FROM exchange_new_items n JOIN exchanges e ON e.id=n.exchange_id
+            WHERE e.status='completed' AND e.business_date BETWEEN $1 AND $2 AND n.removed_at IS NULL AND n.unit_cost IS NOT NULL),0)::integer AS cost_out`,
+          [q.from, q.to],
+        )
+      ).rows[0];
       await c.query('COMMIT');
       const sum = k => days.reduce((a, r) => a + r[k], 0);
       res.json({
@@ -1496,6 +1280,7 @@ export function mountOperations({
           sales_without_cost: cost.sales_uncosted,
           pieces_without_cost: cost.pieces_uncosted,
         },
+        exchanges: { ...exchanges, ...swapped },
       });
     } catch (e) {
       await c.query('ROLLBACK');
@@ -1508,7 +1293,7 @@ export function mountOperations({
   app.get('/api/reconcile', manager, async (req, res) => res.json(await reconcile(pool)));
   // What the drawer holds now, by the records: the figure the round being traded in works with.
   const drawerCash = async c => (await daySummary(c, await bookingDay(c))).expected_cash;
-  return { recordCash, assertDrawerHolds, drawerPays, drawerCash };
+  return { recordCash, assertDrawerHolds, drawerPays, drawerCash, insertRefund };
 }
 
 // ---- Read-only check that the records agree with each other: bills with their lines, bill
@@ -1518,6 +1303,7 @@ export function mountOperations({
 const BILL = "'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0')";
 const GR = "'GR-'||lpad(g.number::text,5,'0')";
 const TR = "'TR-'||lpad(t.number::text,5,'0')";
+const EX = "'EX-'||lpad(e.number::text,5,'0')";
 // The last ledger entry of each stock row. A transfer made before API 1.10.1 wrote one entry,
 // at the place the goods left, so the place they went to cannot be checked until its next entry.
 const STOCK = `SELECT k.product_id,k.location,k.quantity,l.balance,
@@ -1590,6 +1376,31 @@ const checks = [
       coalesce(sum(m.quantity) FILTER (WHERE m.type='ย้ายเข้า' AND m.location=i.to_location),0) AS came_to,count(*) FILTER (WHERE m.type='ย้าย') AS old_style
       FROM movements m WHERE m.reference=${TR} AND m.product_id=i.product_id) x
     WHERE x.left_from<>i.quantity OR (x.old_style=0 AND x.came_to<>i.quantity)`,
+  ],
+  [
+    'exchange_goods',
+    'การเปลี่ยนสินค้าที่เสร็จแล้วมีของเข้า–ออกครบตามรายการ',
+    `SELECT count(*)::int n FROM exchanges e WHERE e.status='completed' AND (
+    EXISTS(SELECT 1 FROM (SELECT product_id,sum(quantity) q FROM exchange_return_items WHERE exchange_id=e.id GROUP BY 1) r
+      WHERE r.q<>coalesce((SELECT sum(m.quantity) FROM movements m WHERE m.reference=${EX} AND m.product_id=r.product_id AND m.type='เปลี่ยน-รับคืน'),0))
+    OR EXISTS(SELECT 1 FROM (SELECT product_id,sum(quantity) q FROM exchange_new_items WHERE exchange_id=e.id AND removed_at IS NULL GROUP BY 1) g
+      WHERE g.q<>coalesce((SELECT sum(m.quantity) FROM movements m WHERE m.reference=${EX} AND m.product_id=g.product_id AND m.type='เปลี่ยน-จ่ายออก'),0)))`,
+  ],
+  [
+    'exchange_money',
+    'ส่วนต่างของการเปลี่ยนสินค้ามีเงินรับหรือเงินคืนตรงยอด',
+    `SELECT count(*)::int n FROM exchanges e WHERE e.status='completed' AND (
+    e.difference<>e.new_value_total-e.return_value_total
+    OR (e.difference>0 AND e.difference<>coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.account='exchange' AND a.exchange_id=e.id),0))
+    OR (e.difference<0 AND -e.difference<>coalesce((SELECT sum(f.amount) FROM refunds f WHERE f.exchange_id=e.id),0)))`,
+  ],
+  [
+    'reservations',
+    'ของที่กันไว้สำหรับเปลี่ยนสินค้ามีอยู่บนเชลฟ์ และเป็นของรายการที่ยังไม่เสร็จ',
+    `SELECT ((SELECT count(*) FROM (SELECT v.product_id,v.location,sum(v.quantity) q FROM stock_reservations v WHERE v.status='HELD' GROUP BY 1,2) h
+      JOIN stock k ON k.product_id=h.product_id AND k.location=h.location WHERE h.q>k.quantity)
+    +(SELECT count(*) FROM stock_reservations v JOIN exchange_new_items n ON n.id=v.new_item_id JOIN exchanges e ON e.id=n.exchange_id
+      WHERE v.status='HELD' AND (e.status<>'approved' OR n.removed_at IS NOT NULL)))::int n`,
   ],
   [
     'drawer_reversals',

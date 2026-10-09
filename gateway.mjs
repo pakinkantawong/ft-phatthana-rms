@@ -223,11 +223,14 @@ export function mountGateway({
   gateway,
   hook,
   broadcast,
+  exchange,
 }) {
   const now = () => clock.now();
   const SELECT = `SELECT g.id,g.internal_ref,g.provider,g.amount,g.status,g.qr_payload,g.expires_at,g.paid_at,g.last_checked_at,g.created_at,g.closed_at,
     g.problem,g.sale_error,g.intent,g.payment_record_id,g.sale_id,u.name AS created_by,g.created_by AS created_by_id,
     (SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') FROM sales s WHERE s.id=g.sale_id) AS sale,
+    g.exchange_id,(SELECT 'EX-'||lpad(e.number::text,5,'0') FROM exchanges e WHERE e.id=g.exchange_id) AS exchange,
+    (SELECT e.status FROM exchanges e WHERE e.id=g.exchange_id) AS exchange_status,
     coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=g.payment_record_id AND a.account='unallocated'),0)::integer AS available
     FROM gateway_payments g JOIN users u ON u.id=g.created_by`;
   // A QR whose time ran out without word from the gateway is not known to be unpaid: until the
@@ -321,8 +324,35 @@ export function mountGateway({
     if (!awaited) {
       await c.query('UPDATE gateway_payments SET sale_error=$2 WHERE id=$1', [
         g.id,
-        'เงินเข้าหลังจากรายการชำระนี้ปิดไปแล้ว ระบบจึงยังไม่ออกบิลให้',
+        g.exchange_id
+          ? 'เงินเข้าหลังจากรายการชำระนี้ปิดไปแล้ว ระบบจึงยังไม่บันทึกการเปลี่ยนสินค้าให้'
+          : 'เงินเข้าหลังจากรายการชำระนี้ปิดไปแล้ว ระบบจึงยังไม่ออกบิลให้',
       ]);
+      return 'APPLIED';
+    }
+    // The difference of an exchange (FR-19): the exchange is finished with this money. If it
+    // cannot be (it was changed or given up meanwhile) the money stays recorded and is followed up.
+    if (g.exchange_id) {
+      await c.query('SAVEPOINT bill');
+      try {
+        await exchange.complete(c, {
+          id: g.exchange_id,
+          actor: g.created_by,
+          paymentId: record,
+          amount: g.amount,
+        });
+        await c.query('RELEASE SAVEPOINT bill');
+        await c.query('UPDATE gateway_payments SET sale_error=NULL WHERE id=$1', [g.id]);
+      } catch (e) {
+        await c.query('ROLLBACK TO SAVEPOINT bill');
+        await c.query('UPDATE gateway_payments SET sale_error=$2 WHERE id=$1', [
+          g.id,
+          e instanceof ApiError
+            ? `ยังไม่ได้บันทึกการเปลี่ยนสินค้า: ${e.message}`
+            : 'บันทึกการเปลี่ยนสินค้าไม่สำเร็จ',
+        ]);
+        await audit(c, g, 'gateway.paid_no_sale', { amount: g.amount }, { byGateway: true, event });
+      }
       return 'APPLIED';
     }
     // FR-13: the bill and the shelf stock, together or not at all. If the bill cannot be made
@@ -527,18 +557,24 @@ export function mountGateway({
     res.json(await view(pool, z.uuid().parse(req.params.id))),
   );
 
-  // ---- FR-34: a payment asked of the gateway for exactly what the cart comes to.
+  // ---- FR-34: a payment asked of the gateway for exactly what the cart comes to, or for
+  // exactly the difference a customer pays in an exchange.
   app.post('/api/gateway/payments', async (req, res) => {
     const b = z
       .object({
-        cart: lineSchema,
+        cart: lineSchema.optional(),
         expectedPrices: z.record(z.string(), z.number().int().positive()).optional(),
         replaces: z.uuid().optional(),
+        exchange_id: z.uuid().optional(),
+        difference: z.number().int().positive().optional(),
       })
       .strict()
       .parse(req.body);
-    const entries = Object.entries(b.cart).sort(([x], [y]) => x.localeCompare(y));
-    if (!entries.length || entries.length > 100) throw new ApiError(400, 'เลือกสินค้า 1–100 รายการ');
+    if (!b.cart === !b.exchange_id || !b.exchange_id !== (b.difference === undefined))
+      throw new ApiError(400, 'ระบุสินค้าในบิล หรือรายการเปลี่ยนสินค้ากับยอดส่วนต่าง อย่างใดอย่างหนึ่ง');
+    const entries = Object.entries(b.cart ?? {}).sort(([x], [y]) => x.localeCompare(y));
+    if (b.cart && (!entries.length || entries.length > 100))
+      throw new ApiError(400, 'เลือกสินค้า 1–100 รายการ');
     const made = await mutate(req, async c => {
       // FR-39: one payment at a time for each cashier. An earlier one whose result is not known
       // is settled first: asking for a second QR could take the customer's money twice.
@@ -572,6 +608,27 @@ export function mountGateway({
         lines.push({ id, name: p.name, color: p.color, size: p.size, price: p.price, qty });
         amount += p.price * qty;
       }
+      let intent = { lines };
+      if (b.exchange_id) {
+        const q = await exchange.quote(c, b.exchange_id);
+        if (q.difference <= 0) throw new ApiError(409, 'การเปลี่ยนนี้ไม่มีส่วนต่างที่ลูกค้าต้องจ่าย');
+        if (q.difference !== b.difference)
+          throw new ApiError(409, 'ยอดส่วนต่างเปลี่ยนไปจากที่แสดง กรุณาตรวจยอดใหม่อีกครั้ง');
+        // One QR at a time for an exchange, whoever asks: two could take the money twice.
+        const other = (
+          await c.query(
+            "SELECT internal_ref FROM gateway_payments WHERE exchange_id=$1 AND status IN ('PENDING','UNKNOWN') LIMIT 1",
+            [b.exchange_id],
+          )
+        ).rows[0];
+        if (other)
+          throw new ApiError(
+            409,
+            `มีรายการชำระ ${other.internal_ref} ของการเปลี่ยนนี้ที่ยังไม่ทราบผล ตรวจผลหรือยกเลิกรายการนั้นก่อนสร้าง QR ใหม่`,
+          );
+        amount = q.difference;
+        intent = { exchange: b.exchange_id, document: q.document, difference: q.difference };
+      }
       if (!Number.isSafeInteger(amount) || amount > 1000000000)
         throw new ApiError(400, 'ยอดขายสูงเกินที่ระบบรับได้');
       const id = randomUUID();
@@ -579,18 +636,19 @@ export function mountGateway({
       // The reference is this shop's own: it is kept whatever the gateway answers (NFR-15).
       const n = (
         await c.query(
-          `INSERT INTO gateway_payments(id,provider,internal_ref,amount,expires_at,created_by,intent,replaces)
-          VALUES($1,$2,$8,$3,$4,$5,$6,$7) RETURNING number`,
+          `INSERT INTO gateway_payments(id,provider,internal_ref,amount,expires_at,created_by,intent,replaces,exchange_id)
+          VALUES($1,$2,$8,$3,$4,$5,$6,$7,$9) RETURNING number`,
           [
             id,
             gateway.provider,
             amount,
             new Date(at.getTime() + QR_MINUTES * 60000),
             req.user.id,
-            JSON.stringify({ lines }),
+            JSON.stringify(intent),
             b.replaces ?? null,
             // Until the row has its number, the reference is the row's own id.
             id,
+            b.exchange_id ?? null,
           ],
         )
       ).rows[0].number;
@@ -600,7 +658,11 @@ export function mountGateway({
         req.user.id,
         'gateway.requested',
         ref,
-        JSON.stringify({ amount, pieces: lines.reduce((a, l) => a + l.qty, 0) }),
+        JSON.stringify(
+          b.exchange_id
+            ? { amount, exchange: intent.document }
+            : { amount, pieces: lines.reduce((a, l) => a + l.qty, 0) },
+        ),
       ]);
       return { id };
     });

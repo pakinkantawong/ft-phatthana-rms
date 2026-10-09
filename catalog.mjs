@@ -358,12 +358,14 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     if (
       (
         await c.query(
-          "SELECT 1 FROM exchanges WHERE status='pending' AND (from_product=$1 OR to_product=$1)",
+          `SELECT 1 FROM exchanges e WHERE e.status IN ('pending','approved') AND (
+            EXISTS(SELECT 1 FROM exchange_return_items r WHERE r.exchange_id=e.id AND r.product_id=$1)
+            OR EXISTS(SELECT 1 FROM exchange_new_items n WHERE n.exchange_id=e.id AND n.product_id=$1 AND n.removed_at IS NULL))`,
           [pid],
         )
       ).rowCount
     )
-      throw new ApiError(409, `${label(p)} มีคำขอเปลี่ยนสินค้ารออนุมัติ ลบไม่ได้`);
+      throw new ApiError(409, `${label(p)} อยู่ในรายการเปลี่ยนสินค้าที่ยังไม่เสร็จ ลบไม่ได้`);
     if (
       (
         await c.query(
