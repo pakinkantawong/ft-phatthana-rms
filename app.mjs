@@ -18,7 +18,7 @@
 //   POST /gateway/webhook      (handled in gateway.mjs)
 import { cleanUsername, mountCatalog } from './catalog.mjs';
 import { mountOperations } from './operations.mjs';
-import { mountEmergency } from './emergency.mjs';
+import { mountLabels } from './labels.mjs';
 import { mountPayments } from './payments.mjs';
 import { mountSuppliers } from './suppliers.mjs';
 import { mountClaims } from './claims.mjs';
@@ -44,8 +44,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.2.0';
-export const MIN_APP = '2.2.0';
+export const API_VERSION = '2.3.0';
+export const MIN_APP = '2.3.0';
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -424,7 +424,7 @@ export function createApp(
         req.user.role === 'manager'
           ? (
               await c.query(
-                `SELECT (SELECT count(*) FROM exchanges WHERE status='pending')::integer AS exchanges,(SELECT count(*) FROM stock_counts WHERE status='submitted')::integer AS counts,(SELECT count(*) FROM emergency_batches WHERE status='submitted')::integer AS emergency,(SELECT count(*) FROM supplier_claims WHERE status='REQUESTED')::integer AS claims`,
+                `SELECT (SELECT count(*) FROM exchanges WHERE status='pending')::integer AS exchanges,(SELECT count(*) FROM stock_counts WHERE status='submitted')::integer AS counts,(SELECT count(*) FROM supplier_claims WHERE status='REQUESTED')::integer AS claims`,
               )
             ).rows[0]
           : null;
@@ -768,7 +768,7 @@ export function createApp(
     broadcast,
   };
   Object.assign(drawer, mountOperations(context));
-  mountEmergency(context);
+  mountLabels(context);
   mountPayments(context);
   mountSuppliers({ ...context, drawer });
   mountClaims({ ...context, drawer });

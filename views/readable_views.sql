@@ -319,22 +319,10 @@ SELECT id AS "ID", count_id AS "StockCount_ID", approved_by AS "ApprovedBy", del
   reason AS "Reason", created_at AS "ApprovedDateTime", product_id AS "SKU_ID", location AS "Location_ID" FROM stock_adjustments;
 
 -- ERD 8
-CREATE VIEW se02."ReconciliationBatch" AS
-SELECT id AS "ID", created_by AS "CreatedBy", decided_by AS "ApprovedBy", 'EB-'||lpad(number::text,5,'0') AS "BatchNo",
-  status AS "Status", decided_at AS "ApprovedDateTime" FROM emergency_batches;
 CREATE VIEW se02."SkuHold" AS
 SELECT id AS "ID", CASE WHEN source='emergency' THEN source_id END AS "ReconciliationBatch_ID",
   CASE WHEN source='count' THEN source_id END AS "StockCount_ID", product_id AS "SKU_ID", location AS "Location_ID",
   created_at AS "HoldStart", released_at AS "HoldEnd", CASE WHEN released_at IS NULL THEN 'active' ELSE 'released' END AS "Status" FROM sku_holds;
-CREATE VIEW se02."EmergencyBill" AS
-SELECT b.id AS "ID", b.batch_id AS "ReconciliationBatch_ID", b.sale_id AS "Sale_ID", b.created_by AS "ImportedBy", b.paper_no AS "EmergencyBillNo",
-  b.sold_at AS "SaleDateTime", b.created_at AS "ImportedDateTime", b.method AS "PaymentChannel",
-  (SELECT coalesce(sum(i.price*i.quantity),0) FROM emergency_bill_items i WHERE i.bill_id=b.id)-b.discount AS "TotalAmount",
-  b.request_key AS "PendingRequest_ID", coalesce(b.resolution,'pending') AS "Status" FROM emergency_bills b;
-CREATE VIEW se02."EmergencyBillItem" AS
-SELECT i.bill_id AS "EmergencyBill_ID", i.product_id AS "SKU_ID", b.location AS "Location_ID", i.quantity AS "Quantity", i.price AS "UnitPrice"
-FROM emergency_bill_items i JOIN emergency_bills b ON b.id=i.bill_id;
-
 -- ERD 8 of SE02 v.3: claims sent to suppliers
 CREATE VIEW se02."SupplierClaim" AS
 SELECT id AS "ID", supplier_id AS "Supplier_ID", receipt_id AS "GoodsReceipt_ID", requested_by AS "RequestedBy", decided_by AS "ApprovedBy",

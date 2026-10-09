@@ -12,7 +12,10 @@
 !migration-runner.mjs
 !catalog.mjs
 !operations.mjs
-!emergency.mjs
+!labels.mjs
+!assets/
+!assets/fonts/
+!assets/fonts/*
 !payments.mjs
 !suppliers.mjs
 !claims.mjs
