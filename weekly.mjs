@@ -39,6 +39,13 @@ const shift = (day, n) => {
 /** The Sunday that begins the week of [day]. */
 export const weekOf = day => shift(day, -new Date(`${day}T00:00:00Z`).getUTCDay());
 const doc = n => `WK-${String(n).padStart(5, '0')}`;
+const thaiDay = day =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('th-TH', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
 
 export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, drawer }) {
   const audit = (c, req, action, reference, details = {}) =>
@@ -104,7 +111,17 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
     return start;
   };
   // What the drawer holds by the records, and what of it is above the change fund.
-  const drawerNow = async c => {
+  const drawerNow = async (c, req = null) => {
+    // Kept from staff while the last closed round waits for its count (see GET /api/cash).
+    const blind = req && req.user.role !== 'manager' ? await drawer.countFirst(c, await bookingDay()) : null;
+    if (blind)
+      return {
+        drawer_cash: null,
+        change_fund: CHANGE_FUND,
+        expected_handover: null,
+        top_up_needed: null,
+        count_first: blind,
+      };
     const cash = await drawer.drawerCash(c);
     return {
       drawer_cash: cash,
@@ -164,7 +181,9 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
         handover: w,
       });
     }
-    res.json({ today, rows, ...(await drawerNow(pool)) });
+    const waits = await drawer.uncountedRounds(pool, first, shift(current, 6));
+    for (const r of rows) r.uncounted = waits.filter(d => d >= r.week_start && d <= r.week_end);
+    res.json({ today, rows, ...(await drawerNow(pool, req)) });
   });
   app.get('/api/weeks/:start', async (req, res) => {
     const start = sunday(req.params.start);
@@ -203,7 +222,9 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
       compensations,
       // What the manager is still owed, for taking it out of this handover.
       advances: req.user.role === 'manager' ? await outstanding(pool) : [],
-      ...(await drawerNow(pool)),
+      // Rounds of this week still to be counted: the handover waits for them.
+      uncounted: await drawer.uncountedRounds(pool, start, shift(start, 6)),
+      ...(await drawerNow(pool, req)),
     });
   });
 
@@ -228,16 +249,14 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
         if (today <= end)
           throw new ApiError(409, 'สัปดาห์นี้ยังไม่สิ้นสุด ส่งมอบเงินได้หลังปิดรอบวันเสาร์ 17:00 น.');
         if (await standing(c, start)) throw new ApiError(409, 'สัปดาห์นี้บันทึกส่งมอบเงินไปแล้ว');
-        // The Saturday round is counted first: its count is of the drawer before the money leaves.
-        const saturday = (
-          await c.query(
-            `SELECT (EXISTS(SELECT 1 FROM sales s WHERE ${DAY}=$1) OR EXISTS(SELECT 1 FROM cash_movements WHERE business_date=$1)) AS used,
-            EXISTS(SELECT 1 FROM daily_closes WHERE business_date=$1) AS counted`,
-            [end],
-          )
-        ).rows[0];
-        if (saturday.used && !saturday.counted)
-          throw new ApiError(409, 'นับเงินปิดรอบวันเสาร์ก่อน แล้วจึงบันทึกส่งมอบเงิน');
+        // Every round of the week is counted first (the owner's rule, 2026-10-10): the Saturday
+        // count is of the drawer before the money leaves, and no day of the week is left open.
+        const waiting = await drawer.uncountedRounds(c, start, end);
+        if (waiting.length)
+          throw new ApiError(
+            409,
+            `นับเงินปิดรอบให้ครบทุกวันของสัปดาห์ก่อน แล้วจึงบันทึกส่งมอบเงิน ยังไม่ได้นับ: ${waiting.map(thaiDay).join(', ')}`,
+          );
         const now = await drawerNow(c);
         if (b.drawer_cash !== undefined && b.drawer_cash !== now.drawer_cash)
           throw new ApiError(
@@ -517,6 +536,49 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
     };
   };
   app.get('/api/change-fund', manager, async (req, res) => res.json(await fund(pool)));
+  // Money the manager put into the drawer is given back the same ways as a refund the manager
+  // paid: cash from the drawer, a transfer from the shop's account, or out of a handover.
+  app.post('/api/change-fund/top-ups/:id/settle', manager, async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const b = z
+      .object({
+        amount: z.number().int().min(1).max(1000000000),
+        paid_from: z.enum(['drawer', 'transfer']),
+        note: blank(200),
+      })
+      .strict()
+      .parse(req.body);
+    res.json(
+      await mutate(req, async c => {
+        const k = (await c.query('SELECT * FROM cash_movements WHERE id=$1 FOR UPDATE', [id])).rows[0];
+        if (
+          !k ||
+          !k.owed_to_manager ||
+          (await c.query('SELECT 1 FROM cash_movements WHERE reverses=$1', [id])).rowCount
+        )
+          throw new ApiError(404, 'ไม่พบเงินที่ผู้จัดการเติมเข้าลิ้นชัก');
+        const settled = Number(
+          (
+            await c.query('SELECT coalesce(sum(amount),0) AS v FROM manager_settlements WHERE top_up_id=$1', [
+              id,
+            ])
+          ).rows[0].v,
+        );
+        if (settled + b.amount > k.amount)
+          throw new ApiError(409, `จ่ายคืนได้อีกไม่เกิน ${baht(k.amount - settled)} บาท`);
+        const day = b.paid_from === 'drawer' ? await drawer.drawerPays(c, b.amount) : await bookingDay();
+        await c.query(
+          'INSERT INTO manager_settlements(top_up_id,amount,paid_from,note,actor,business_date) VALUES($1,$2,$3,$4,$5,$6)',
+          [id, b.amount, b.paid_from, b.note, req.user.id, day],
+        );
+        await audit(c, req, 'top_up.settled', `TU-${String(id).padStart(5, '0')}`, {
+          amount: b.amount,
+          paid_from: b.paid_from,
+        });
+        return fund(c);
+      }),
+    );
+  });
   // Real money put into the drawer by the manager, from their own account: the drawer has it
   // from now, and the shop owes it back (taken out of a handover later, as a compensation).
   app.post('/api/change-fund/top-up', manager, async (req, res) => {

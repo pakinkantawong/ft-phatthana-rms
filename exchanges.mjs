@@ -143,6 +143,51 @@ export function mountExchanges({
     const today = (await currentDay()).today;
     return { last_day: last, today, within: today <= last };
   };
+  // The right to exchange ends a week after the first purchase. A request still open after its
+  // last day is closed by the system, and what was kept aside can be sold again (the owner's
+  // rule, 2026-10-10). One whose QR has no answer yet waits: its money may still arrive.
+  const EXPIRED = 'พ้นกำหนดเปลี่ยนสินค้า 7 วันนับจากวันซื้อ ระบบยกเลิกรายการและปล่อยสินค้าที่กันไว้';
+  async function expire() {
+    const today = (await currentDay()).today;
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const rows = (
+        await c.query(
+          `SELECT e.id,e.number,e.status,e.requested_by FROM exchanges e JOIN sales s ON s.id=e.original_sale_id
+          WHERE e.status=ANY($1) AND (s.created_at ${BKK})::date+$2::integer<$3::date
+          AND NOT EXISTS(SELECT 1 FROM gateway_payments g WHERE g.exchange_id=e.id AND g.status IN ('PENDING','UNKNOWN'))
+          ORDER BY e.number FOR UPDATE OF e SKIP LOCKED`,
+          [OPEN, EXCHANGE_DAYS, today],
+        )
+      ).rows;
+      for (const x of rows) {
+        await release(c, x.id);
+        await c.query(
+          "UPDATE exchanges SET status='cancelled',cancelled_at=now(),cancel_reason=$2 WHERE id=$1",
+          [x.id, EXPIRED],
+        );
+        // Done by the system: the person named is the one who asked for the exchange.
+        await c.query(
+          "INSERT INTO audit_logs(actor,action,reference,details,actor_type) VALUES($1,'exchange.expired',$2,$3,'SYSTEM')",
+          [x.requested_by, doc('EX', x.number), JSON.stringify({ was: x.status, today })],
+        );
+      }
+      await c.query('COMMIT');
+      return rows.length;
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  exchange.expire = expire;
+  // Before anything is read or done with an exchange, the ones past their last day are closed.
+  app.use(['/api/exchanges', '/api/holdings'], async (req, res, next) => {
+    await expire();
+    next();
+  });
   // The bill a customer brings, with what can still be exchanged from it.
   app.get('/api/exchanges/source', async (req, res) => {
     const [kind, n] = parseDoc(req.query.doc);
@@ -693,6 +738,13 @@ export function mountExchanges({
       })
       .strict()
       .parse(req.body);
+    // A refund the manager pays from their own pocket is owed back by the shop: only the manager
+    // says so.
+    if (b.refund?.paid_from === 'manager') {
+      req.requiresManager = true;
+      if (req.user.role !== 'manager')
+        throw new ApiError(403, 'การคืนเงินแบบผู้จัดการจ่ายแทน ให้ผู้จัดการเป็นผู้บันทึก');
+    }
     res.json(
       await mutate(req, async c => {
         await noOpenQr(c, id);

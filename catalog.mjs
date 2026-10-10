@@ -117,7 +117,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       );
     else {
       await c.query(
-        'INSERT INTO products(id,name,color,size,barcode,price,threshold,model_id,unit,box_threshold) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,5))',
+        'INSERT INTO products(id,name,color,size,barcode,price,threshold,model_id,unit,box_threshold) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,3))',
         [
           p.id,
           p.name,
@@ -207,8 +207,10 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       .object({
         name: text(120),
         price: z.number().int().min(1).max(10000000),
-        threshold: z.number().int().min(0).max(9999).default(5),
-        box_threshold: z.number().int().min(0).max(9999).default(5),
+        // Unless told otherwise a product warns when 3 pieces are left, shelf and box each
+        // (the owner's rule, 2026-10-10).
+        threshold: z.number().int().min(0).max(9999).default(3),
+        box_threshold: z.number().int().min(0).max(9999).default(3),
         unit: text(20).default('ชิ้น'),
         model_id: id.optional(),
         category: blank(40).optional(),

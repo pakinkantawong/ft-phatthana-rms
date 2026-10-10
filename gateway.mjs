@@ -214,6 +214,7 @@ const lineSchema = z.record(z.string().min(1).max(40), z.number().int().min(1).m
 export function mountGateway({
   app,
   pool,
+  manager,
   mutate,
   ApiError,
   saleSQL,
@@ -720,9 +721,11 @@ export function mountGateway({
   });
 
   // ---- The simulator's controls: what a tester makes the "bank" do. Not there with a real gateway.
+  // Saying that money came in makes a bill without money, so the controls are the manager's
+  // (the owner's rule, 2026-10-10).
   if (gateway.simulated) {
-    app.get('/api/gateway/simulator', async (req, res) => res.json(await gateway.orders()));
-    app.post('/api/gateway/simulator', async (req, res) => {
+    app.get('/api/gateway/simulator', manager, async (req, res) => res.json(await gateway.orders()));
+    app.post('/api/gateway/simulator', manager, async (req, res) => {
       const b = z
         .object({
           action: z.enum([

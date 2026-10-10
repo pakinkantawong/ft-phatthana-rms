@@ -328,11 +328,14 @@ export function mountOperations({
       d = date.optional().parse(req.query.date) ?? day.open;
     // opening_needed: the drawer has never been counted, so the first count is still to be made.
     const open = day.open;
+    // What the drawer holds by the records: everyone at the till may see it, except staff while
+    // the last closed round waits for its count (they count without the figure, FR-28).
+    const blind = req.user.role === 'manager' ? null : await countFirst(pool, open);
     res.json({
       rows: (await pool.query(`${cashSQL} WHERE c.business_date=$1 ORDER BY c.id`, [d])).rows,
       opening_needed: d === open && (await dayStart(pool, d)).source === 'none',
-      // What the drawer holds by the records: everyone at the till may see it.
-      expected_cash: (await daySummary(pool, d)).expected_cash,
+      expected_cash: blind ? null : (await daySummary(pool, d)).expected_cash,
+      count_first: blind,
     });
   });
   // One drawer entry, booked to the open business day. Used by the drawer page, by a goods
@@ -626,8 +629,8 @@ export function mountOperations({
       FROM cash_movements m JOIN users u ON u.id=m.actor WHERE m.business_date=$1
     UNION ALL SELECT r.created_at,'refund',-r.amount,r.reason,u.name,'RF-'||lpad(r.number::text,5,'0'),NULL,false,NULL,false
       FROM refunds r JOIN users u ON u.id=r.actor WHERE r.business_date=$1 AND r.paid_from='drawer' AND r.method='เงินสด'
-    UNION ALL SELECT s.created_at,'settlement',-s.amount,s.note,u.name,'RF-'||lpad(r.number::text,5,'0'),NULL,false,NULL,false
-      FROM manager_settlements s JOIN refunds r ON r.id=s.refund_id JOIN users u ON u.id=s.actor WHERE s.business_date=$1 AND s.paid_from='drawer'
+    UNION ALL SELECT s.created_at,'settlement',-s.amount,s.note,u.name,coalesce('RF-'||lpad(r.number::text,5,'0'),'TU-'||lpad(s.top_up_id::text,5,'0')),NULL,false,NULL,false
+      FROM manager_settlements s LEFT JOIN refunds r ON r.id=s.refund_id JOIN users u ON u.id=s.actor WHERE s.business_date=$1 AND s.paid_from='drawer'
     UNION ALL SELECT p.created_at,'received',p.amount,a.note,u.name,'',NULL,false,NULL,false
       FROM payment_records p JOIN payment_attempts a ON a.id=p.attempt_id JOIN users u ON u.id=p.actor
       WHERE p.source='received' AND p.method='เงินสด' AND coalesce(p.business_date,(p.created_at ${BKK})::date)=$1) e ORDER BY at`,
@@ -731,10 +734,9 @@ export function mountOperations({
   // Read by everyone: staff count, the manager confirms. The payment record that the database
   // writes for a bill carries no day of its own: the bill names the round, so a bill made after
   // 17:00 does not bring back the calendar day's round, which had already closed.
-  app.get('/api/days', async (req, res) => {
-    const day = await currentDay();
-    const dates = (
-      await pool.query(
+  const roundDays = async (c, open, from = null) =>
+    (
+      await c.query(
         `SELECT d::text AS d FROM (
         SELECT coalesce(business_date,(created_at ${BKK})::date) AS d FROM sales
         UNION SELECT business_date FROM cash_movements UNION SELECT business_date FROM refunds
@@ -742,10 +744,35 @@ export function mountOperations({
         UNION SELECT coalesce(business_date,(created_at ${BKK})::date) FROM payment_records
           WHERE source NOT IN ('sale','legacy_sale')
         UNION SELECT business_date FROM goods_receipts WHERE paid_cash>0 AND business_date IS NOT NULL) x
-        WHERE d IS NOT NULL AND d<$1 ORDER BY d DESC LIMIT 60`,
-        [day.open],
+        WHERE d IS NOT NULL AND d<$1 AND ($2::date IS NULL OR d>=$2) ORDER BY d DESC LIMIT 60`,
+        [open, from],
       )
     ).rows.map(r => r.d);
+  // Of the closed rounds from..to, the ones nobody has counted yet, oldest first.
+  const uncountedRounds = async (c, from, to) => {
+    const days = (await roundDays(c, (await currentDay()).open, from)).filter(d => d <= to);
+    const counted = new Set(
+      (
+        await c.query(
+          'SELECT DISTINCT business_date::text AS d FROM daily_closes WHERE business_date=ANY($1::date[])',
+          [days],
+        )
+      ).rows.map(r => r.d),
+    );
+    return days.filter(d => !counted.has(d)).reverse();
+  };
+  // The last closed round, while it waits for its count: what the drawer holds now would tell
+  // staff the figure they are about to count against, so it is kept from them until then.
+  async function countFirst(c, open) {
+    const last = (await roundDays(c, open))[0];
+    if (!last) return null;
+    return (await c.query('SELECT 1 FROM daily_closes WHERE business_date=$1', [last])).rowCount
+      ? null
+      : last;
+  }
+  app.get('/api/days', async (req, res) => {
+    const day = await currentDay();
+    const dates = await roundDays(pool, day.open);
     const last = Object.fromEntries(
       (
         await pool.query(
@@ -776,6 +803,16 @@ export function mountOperations({
         exchanges = await exchangesOf(c, d, d);
       const day = await currentDay();
       await c.query('COMMIT');
+      // Staff count a closed round without the figures of the records: they type what is in the
+      // drawer, and the difference is said afterwards (the owner's rule, 2026-10-10).
+      if (req.user.role !== 'manager' && d < day.open && !closes[0]?.confirmed_at)
+        return res.json({
+          date: d,
+          blind: true,
+          business: { ...day, is_open: false, closed: true },
+          round: roundState(d, day.open, closes[0]),
+          closes: [],
+        });
       // Compared value by value: jsonb hands the stored summary back with its keys in another order.
       const shape = items => JSON.stringify(items.map(i => [i.category, i.method, i.count, i.amount]));
       res.json({
@@ -1303,7 +1340,7 @@ export function mountOperations({
   app.get('/api/reconcile', manager, async (req, res) => res.json(await reconcile(pool)));
   // What the drawer holds now, by the records: the figure the round being traded in works with.
   const drawerCash = async c => (await daySummary(c, await bookingDay(c))).expected_cash;
-  return { recordCash, assertDrawerHolds, drawerPays, drawerCash, insertRefund };
+  return { recordCash, assertDrawerHolds, drawerPays, drawerCash, insertRefund, uncountedRounds, countFirst };
 }
 
 // ---- Read-only check that the records agree with each other: bills with their lines, bill

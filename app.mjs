@@ -45,8 +45,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.5.0';
-export const MIN_APP = '2.5.0';
+export const API_VERSION = '2.6.0';
+export const MIN_APP = '2.6.0';
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -408,6 +408,8 @@ export function createApp(
     next();
   };
   app.get('/api/state', async (req, res) => {
+    // Exchanges past their last day are closed first, so the shelf figures below are free of them.
+    await context.exchange.expire?.();
     const c = await pool.connect();
     try {
       await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -647,8 +649,9 @@ export function createApp(
       ]);
       await move(c, req, i.id, 'รับเข้า', i.quantity, i.location, number);
     }
+    // Goods given free do not change what the item costs: the last price paid stays.
     for (const [product, cost] of price)
-      await c.query('UPDATE products SET unit_cost=$2 WHERE id=$1', [product, cost]);
+      if (cost > 0) await c.query('UPDATE products SET unit_cost=$2 WHERE id=$1', [product, cost]);
     await c.query('INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,$2,$3,$4)', [
       req.user.id,
       'receipt.recorded',
@@ -733,8 +736,10 @@ export function createApp(
                 id: sku,
                 location,
                 quantity,
-                // What one piece was bought for, in satang. 0 for goods given free.
+                // What one piece was bought for, in satang. 0 only for goods given free, and
+                // then said so: a forgotten price would make the profit look higher than it is.
                 unit_cost: z.number().int().min(0).max(100000000),
+                free: z.boolean().optional(),
               })
               .strict(),
           )
@@ -745,6 +750,11 @@ export function createApp(
       .parse(req.body);
     if (new Set(b.items.map(i => `${i.id}:${i.location}`)).size !== b.items.length)
       throw new ApiError(400, 'สินค้าและตำแหน่งซ้ำในใบรับสินค้า');
+    for (const i of b.items) {
+      if (i.unit_cost === 0 && i.free !== true)
+        throw new ApiError(400, `${i.id} ราคาซื้อเป็น 0 ใส่ราคาซื้อ หรือยืนยันว่าเป็นของแถม`);
+      if (i.unit_cost > 0 && i.free) throw new ApiError(400, `${i.id} ของแถมต้องมีราคาซื้อเป็น 0`);
+    }
     res
       .status(201)
       .json(await mutate(req, c => receiveStock(c, req, b.items, b.supplier_id, b.supplier_invoice_no)));

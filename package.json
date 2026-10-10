@@ -1,6 +1,6 @@
 {
   "name": "ft-rms",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,7 @@
     "db:migrate:cloud": "node --env-file=.env.cloud migrate.mjs",
     "test:config": "node --test test/database-config.test.mjs",
     "test:api": "node --test test/api.test.mjs",
-    "check": "node --check app.mjs && node --check database.mjs && node --check server.mjs && node --check migrate.mjs && node --check dev.mjs && node --check scripts/prepare-deploy.mjs && node --check migration-runner.mjs && node --check catalog.mjs && node --check operations.mjs && node --check exchanges.mjs && node --check labels.mjs && node --check payments.mjs && node --check suppliers.mjs && node --check claims.mjs && node --check gateway.mjs && node --check weekly.mjs && node --check scripts/set-password.mjs && node --check scripts/backup-database.mjs && node --check scripts/clear-test-data.mjs && node --check scripts/reconcile.mjs && node --check scripts/opening-balance.mjs",
+    "check": "node --check app.mjs && node --check database.mjs && node --check server.mjs && node --check migrate.mjs && node --check dev.mjs && node --check scripts/prepare-deploy.mjs && node --check migration-runner.mjs && node --check catalog.mjs && node --check operations.mjs && node --check exchanges.mjs && node --check labels.mjs && node --check payments.mjs && node --check suppliers.mjs && node --check claims.mjs && node --check gateway.mjs && node --check weekly.mjs && node --check scripts/set-password.mjs && node --check scripts/backup-database.mjs && node --check scripts/clear-test-data.mjs && node --check scripts/reconcile.mjs && node --check scripts/opening-balance.mjs && node --check scripts/opening-stock.mjs && node --check scripts/set-alert-points.mjs",
     "prepare:deploy": "node scripts/prepare-deploy.mjs",
     "format": "npx --yes prettier@3 --write \"*.mjs\" \"scripts/*.mjs\" \"test/*.mjs\"",
     "migrate:check": "node migrate.mjs --dry-run",
@@ -23,7 +23,10 @@
     "db:compare:cloud": "node --env-file=.env.cloud scripts/backup-database.mjs compare",
     "data:clear:cloud": "node --env-file=.env.cloud scripts/clear-test-data.mjs",
     "db:reconcile:cloud": "node --env-file=.env.cloud scripts/reconcile.mjs",
-    "data:opening:cloud": "node --env-file=.env.cloud scripts/opening-balance.mjs"
+    "data:opening:cloud": "node --env-file=.env.cloud scripts/opening-balance.mjs",
+    "data:stock-form:cloud": "node --env-file=.env.cloud scripts/opening-stock.mjs form",
+    "data:stock-import:cloud": "node --env-file=.env.cloud scripts/opening-stock.mjs import",
+    "data:alert-points:cloud": "node --env-file=.env.cloud scripts/set-alert-points.mjs"
   },
   "dependencies": {
     "argon2": "^0.45.1",
