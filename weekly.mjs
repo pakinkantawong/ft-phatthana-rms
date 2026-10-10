@@ -6,7 +6,9 @@
 // money the manager takes back what they paid for the shop from their own pocket (the amount
 // still owed goes down; the drawer is not touched and no refund is recorded twice) and deposits
 // the rest in the bank (a record only: the drawer was reduced already, at the handover).
-// When the drawer holds less than the change fund, the manager records the real money put in.
+// When the drawer holds less than the change fund, or runs out in the middle of a week, the
+// manager puts money in from their own account: the shop owes it back, and it too comes out of
+// the handed money (the owner's rule, 2026-10-10).
 //
 // Routes:
 //   GET  /api/weeks
@@ -111,10 +113,16 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
       top_up_needed: Math.max(0, CHANGE_FUND - cash),
     };
   };
-  // Money the manager paid for the shop that has not been given back yet.
-  const advancesSQL = `SELECT r.id,'RF-'||lpad(r.number::text,5,'0') AS number,r.amount,r.method,r.reason,r.created_at,u.name AS actor,
+  // Money the manager paid for the shop that has not been given back yet: a refund paid to a
+  // customer from their own pocket, or money of their own put into the drawer. A top-up that
+  // was cancelled is not owed.
+  const advancesSQL = `SELECT 'refund' AS kind,r.id::text AS id,'RF-'||lpad(r.number::text,5,'0') AS number,r.amount,r.method,r.reason,r.created_at,u.name AS actor,
     coalesce((SELECT sum(m.amount) FROM manager_settlements m WHERE m.refund_id=r.id),0)::integer AS settled
-    FROM refunds r JOIN users u ON u.id=r.actor WHERE r.paid_from='manager'`;
+    FROM refunds r JOIN users u ON u.id=r.actor WHERE r.paid_from='manager'
+    UNION ALL SELECT 'top_up',k.id::text,'TU-'||lpad(k.id::text,5,'0'),k.amount,'เงินสด',k.reason,k.created_at,u.name,
+    coalesce((SELECT sum(m.amount) FROM manager_settlements m WHERE m.top_up_id=k.id),0)::integer
+    FROM cash_movements k JOIN users u ON u.id=k.actor
+    WHERE k.owed_to_manager AND k.reverses IS NULL AND NOT EXISTS(SELECT 1 FROM cash_movements x WHERE x.reverses=k.id)`;
   const outstanding = async c =>
     (await c.query(`SELECT * FROM (${advancesSQL}) a WHERE settled<amount ORDER BY created_at`)).rows.map(
       a => ({
@@ -175,8 +183,11 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
     const compensations = w
       ? (
           await pool.query(
-            `SELECT m.id::integer AS id,m.amount,m.note,m.created_at,u.name AS actor,'RF-'||lpad(r.number::text,5,'0') AS refund,r.reason
-            FROM manager_settlements m JOIN refunds r ON r.id=m.refund_id JOIN users u ON u.id=m.actor WHERE m.weekly_summary_id=$1 ORDER BY m.id`,
+            `SELECT m.id::integer AS id,m.amount,m.note,m.created_at,u.name AS actor,
+            coalesce('RF-'||lpad(r.number::text,5,'0'),'TU-'||lpad(k.id::text,5,'0')) AS refund,coalesce(r.reason,k.reason) AS reason,
+            CASE WHEN m.top_up_id IS NULL THEN 'refund' ELSE 'top_up' END AS kind
+            FROM manager_settlements m LEFT JOIN refunds r ON r.id=m.refund_id LEFT JOIN cash_movements k ON k.id=m.top_up_id
+            JOIN users u ON u.id=m.actor WHERE m.weekly_summary_id=$1 ORDER BY m.id`,
             [w.id],
           )
         ).rows
@@ -427,33 +438,61 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
   app.post('/api/weeks/:start/compensations', manager, async (req, res) => {
     const start = sunday(req.params.start);
     const b = z
-      .object({ refund_id: z.uuid(), amount: z.number().int().min(1).max(1000000000), note: blank(300) })
+      .object({
+        refund_id: z.uuid().optional(),
+        top_up_id: z.number().int().positive().optional(),
+        amount: z.number().int().min(1).max(1000000000),
+        note: blank(300),
+      })
       .strict()
       .parse(req.body);
+    if ((b.refund_id === undefined) === (b.top_up_id === undefined))
+      throw new ApiError(
+        400,
+        'ระบุรายการที่หักคืน: เงินที่จ่ายแทนลูกค้า หรือเงินที่เติมเข้าลิ้นชัก อย่างใดอย่างหนึ่ง',
+      );
     res.status(201).json(
       await mutate(req, async c => {
         const w = await confirmed(c, start);
-        const r = (await c.query('SELECT * FROM refunds WHERE id=$1 FOR UPDATE', [b.refund_id])).rows[0];
-        if (!r || r.paid_from !== 'manager') throw new ApiError(404, 'ไม่พบเงินที่ผู้จัดการจ่ายแทนร้าน');
+        // What is owed: a refund the manager paid, or money of their own put into the drawer.
+        let owed, number;
+        if (b.refund_id) {
+          const r = (await c.query('SELECT * FROM refunds WHERE id=$1 FOR UPDATE', [b.refund_id])).rows[0];
+          if (!r || r.paid_from !== 'manager') throw new ApiError(404, 'ไม่พบเงินที่ผู้จัดการจ่ายแทนร้าน');
+          owed = r.amount;
+          number = `RF-${String(r.number).padStart(5, '0')}`;
+        } else {
+          const k = (await c.query('SELECT * FROM cash_movements WHERE id=$1 FOR UPDATE', [b.top_up_id]))
+            .rows[0];
+          if (
+            !k ||
+            !k.owed_to_manager ||
+            (await c.query('SELECT 1 FROM cash_movements WHERE reverses=$1', [b.top_up_id])).rowCount
+          )
+            throw new ApiError(404, 'ไม่พบเงินที่ผู้จัดการเติมเข้าลิ้นชัก');
+          owed = k.amount;
+          number = `TU-${String(k.id).padStart(5, '0')}`;
+        }
         const settled = Number(
           (
-            await c.query('SELECT coalesce(sum(amount),0) AS v FROM manager_settlements WHERE refund_id=$1', [
-              b.refund_id,
-            ])
+            await c.query(
+              `SELECT coalesce(sum(amount),0) AS v FROM manager_settlements WHERE ${b.refund_id ? 'refund_id' : 'top_up_id'}=$1`,
+              [b.refund_id ?? b.top_up_id],
+            )
           ).rows[0].v,
         );
-        if (b.amount > r.amount - settled)
-          throw new ApiError(409, `รายการนี้ค้างชดเชย ${baht(r.amount - settled)} บาท หักเกินนั้นไม่ได้`);
+        if (b.amount > owed - settled)
+          throw new ApiError(409, `รายการนี้ค้างชดเชย ${baht(owed - settled)} บาท หักเกินนั้นไม่ได้`);
         if (b.amount > w.to_deposit)
           throw new ApiError(409, `เงินส่งมอบ ${w.number} เหลือ ${baht(w.to_deposit)} บาท หักเกินนั้นไม่ได้`);
         await c.query(
-          `INSERT INTO manager_settlements(refund_id,amount,paid_from,note,actor,business_date,weekly_summary_id) VALUES($1,$2,'handover',$3,$4,$5,$6)`,
-          [b.refund_id, b.amount, b.note, req.user.id, await bookingDay(), w.id],
+          `INSERT INTO manager_settlements(refund_id,top_up_id,amount,paid_from,note,actor,business_date,weekly_summary_id) VALUES($1,$2,$3,'handover',$4,$5,$6,$7)`,
+          [b.refund_id ?? null, b.top_up_id ?? null, b.amount, b.note, req.user.id, await bookingDay(), w.id],
         );
         await audit(c, req, 'week.compensated', w.number, {
-          refund: `RF-${String(r.number).padStart(5, '0')}`,
+          refund: number,
           amount: b.amount,
-          still_owed: r.amount - settled - b.amount,
+          still_owed: owed - settled - b.amount,
         });
         return standing(c, start);
       }),
@@ -469,7 +508,8 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
       owed: advances.reduce((a, r) => a + r.owed, 0),
       top_ups: (
         await c.query(
-          `SELECT m.id::integer AS id,m.amount,m.reason,m.created_at,m.business_date::text AS date,u.name AS actor,
+          `SELECT m.id::integer AS id,m.amount,m.reason,m.created_at,m.business_date::text AS date,u.name AS actor,m.owed_to_manager,
+          coalesce((SELECT sum(s.amount) FROM manager_settlements s WHERE s.top_up_id=m.id),0)::integer AS settled,
           EXISTS(SELECT 1 FROM cash_movements x WHERE x.reverses=m.id) AS reversed
           FROM cash_movements m JOIN users u ON u.id=m.actor WHERE m.kind='TOP_UP' AND m.reverses IS NULL ORDER BY m.id DESC LIMIT 20`,
         )
@@ -477,7 +517,8 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
     };
   };
   app.get('/api/change-fund', manager, async (req, res) => res.json(await fund(pool)));
-  // Real money put into the drawer. It is what it is: no part of it stands for a compensation.
+  // Real money put into the drawer by the manager, from their own account: the drawer has it
+  // from now, and the shop owes it back (taken out of a handover later, as a compensation).
   app.post('/api/change-fund/top-up', manager, async (req, res) => {
     const b = z
       .object({ amount: z.number().int().min(1).max(1000000000), note: blank(200) })
@@ -488,8 +529,9 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
         await drawer.recordCash(c, req, {
           type: 'in',
           amount: b.amount,
-          reason: `เติมเงินทอน${b.note ? `: ${b.note}` : ''}`,
+          reason: `ผู้จัดการเติมเงินลิ้นชัก${b.note ? `: ${b.note}` : ''}`,
           kind: 'TOP_UP',
+          owed: true,
         });
         return fund(c);
       }),

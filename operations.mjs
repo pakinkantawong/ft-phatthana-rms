@@ -320,7 +320,7 @@ export function mountOperations({
   });
 
   // ---- Cash drawer and daily close ----
-  const cashSQL = `SELECT c.id::integer AS id,c.business_date,c.type,c.amount,c.reason,c.created_at,u.name AS actor,c.reference,c.adjustment,c.kind,
+  const cashSQL = `SELECT c.id::integer AS id,c.business_date,c.type,c.amount,c.reason,c.created_at,u.name AS actor,c.reference,c.adjustment,c.kind,c.owed_to_manager,
     c.reverses::integer AS reverses,EXISTS(SELECT 1 FROM cash_movements x WHERE x.reverses=c.id) AS reversed
     FROM cash_movements c JOIN users u ON u.id=c.actor`;
   app.get('/api/cash', async (req, res) => {
@@ -331,6 +331,8 @@ export function mountOperations({
     res.json({
       rows: (await pool.query(`${cashSQL} WHERE c.business_date=$1 ORDER BY c.id`, [d])).rows,
       opening_needed: d === open && (await dayStart(pool, d)).source === 'none',
+      // What the drawer holds by the records: everyone at the till may see it.
+      expected_cash: (await daySummary(pool, d)).expected_cash,
     });
   });
   // One drawer entry, booked to the open business day. Used by the drawer page, by a goods
@@ -357,7 +359,7 @@ export function mountOperations({
   async function recordCash(
     c,
     req,
-    { type, amount, reason, adjustment = false, reference = '', reverses = null, kind = null },
+    { type, amount, reason, adjustment = false, reference = '', reverses = null, kind = null, owed = false },
   ) {
     const day = await bookingDay(c);
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended('cash:'||$1,0))", [day]);
@@ -377,8 +379,8 @@ export function mountOperations({
     if (type === 'out') await assertDrawerHolds(c, day, amount);
     const id = (
       await c.query(
-        'INSERT INTO cash_movements(business_date,type,amount,reason,actor,adjustment,reference,reverses,kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
-        [day, type, amount, reason, req.user.id, adjustment, reference, reverses, kind],
+        'INSERT INTO cash_movements(business_date,type,amount,reason,actor,adjustment,reference,reverses,kind,owed_to_manager) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',
+        [day, type, amount, reason, req.user.id, adjustment, reference, reverses, kind, owed],
       )
     ).rows[0].id;
     await audit(c, req, `cash.${type}`, `CASH-${id}`, {
@@ -401,6 +403,11 @@ export function mountOperations({
       })
       .strict()
       .parse(req.body);
+    if (b.type !== 'opening') {
+      req.requiresManager = true;
+      if (req.user.role !== 'manager')
+        throw new ApiError(403, 'เงินเข้า–เงินออกของลิ้นชักบันทึกได้เฉพาะผู้จัดการ');
+    }
     if (b.type !== 'opening' && (b.amount < 1 || !b.reason)) throw new ApiError(400, 'ใส่จำนวนเงินและเหตุผล');
     // Making the records match the cash actually in the drawer hides a shortage or a surplus,
     // so it is the manager's entry and is shown apart at the close.
@@ -436,6 +443,9 @@ export function mountOperations({
         if (m.reference) throw new ApiError(409, `รายการนี้มาจาก ${m.reference} ให้ยกเลิกที่เอกสารนั้น`);
         if ((await c.query('SELECT 1 FROM cash_movements WHERE reverses=$1', [id])).rowCount)
           throw new ApiError(409, 'รายการนี้ยกเลิกไปแล้ว');
+        // A top-up the manager has already taken back (in whole or in part) stands.
+        if ((await c.query('SELECT 1 FROM manager_settlements WHERE top_up_id=$1', [id])).rowCount)
+          throw new ApiError(409, 'เงินเติมรายการนี้หักคืนผู้จัดการไปแล้ว จึงยกเลิกไม่ได้');
         if (m.day !== (await bookingDay(c)))
           throw new ApiError(409, 'ยกเลิกได้เฉพาะรายการของรอบวันนี้ รอบที่ปิดแล้วให้บันทึกปรับยอดแทน');
         return recordCash(c, req, {

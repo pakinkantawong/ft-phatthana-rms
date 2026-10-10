@@ -243,7 +243,7 @@ CREATE VIEW se02."RefundRecord" AS
 SELECT id AS "ID", cancellation_id AS "SaleCancellation_ID", payment_record_id AS "PaymentRecord_ID", actor AS "RefundedBy",
   amount AS "Amount", paid_from AS "FundSource", evidence_id AS "EvidenceRef", created_at AS "RefundedDateTime", reason AS "RefundReason" FROM refunds;
 CREATE VIEW se02."ManagerSettlement" AS
-SELECT id AS "ID", refund_id AS "Refund_ID", actor AS "RecordedBy", amount AS "Amount", business_date AS "SettledDate", note AS "Note",
+SELECT id AS "ID", refund_id AS "Refund_ID", top_up_id AS "CashTopUp_ID", actor AS "RecordedBy", amount AS "Amount", business_date AS "SettledDate", note AS "Note",
   upper(paid_from) AS "Source", weekly_summary_id AS "WeeklySummary_ID" FROM manager_settlements;
 
 -- ERD 4
