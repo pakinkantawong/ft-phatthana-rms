@@ -485,7 +485,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
   // One photo per model, kept small by the app before upload.
   app.post(
     '/api/models/:id/image',
-    manager,
     express.raw({ type: ['image/jpeg', 'image/png'], limit: '512kb' }),
     async (req, res) => {
       const model = id.parse(req.params.id),
