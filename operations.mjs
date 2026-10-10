@@ -348,7 +348,7 @@ export function mountOperations({
         409,
         `ในระบบ ลิ้นชักมีเงินสด ${(Math.max(held, 0) / 100).toFixed(2)} บาท ${refund ? 'จ่ายคืน' : 'นำออก'} ${(amount / 100).toFixed(2)} บาทไม่ได้ ` +
           (refund
-            ? 'ให้เลือกจ่ายจากแหล่งอื่น หรือบันทึกเงินเข้าลิ้นชักก่อน'
+            ? 'ให้เลือกจ่ายจากแหล่งอื่น หรือให้ผู้จัดการเติมเงินเข้าลิ้นชักก่อน'
             : 'ถ้ายังไม่ได้นับเงินต้นของวันนี้ ให้นับก่อน'),
       );
   }
@@ -372,7 +372,10 @@ export function mountOperations({
       // by anyone, and adjusting is the manager's.
       const start = await dayStart(c, day);
       if (start.source === 'counted')
-        throw new ApiError(409, 'นับเงินต้นของวันนี้ไปแล้ว ถ้าไม่ตรงให้บันทึกเงินเข้าหรือเงินออก');
+        throw new ApiError(
+          409,
+          'นับเงินต้นของวันนี้ไปแล้ว ถ้าไม่ตรง ยอดจะปรับตามเงินที่นับได้ตอนนับเงินปิดรอบ',
+        );
       if (start.source !== 'none')
         throw new ApiError(
           409,
@@ -411,11 +414,19 @@ export function mountOperations({
       if (req.user.role !== 'manager')
         throw new ApiError(403, 'เงินเข้า–เงินออกของลิ้นชักบันทึกได้เฉพาะผู้จัดการ');
     }
+    // Nothing is recorded as "money in" by itself (the owner's rule, 2026-10-10): money comes into
+    // the drawer by selling, by money received at the till, and by the manager's top-up, which the
+    // shop owes back. A count that finds more than the records is kept with its round.
+    if (b.type === 'in')
+      throw new ApiError(
+        400,
+        'ไม่มีการบันทึกเงินเข้าลิ้นชักโดยตรง ถ้าผู้จัดการนำเงินมาใส่ ให้ใช้ “ผู้จัดการเติมเงินเข้าลิ้นชัก”',
+      );
     if (b.type !== 'opening' && (b.amount < 1 || !b.reason)) throw new ApiError(400, 'ใส่จำนวนเงินและเหตุผล');
     // Making the records match the cash actually in the drawer hides a shortage or a surplus,
     // so it is the manager's entry and is shown apart at the close.
     if (b.adjustment) {
-      if (b.type === 'opening') throw new ApiError(400, 'การปรับยอดต้องเป็นเงินเข้าหรือเงินออก');
+      if (b.type === 'opening') throw new ApiError(400, 'การปรับยอดต้องเป็นเงินออก');
       req.requiresManager = true;
       if (req.user.role !== 'manager') throw new ApiError(403, 'การปรับยอดให้ตรงเงินจริงทำได้เฉพาะผู้จัดการ');
     }

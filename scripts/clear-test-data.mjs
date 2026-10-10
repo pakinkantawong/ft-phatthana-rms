@@ -10,6 +10,8 @@
 // User accounts and their passwords are never touched.
 //   --products          also remove products (with their barcodes, prices and stock)
 //   --keep id,id        with --products: product codes to keep
+//   --remove id,id      remove only these products (trial ones among the shop's real list);
+//                       not together with --products
 //   --zero-stock        set the stock of the products that remain to 0
 // --apply needs --backup pointing at a backup made in the last 24 hours with
 // scripts/backup-database.mjs, and asks for the word CLEAR before it changes anything.
@@ -69,7 +71,7 @@ const records = [
   'stock_transfer_items',
 ];
 
-export async function summary(client, { products = false, keep = [] } = {}) {
+export async function summary(client, { products = false, keep = [], remove = [] } = {}) {
   const counts = {};
   for (const table of [...records, 'products', 'users'])
     counts[table] = (await client.query(`SELECT count(*)::int n FROM public."${table}"`)).rows[0].n;
@@ -77,27 +79,31 @@ export async function summary(client, { products = false, keep = [] } = {}) {
   const all = (
     await client.query('SELECT id,name,color,size FROM products WHERE deleted_at IS NULL ORDER BY id')
   ).rows;
+  // What goes: everything but the kept ones (--products), or only the named ones (--remove).
+  const goes = p => (products ? !keep.includes(p.id) : remove.includes(p.id));
   return {
     recordsRemoved: Object.fromEntries(records.filter(t => counts[t]).map(t => [t, counts[t]])),
-    productsRemoved: products
-      ? all.filter(p => !keep.includes(p.id)).map(p => `${p.id} ${p.name} ${p.color} ${p.size}`)
-      : [],
-    productsKept: (products ? all.filter(p => keep.includes(p.id)) : all).map(p => p.id),
+    productsRemoved: all.filter(goes).map(p => `${p.id} ${p.name} ${p.color} ${p.size}`),
+    productsKept: all.filter(p => !goes(p)).map(p => p.id),
     unknownKeep: keep.filter(id => !all.some(p => p.id === id)),
+    unknownRemove: remove.filter(id => !all.some(p => p.id === id)),
     usersKept: counts.users,
   };
 }
 
 /** Clears inside the caller's transaction; `c` must be a single client with BEGIN issued. */
-export async function clearData(c, { products = false, keep = [], zeroStock = false } = {}) {
+export async function clearData(c, { products = false, keep = [], remove = [], zeroStock = false } = {}) {
+  if (products && remove.length) throw Error('Use --products with --keep, or --remove, not both');
   await c.query("SET LOCAL lock_timeout='10s'");
   // Stop every writer first: the API takes row locks under these tables.
   await c.query(
     `LOCK TABLE ${['products', 'stock', ...records].map(t => `public."${t}"`).join(',')} IN ACCESS EXCLUSIVE MODE`,
   );
-  const report = await summary(c, { products, keep });
+  const report = await summary(c, { products, keep, remove });
   if (report.unknownKeep.length)
     throw Error('Unknown product codes in --keep: ' + report.unknownKeep.join(', '));
+  if (report.unknownRemove.length)
+    throw Error('Unknown product codes in --remove: ' + report.unknownRemove.join(', '));
   await c.query(`TRUNCATE ${records.map(t => `public."${t}"`).join(',')} RESTART IDENTITY`);
   // Nothing refers to products the owner removed in the app any more: drop their rows.
   for (const table of ['barcode_refs', 'price_history', 'stock'])
@@ -109,6 +115,11 @@ export async function clearData(c, { products = false, keep = [], zeroStock = fa
     for (const table of ['barcode_refs', 'price_history', 'stock'])
       await c.query(`DELETE FROM ${table} WHERE NOT (product_id = ANY($1::text[]))`, [keep]);
     await c.query('DELETE FROM products WHERE NOT (id = ANY($1::text[]))', [keep]);
+  }
+  if (remove.length) {
+    for (const table of ['barcode_refs', 'price_history', 'stock'])
+      await c.query(`DELETE FROM ${table} WHERE product_id = ANY($1::text[])`, [remove]);
+    await c.query('DELETE FROM products WHERE id = ANY($1::text[])', [remove]);
   }
   await c.query(
     'DELETE FROM product_images i WHERE NOT EXISTS(SELECT 1 FROM products p WHERE p.model_id=i.model_id)',
@@ -137,7 +148,14 @@ export async function clearData(c, { products = false, keep = [], zeroStock = fa
       "INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,'data.cleared','owner script',$2)",
       [
         owner.id,
-        JSON.stringify({ products, kept: report.productsKept, zeroStock, removed: report.recordsRemoved }),
+        JSON.stringify({
+          products,
+          // Thousands of codes say nothing here: then the number kept, and the ones removed by name.
+          kept: report.productsKept.length > 50 ? report.productsKept.length : report.productsKept,
+          ...(remove.length ? { removedProducts: remove } : {}),
+          zeroStock,
+          removed: report.recordsRemoved,
+        }),
       ],
     );
   return report;
@@ -149,23 +167,42 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const i = args.indexOf(name);
     return i < 0 ? null : args[i + 1];
   };
-  const options = {
-    products: args.includes('--products'),
-    keep: (value('--keep') ?? '')
+  const codes = name =>
+    (value(name) ?? '')
       .split(',')
       .map(s => s.trim())
-      .filter(Boolean),
+      .filter(Boolean);
+  const options = {
+    products: args.includes('--products'),
+    keep: codes('--keep'),
+    remove: codes('--remove'),
     zeroStock: args.includes('--zero-stock'),
   };
+  if (options.products && options.remove.length) {
+    console.error('Use --products with --keep, or --remove, not both.');
+    process.exit(1);
+  }
   const pool = new pg.Pool(
     databaseConfig({ ...process.env, REQUIRE_CLOUD: process.env.REQUIRE_CLOUD ?? 'true' }),
   );
   const c = await pool.connect();
   try {
     const report = await summary(c, options);
-    console.log(JSON.stringify(report, null, 1));
+    // With thousands of products the codes that stay are counted, not listed.
+    console.log(
+      JSON.stringify(
+        {
+          ...report,
+          productsKept: report.productsKept.length > 50 ? report.productsKept.length : report.productsKept,
+        },
+        null,
+        1,
+      ),
+    );
     if (report.unknownKeep.length)
       throw Error('Unknown product codes in --keep: ' + report.unknownKeep.join(', '));
+    if (report.unknownRemove.length)
+      throw Error('Unknown product codes in --remove: ' + report.unknownRemove.join(', '));
     if (!args.includes('--apply')) {
       console.log('Report only. Nothing was changed. Add --apply --backup <directory> to clear.');
     } else {

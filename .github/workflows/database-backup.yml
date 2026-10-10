@@ -1,0 +1,66 @@
+name: Encrypted database backup
+
+# The daily backup of the shop's database (F.T. Phatthana Cloud RMS, database `ftphatthana`).
+# It runs in the repository the service is deployed from, `ft-phatthana-rms`; until 2026-10-10
+# it was a second job of the older system's repository. The copy kept with the source is
+# tools/cloud-backup/.github/workflows/database-backup.yml: `npm run prepare:deploy` stages it.
+#
+# Needs, in this repository's Settings -> Secrets and variables -> Actions:
+#   secret   BACKUP_DATABASE_URL  the read-only backup role's connection address
+#   variable BACKUP_RECIPIENT     the public age recipient the archive is encrypted for
+
+on:
+  workflow_dispatch:
+  # Approved: 21:17 Asia/Bangkok daily.
+  schedule:
+    - cron: '17 14 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup-ftphatthana:
+    if: github.event.repository.private == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: postgres:18-bookworm
+    services:
+      restore:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_PASSWORD: isolated-ephemeral-restore-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install encryption and Python tools
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends age python3 ca-certificates
+      - name: Dump, restore-check and encrypt
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_RECIPIENT: ${{ vars.BACKUP_RECIPIENT }}
+          BACKUP_DATABASE_NAME: ftphatthana
+          BACKUP_FILE_PREFIX: ftphatthana
+          RESTORE_HOST: restore
+          RESTORE_PASSWORD: isolated-ephemeral-restore-only
+          BACKUP_OUTPUT: backup-output
+        run: python3 scripts/cloud_backup.py
+      - name: Store only encrypted archive and verification manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: database-backup-ftphatthana-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            backup-output/*.dump.age
+            backup-output/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
