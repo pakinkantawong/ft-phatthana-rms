@@ -35,7 +35,7 @@ export async function setPassword(pool, name, password) {
   }
 }
 
-function askHidden(question) {
+export function askHidden(question) {
   return new Promise((resolve, reject) => {
     const { stdin, stdout } = process;
     if (!stdin.isTTY) return reject(new Error('ต้องรันในหน้าต่าง terminal เพื่อพิมพ์รหัสผ่านโดยไม่แสดงบนจอ'));

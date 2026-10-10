@@ -58,7 +58,7 @@ export function mountLabels({ app, pool, ApiError }) {
       throw new ApiError(400, 'ทำได้ครั้งละไม่เกิน 300 ป้าย');
     const rows = (
       await pool.query(
-        'SELECT id,name,color,size,price FROM products WHERE id=ANY($1::text[]) AND deleted_at IS NULL',
+        'SELECT id,name,color,size,price,price_confirmed FROM products WHERE id=ANY($1::text[]) AND deleted_at IS NULL',
         [b.items.map(i => i.id)],
       )
     ).rows;
@@ -89,7 +89,7 @@ export function mountLabels({ app, pool, ApiError }) {
       ]
         .filter(Boolean)
         .join(' | ');
-      const price = `${(p.price / 100).toFixed(2)} บาท`;
+      const price = p.price == null || !p.price_confirmed ? 'รอผู้จัดการยืนยันราคา' : `${(p.price / 100).toFixed(2)} บาท`;
       for (let i = 0; i < item.count; i++, n++) {
         const k = n % (COLS * ROWS);
         if (k === 0) doc.addPage();

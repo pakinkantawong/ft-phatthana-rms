@@ -26,6 +26,7 @@ import { z } from 'zod';
 
 /** The change the drawer is meant to hold, in satang: 10,000 baht. */
 export const CHANGE_FUND = 1000000;
+export const MAX_TOP_UP = 200000;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const text = max => z.string().trim().min(1).max(max);
 const blank = max => z.string().trim().max(max).default('');
@@ -583,11 +584,17 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
   // from now, and the shop owes it back (taken out of a handover later, as a compensation).
   app.post('/api/change-fund/top-up', manager, async (req, res) => {
     const b = z
-      .object({ amount: z.number().int().min(1).max(1000000000), note: blank(200) })
+      .object({ amount: z.number().int().min(1).max(MAX_TOP_UP, 'เติมเงินได้ครั้งละไม่เกิน 2,000 บาท'), note: blank(200) })
       .strict()
       .parse(req.body);
     res.status(201).json(
       await mutate(req, async c => {
+        const day = await bookingDay(c);
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('cash:'||$1,0))", [day]);
+        const cash = await drawer.drawerCash(c);
+        if (cash >= CHANGE_FUND) throw new ApiError(409, 'ลิ้นชักมี 10,000 บาทขึ้นไปแล้ว เติมเงินไม่ได้');
+        if (cash + b.amount > CHANGE_FUND)
+          throw new ApiError(409, `เติมได้ไม่เกิน ${baht(CHANGE_FUND - cash)} บาท เพื่อให้ยอดหลังเติมไม่เกิน 10,000 บาท`);
         await drawer.recordCash(c, req, {
           type: 'in',
           amount: b.amount,

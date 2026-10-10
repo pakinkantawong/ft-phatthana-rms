@@ -87,6 +87,9 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     if (!update && old) throw new ApiError(409, 'รหัสสินค้าซ้ำ');
     if (update && p.version !== old.version)
       throw new ApiError(409, 'สินค้านี้ถูกแก้จากเครื่องอื่น กรุณาเปิดหน้านี้ใหม่');
+    if (update && (old.color !== p.color || old.size !== p.size) &&
+      (await c.query('SELECT 1 FROM products WHERE model_id=$1 AND id<>$2 AND deleted_at IS NULL AND lower(color)=lower($3) AND lower(size)=lower($4)', [old.model_id, p.id, p.color, p.size])).rowCount)
+      throw new ApiError(409, 'มีสีและไซซ์นี้อยู่แล้ว');
     const codes = [...new Set(p.barcodes ?? (p.barcode ? [p.barcode] : []))];
     if (
       (await c.query('SELECT 1 FROM products WHERE id=ANY($1::text[]) AND id<>$2', [codes, p.id])).rowCount ||
@@ -101,7 +104,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     if (update)
       await c.query(
         `UPDATE products SET name=$2,color=$3,size=$4,barcode=$5,price=$6,threshold=$7,
-      model_id=$8,unit=$9,box_threshold=coalesce($10,box_threshold),version=version+1 WHERE id=$1`,
+      model_id=$8,unit=$9,box_threshold=coalesce($10,box_threshold),version=version+1,price_confirmed=CASE WHEN $11 THEN true ELSE price_confirmed END WHERE id=$1`,
         [
           p.id,
           p.name,
@@ -113,11 +116,12 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           model,
           p.unit,
           p.box_threshold ?? null,
+          req.user.role === 'manager' && p.price != null,
         ],
       );
     else {
       await c.query(
-        'INSERT INTO products(id,name,color,size,barcode,price,threshold,model_id,unit,box_threshold) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,3))',
+        'INSERT INTO products(id,name,color,size,barcode,price,threshold,model_id,unit,box_threshold,price_confirmed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,3),$11)',
         [
           p.id,
           p.name,
@@ -129,6 +133,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           model,
           p.unit,
           p.box_threshold ?? null,
+          p.price_confirmed ?? (req.user.role === 'manager'),
         ],
       );
       await c.query("INSERT INTO stock(product_id,location,quantity) VALUES($1,'box',0),($1,'shelf',0)", [
@@ -138,7 +143,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     await c.query('DELETE FROM barcode_refs WHERE product_id=$1', [p.id]);
     for (const code of codes)
       await c.query('INSERT INTO barcode_refs(product_id,code) VALUES($1,$2)', [p.id, code]);
-    if (!old || old.price !== p.price)
+    if (p.price != null && (!old || old.price !== p.price))
       await c.query(
         'INSERT INTO price_history(product_id,old_price,price,actor,reason) VALUES($1,$2,$3,$4,$5)',
         [
@@ -158,10 +163,25 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
   app.post('/api/products', manager, async (req, res) =>
     res.status(201).json(await mutate(req, c => saveProduct(c, req, product.parse(req.body), false))),
   );
-  app.post('/api/products/:id/update', manager, async (req, res) => {
-    const p = product.parse(req.body);
-    if (p.id !== req.params.id) throw new ApiError(400, 'รหัสสินค้าไม่ตรงกัน');
-    res.json(await mutate(req, c => saveProduct(c, req, p, true)));
+  app.post('/api/products/:id/update', async (req, res) => {
+    if (req.user.role === 'manager') {
+      req.requiresManager = true;
+      const p = product.parse(req.body);
+      if (p.id !== req.params.id) throw new ApiError(400, 'รหัสสินค้าไม่ตรงกัน');
+      return res.json(await mutate(req, c => saveProduct(c, req, p, true)));
+    }
+    const allowed = ['id', 'version', 'color', 'size', 'barcodes', 'price'];
+    if (Object.keys(req.body).some(k => !allowed.includes(k)))
+      throw new ApiError(403, 'พนักงานแก้ได้เฉพาะราคา สี ไซซ์ และบาร์โค้ด');
+    const b = z.object({ id, version: z.number().int().positive(), color: blank(40),
+      size: blank(20), barcodes: z.array(text(80)).max(30), price: z.number().int().min(1).max(10000000).optional() }).strict().parse(req.body);
+    if (b.id !== req.params.id) throw new ApiError(400, 'รหัสสินค้าไม่ตรงกัน');
+    res.json(await mutate(req, async c => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
+      const old = (await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [b.id])).rows[0];
+      if (!old) throw new ApiError(404, 'ไม่พบสินค้า');
+      return saveProduct(c, req, { ...old, ...b }, true);
+    }));
   });
   // ---- Catalogue made easy for the owner: several sizes at once with server-made codes,
   // model-wide edits, removal, and one photo per model. ----
@@ -202,11 +222,15 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     c.query(
       'DELETE FROM product_categories k WHERE NOT EXISTS(SELECT 1 FROM product_models m WHERE m.category_id=k.id)',
     );
-  app.post('/api/products/batch', manager, async (req, res) => {
+  app.post('/api/products/batch', async (req, res) => {
+    const staff = req.user.role !== 'manager';
+    if (!staff) req.requiresManager = true;
+    if (staff && Object.hasOwn(req.body, 'price')) throw new ApiError(403, 'ผู้จัดการเท่านั้นที่กำหนดราคาได้');
     const b = z
       .object({
         name: text(120),
-        price: z.number().int().min(1).max(10000000),
+        price: z.number().int().min(1).max(10000000).optional(),
+        source_product_id: id.optional(),
         // Unless told otherwise a product warns when 3 pieces are left, shelf and box each
         // (the owner's rule, 2026-10-10).
         threshold: z.number().int().min(0).max(9999).default(3),
@@ -218,6 +242,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       })
       .strict()
       .parse(req.body);
+    if (!staff && b.price == null) throw new ApiError(400, 'ใส่ราคาขาย');
     const key = v => `${v.color}\u0000${v.size}`.toLowerCase();
     if (new Set(b.variants.map(key)).size !== b.variants.length)
       throw new ApiError(400, 'สีและไซซ์ซ้ำกันในรายการที่เพิ่ม');
@@ -232,6 +257,15 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           if (!existing.length) throw new ApiError(404, 'ไม่พบสินค้ารุ่นนี้');
           if (b.variants.some(v => existing.some(e => key(e) === key(v))))
             throw new ApiError(409, 'มีสีและไซซ์นี้อยู่แล้ว');
+        }
+        let price = staff ? null : b.price;
+        let priceConfirmed = !staff;
+        if (staff && model) {
+          const source = (await c.query('SELECT name,price,price_confirmed,unit,threshold,box_threshold FROM products WHERE id=$1 AND model_id=$2 AND deleted_at IS NULL FOR SHARE', [b.source_product_id, model])).rows[0];
+          if (!source) throw new ApiError(400, 'เลือกสินค้าต้นแบบของสีหรือไซซ์ที่เพิ่ม');
+          price = source.price;
+          priceConfirmed = source.price_confirmed;
+          Object.assign(b, { name: source.name, unit: source.unit, threshold: source.threshold, box_threshold: source.box_threshold });
         }
         const rows = [];
         for (const v of b.variants) {
@@ -248,7 +282,8 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
                 size: v.size,
                 model_id: model,
                 unit: b.unit,
-                price: b.price,
+                price,
+                price_confirmed: priceConfirmed,
                 threshold: b.threshold,
                 box_threshold: b.box_threshold,
                 barcodes: v.barcodes ?? [],
@@ -258,7 +293,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           );
         }
         // A new product takes the category it was given; sizes added later keep the product's own.
-        if (b.category !== undefined && (!b.model_id || b.category)) {
+        if (b.category !== undefined && (!b.model_id || (!staff && b.category))) {
           await c.query('UPDATE product_models SET category_id=$2 WHERE id=$1', [
             model,
             await categoryId(c, b.category),
@@ -276,8 +311,12 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       }),
     );
   });
-  app.post('/api/models/:id/update', manager, async (req, res) => {
+  app.post('/api/models/:id/update', async (req, res) => {
     const model = id.parse(req.params.id);
+    const staff = req.user.role !== 'manager';
+    if (!staff) req.requiresManager = true;
+    if (staff && Object.keys(req.body).some(k => k !== 'price'))
+      throw new ApiError(403, 'พนักงานแก้ทั้งรุ่นได้เฉพาะราคา');
     const b = z
       .object({
         name: text(120).optional(),
@@ -308,8 +347,8 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
             )
           ).rows[0]?.name ?? '';
         await c.query(
-          'UPDATE products SET name=coalesce($2,name),price=coalesce($3,price),threshold=coalesce($4,threshold),box_threshold=coalesce($5,box_threshold),version=version+1 WHERE model_id=$1 AND deleted_at IS NULL',
-          [model, b.name ?? null, b.price ?? null, b.threshold ?? null, b.box_threshold ?? null],
+          'UPDATE products SET name=coalesce($2,name),price=coalesce($3,price),threshold=coalesce($4,threshold),box_threshold=coalesce($5,box_threshold),version=version+1,price_confirmed=CASE WHEN $6 AND $3 IS NOT NULL THEN true ELSE price_confirmed END WHERE model_id=$1 AND deleted_at IS NULL',
+          [model, b.name ?? null, b.price ?? null, b.threshold ?? null, b.box_threshold ?? null, !staff],
         );
         if (b.name) await c.query('UPDATE product_models SET name=$2 WHERE id=$1', [model, b.name]);
         if (b.category !== undefined) {
@@ -417,7 +456,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     });
     return pid;
   }
-  app.post('/api/products/:id/delete', manager, async (req, res) => {
+  app.post('/api/products/:id/delete', async (req, res) => {
     const pid = id.parse(req.params.id);
     res.json(
       await mutate(req, async c => {
@@ -426,7 +465,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       }),
     );
   });
-  app.post('/api/models/:id/delete', manager, async (req, res) => {
+  app.post('/api/models/:id/delete', async (req, res) => {
     const model = id.parse(req.params.id);
     res.json(
       await mutate(req, async c => {

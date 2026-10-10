@@ -598,11 +598,12 @@ export function mountGateway({
       for (const [id, qty] of entries) {
         const p = (
           await c.query(
-            "SELECT p.id,p.name,p.color,p.size,p.price,(SELECT quantity FROM stock WHERE product_id=p.id AND location='shelf') AS shelf FROM products p WHERE p.id=$1 AND p.deleted_at IS NULL",
+            "SELECT p.id,p.name,p.color,p.size,p.price,p.price_confirmed,(SELECT quantity FROM stock WHERE product_id=p.id AND location='shelf') AS shelf FROM products p WHERE p.id=$1 AND p.deleted_at IS NULL",
             [id],
           )
         ).rows[0];
         if (!p) throw new ApiError(404, 'ไม่พบสินค้า');
+        if (p.price == null || !p.price_confirmed) throw new ApiError(409, 'สินค้านี้รอผู้จัดการยืนยันราคา');
         if (b.expectedPrices && b.expectedPrices[id] !== p.price)
           throw new ApiError(409, 'ราคาสินค้าเปลี่ยน กรุณาตรวจยอดใหม่อีกครั้ง');
         if (p.shelf < qty) throw new ApiError(409, `${id} ที่เชลฟ์มีสินค้าไม่พอ`);
