@@ -1069,7 +1069,7 @@ export function mountOperations({
 
   // ---- Stock counts: hold while counting, then the manager applies the difference to current stock ----
   const countSQL = `SELECT k.id,'SC-'||lpad(k.number::text,5,'0') AS number,k.location,k.status,k.note,k.created_at,k.submitted_at,k.decided_at,k.decision_reason,k.created_by,
-    u.name AS created_name,d.name AS decided_name,
+    u.name AS created_name,u.role AS created_role,d.name AS decided_name,
     (SELECT json_agg(json_build_object('id',i.product_id,'name',p.name,'color',p.color,'size',p.size,'system',i.system_quantity,'counted',i.counted) ORDER BY i.product_id)
       FROM stock_count_items i JOIN products p ON p.id=i.product_id WHERE i.count_id=k.id) AS items
     FROM stock_counts k JOIN users u ON u.id=k.created_by LEFT JOIN users d ON d.id=k.decided_by`;
@@ -1119,13 +1119,15 @@ export function mountOperations({
       }),
     );
   });
-  async function lockCount(c, req, id, status) {
+  async function lockCount(c, req, id, status, { sharedRequest = false } = {}) {
     const k = (await c.query('SELECT * FROM stock_counts WHERE id=$1 FOR UPDATE', [id])).rows[0];
     if (!k) throw new ApiError(404, 'ไม่พบรอบตรวจนับ');
     if (k.status !== status)
       throw new ApiError(409, 'รอบตรวจนับนี้ถูกแก้จากเครื่องอื่น กรุณาเปิดหน้านี้ใหม่');
-    if (status === 'counting' && k.created_by !== req.user.id && req.user.role !== 'manager')
-      throw new ApiError(403, 'ทำได้เฉพาะคนที่เริ่มนับ หรือผู้จัดการ');
+    if (status === 'counting' && k.created_by !== req.user.id && req.user.role !== 'manager') {
+      const creator = sharedRequest ? (await c.query('SELECT role FROM users WHERE id=$1', [k.created_by])).rows[0] : null;
+      if (creator?.role !== 'manager') throw new ApiError(403, 'ทำได้เฉพาะคนที่เริ่มนับ หรือคำขอของผู้จัดการ');
+    }
     return k;
   }
   const release = (c, id) =>
@@ -1138,7 +1140,7 @@ export function mountOperations({
       .parse(req.body);
     res.json(
       await mutate(req, async c => {
-        const k = await lockCount(c, req, id, 'counting');
+        const k = await lockCount(c, req, id, 'counting', { sharedRequest: true });
         const items = (
           await c.query('SELECT product_id FROM stock_count_items WHERE count_id=$1', [id])
         ).rows.map(r => r.product_id);
