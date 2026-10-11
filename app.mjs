@@ -45,8 +45,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.7.2';
-export const MIN_APP = '2.7.2';
+export const API_VERSION = '2.7.4';
+export const MIN_APP = '2.7.4';
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -271,7 +271,7 @@ export function createApp(
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:'],
           fontSrc: ["'self'", 'data:'],
-          connectSrc: ["'self'"],
+          connectSrc: ["'self'", 'blob:'],
           workerSrc: ["'self'", 'blob:'],
           mediaSrc: ["'self'", 'blob:'],
           objectSrc: ["'none'"],
@@ -478,7 +478,13 @@ export function createApp(
         exchanges,
         day,
         week,
-        gateway: { provider: gw.provider, simulated: gw.simulated === true, qr_minutes: QR_MINUTES, follow },
+        gateway: {
+          provider: gw.provider,
+          simulated: gw.simulated === true,
+          ...(gw.testMode ? { test_mode: true } : {}),
+          qr_minutes: QR_MINUTES,
+          follow,
+        },
         serverTime: new Date().toISOString(),
       });
     } catch (e) {

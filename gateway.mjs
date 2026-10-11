@@ -408,7 +408,7 @@ export function mountGateway({
   // ---- FR-35, FR-37: the gateway's notification. Believed only when its signature is right, the
   // reference is one of ours and the amount is the amount asked.
   async function receive(raw, signature) {
-    if (!Buffer.isBuffer(raw) || !raw.length || !gateway.verify(raw, signature)) {
+    if (!Buffer.isBuffer(raw) || !raw.length || (!gateway.authenticate && !gateway.verify(raw, signature))) {
       await note(pool, null, {
         source: 'webhook',
         type: 'unverified',
@@ -420,8 +420,10 @@ export function mountGateway({
     }
     let e;
     try {
-      e = gateway.parse(raw);
-    } catch {
+      e = gateway.authenticate ? await gateway.authenticate(raw) : gateway.parse(raw);
+      if (!e) return { status: 200, body: { result: 'ignored' } };
+    } catch (error) {
+      if (error instanceof GatewayUnreachable) return { status: 503, body: { result: 'retry' } };
       await note(pool, null, {
         source: 'webhook',
         type: 'unreadable',
@@ -438,7 +440,7 @@ export function mountGateway({
         type: e.type,
         detail: { occurred_at: e.occurredAt },
       };
-      if (!g || (g.provider_ref && g.provider_ref !== e.providerRef)) {
+      if (!g || g.provider !== gateway.provider || (g.provider_ref && g.provider_ref !== e.providerRef)) {
         await note(c, null, {
           ...seen,
           verification: 'UNKNOWN_REFERENCE',
@@ -496,6 +498,8 @@ export function mountGateway({
   async function check(id) {
     const before = (await pool.query('SELECT * FROM gateway_payments WHERE id=$1', [id])).rows[0];
     if (!before) throw new ApiError(404, 'ไม่พบรายการชำระเงิน');
+    if (before.provider !== gateway.provider)
+      throw new ApiError(409, 'รายการนี้เป็นของผู้ให้บริการเดิม ต้องตรวจผลกับผู้ให้บริการเดิมก่อน');
     if (before.status === 'SUCCEEDED') return { answered: true };
     let answer = null;
     try {
@@ -515,9 +519,22 @@ export function mountGateway({
       }
       if (answer.providerRef && !g.provider_ref)
         await c.query('UPDATE gateway_payments SET provider_ref=$2 WHERE id=$1', [id, answer.providerRef]);
+      if (
+        answer.qrPayload &&
+        answer.providerRef &&
+        (!g.provider_ref || g.provider_ref === answer.providerRef)
+      )
+        await c.query('UPDATE gateway_payments SET qr_payload=coalesce(qr_payload,$2) WHERE id=$1', [
+          id,
+          answer.qrPayload,
+        ]);
       let processing = 'IGNORED';
       if (answer.status === 'PAID') {
-        if (answer.amount !== g.amount) {
+        if (
+          answer.amount !== g.amount ||
+          (answer.currency && answer.currency !== g.currency) ||
+          (g.provider_ref && answer.providerRef !== g.provider_ref)
+        ) {
           await c.query('UPDATE gateway_payments SET problem=$2 WHERE id=$1', [
             id,
             'Payment Gateway แจ้งยอดชำระไม่ตรงกับรายการนี้ ระบบจึงยังไม่ยืนยันรับเงิน',
@@ -679,7 +696,7 @@ export function mountGateway({
           expiresAt: g.expires_at,
         });
         await pool.query(
-          "UPDATE gateway_payments SET provider_ref=$2,qr_payload=$3,expires_at=$4,status='PENDING' WHERE id=$1 AND provider_ref IS NULL AND status IN ('PENDING','UNKNOWN')",
+          "UPDATE gateway_payments SET provider_ref=$2,qr_payload=$3,expires_at=$4,status='PENDING' WHERE id=$1 AND (provider_ref IS NULL OR provider_ref=$2) AND status IN ('PENDING','UNKNOWN')",
           [g.id, o.providerRef, o.qrPayload, o.expiresAt],
         );
       } catch (e) {

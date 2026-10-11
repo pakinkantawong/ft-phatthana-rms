@@ -9,7 +9,7 @@ FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3200 REQUIRE_CLOUD=true WEB_DIR=/app/web
 WORKDIR /app
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
-COPY --chown=node:node package.json server.mjs app.mjs database.mjs migrate.mjs schema.sql migration-runner.mjs catalog.mjs operations.mjs exchanges.mjs labels.mjs payments.mjs suppliers.mjs claims.mjs gateway.mjs weekly.mjs ./
+COPY --chown=node:node package.json server.mjs app.mjs database.mjs migrate.mjs schema.sql migration-runner.mjs catalog.mjs operations.mjs exchanges.mjs labels.mjs payments.mjs suppliers.mjs claims.mjs gateway.mjs omise.mjs weekly.mjs ./
 COPY --chown=node:node migrations ./migrations
 COPY --chown=node:node views ./views
 # The font of the label file (Thai letters in a PDF).

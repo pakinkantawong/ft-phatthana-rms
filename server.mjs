@@ -2,9 +2,11 @@
 // and listens for the API and its live updates.
 import { createPool } from './database.mjs';
 import { createApp } from './app.mjs';
+import { configuredGateway } from './omise.mjs';
 const pool = createPool();
 await pool.query('SELECT 1');
 const { app, attachWebSocket } = createApp(pool, process.env.JWT_SECRET, {
+  gateway: configuredGateway(pool),
   webDir: process.env.WEB_DIR || null,
   https: process.env.PLAIN_HTTP !== 'true',
 });
