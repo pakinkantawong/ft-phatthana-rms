@@ -487,7 +487,7 @@ export function mountOperations({
       (
         await c.query(
           `SELECT
-      coalesce((SELECT sum(total) FROM sales WHERE method='เงินสด' AND coalesce(business_date,(created_at ${BKK})::date) BETWEEN $1 AND $2),0)
+      coalesce((SELECT sum(received-change) FROM sales WHERE method='เงินสด' AND coalesce(business_date,(created_at ${BKK})::date) BETWEEN $1 AND $2),0)
       +coalesce((SELECT sum(amount) FROM payment_records WHERE source='received' AND method='เงินสด' AND coalesce(business_date,(created_at ${BKK})::date) BETWEEN $1 AND $2),0)
       -coalesce((SELECT sum(s.total) FROM sales s JOIN payment_records p ON p.id=s.payment_record_id WHERE p.source='received' AND s.method='เงินสด' AND coalesce(s.business_date,(s.created_at ${BKK})::date) BETWEEN $1 AND $2),0)
       -coalesce((SELECT sum(amount) FROM refunds WHERE paid_from='drawer' AND method='เงินสด' AND business_date BETWEEN $1 AND $2),0)
@@ -551,15 +551,21 @@ export function mountOperations({
   }
   async function daySummary(c, d) {
     const items = [];
+    let cashReceived = 0, cashChange = 0;
     const add = (category, m, count, value) =>
       items.push({ category, method: m, count: Number(count), amount: Number(value) });
     for (const r of (
       await c.query(
-        `SELECT method,status,count(*) AS n,sum(total) AS v FROM sales WHERE coalesce(business_date,(created_at ${BKK})::date)=$1 GROUP BY 1,2 ORDER BY 1,2`,
+        `SELECT method,status,count(*) AS n,sum(total) AS v,sum(received) AS received,sum(change) AS change FROM sales WHERE coalesce(business_date,(created_at ${BKK})::date)=$1 GROUP BY 1,2 ORDER BY 1,2`,
         [d],
       )
-    ).rows)
+    ).rows) {
       add(r.status === 'active' ? 'sales' : 'cancelled', r.method, r.n, r.v);
+      if (r.method === 'เงินสด') {
+        cashReceived += Number(r.received);
+        cashChange += Number(r.change);
+      }
+    }
     for (const r of (
       await c.query(
         'SELECT method,paid_from,count(*) AS n,sum(amount) AS v FROM refunds WHERE business_date=$1 GROUP BY 1,2 ORDER BY 1,2',
@@ -608,11 +614,14 @@ export function mountOperations({
       start_source: start.source,
       start_from: start.from,
       sales: sum('sales', 'เงินสด') + sum('cancelled', 'เงินสด') - funded,
+      // เงินรับและเงินทอนแยกให้ตรวจได้ ยอดขายสุทธิคงไว้สำหรับรายงานเดิม
+      sales_received: cashReceived - funded,
+      sales_change: cashChange,
       sales_bills: count('sales', 'เงินสด') + count('cancelled', 'เงินสด') - paid.bills,
       other_in: sum('cash_in') + received,
       out: sum('cash_out') + sum('refund_drawer', 'เงินสด') + sum('settlement_drawer'),
     };
-    cash.net = cash.sales + cash.other_in - cash.out;
+    cash.net = cash.sales_received - cash.sales_change + cash.other_in - cash.out;
     const adjusted = (
       await c.query(
         "SELECT coalesce(sum(amount) FILTER (WHERE type='in'),0)::integer AS a,coalesce(sum(amount) FILTER (WHERE type='out'),0)::integer AS b FROM cash_movements WHERE business_date=$1 AND adjustment",
