@@ -1,7 +1,9 @@
 /* The waiting page before the system has loaded. Flutter removes nothing here by itself:
    its own view is drawn over the whole window once it is ready. */
-html, body { height: 100%; margin: 0; background: #FBF8F1; }
+/* พื้นนอก Flutter ใช้สีเดียวกับหัวแอป เพื่อให้แถบสถานะ iPhone ต่อกัน */
+html, body { height: 100%; margin: 0; background: #F3E4C9; }
 #loading {
+  background: #F5F0E6;
   position: fixed; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 18px;
   font-family: "Sarabun", "Leelawadee UI", "Thonburi", "Tahoma", sans-serif;
