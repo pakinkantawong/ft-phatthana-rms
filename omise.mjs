@@ -1,12 +1,52 @@
-// Omise PromptPay adapter. Test keys only until the shop's live application is approved.
+// Omise PromptPay: local Test mode, or explicitly enabled Live mode after merchant approval.
 // Webhooks are hints: retrieve the event and charge from Omise before recording any money.
-import { GatewayUnreachable } from './gateway.mjs';
+import { GatewayUnreachable, GatewaySignatureInvalid } from './gateway.mjs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 const API = 'https://api.omise.co';
-const chargeId = /^chrg_test_[a-zA-Z0-9]+$/;
-const eventId = /^evnt_test_[a-zA-Z0-9]+$/;
-export function createOmise({ secretKey, fetchImpl = fetch, remember = async () => {} } = {}) {
-  if (!/^skey_test_[a-zA-Z0-9]+$/.test(secretKey ?? ''))
-    throw Error('Omise requires a test secret key; live payments are not enabled');
+export function createOmise({
+  secretKey,
+  mode = 'test',
+  webhookSecret,
+  now = () => new Date(),
+  fetchImpl = fetch,
+  remember = async () => {},
+} = {}) {
+  if (!['test', 'live'].includes(mode)) throw Error('Invalid Omise mode');
+  const live = mode === 'live';
+  const chargeId = live ? /^chrg_(?!test_)[a-zA-Z0-9]+$/ : /^chrg_test_[a-zA-Z0-9]+$/;
+  const eventId = live ? /^evnt_(?!test_)[a-zA-Z0-9]+$/ : /^evnt_test_[a-zA-Z0-9]+$/;
+  if (!(live ? /^skey_live_[a-zA-Z0-9]+$/ : /^skey_test_[a-zA-Z0-9]+$/).test(secretKey ?? ''))
+    throw Error('Omise secret key must match the configured mode');
+  let signatureKey = null;
+  if (webhookSecret) {
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(webhookSecret)) throw Error('Invalid Omise webhook secret');
+    signatureKey = Buffer.from(webhookSecret, 'base64');
+    if (
+      signatureKey.length < 16 ||
+      signatureKey.toString('base64').replace(/=+$/, '') !== webhookSecret.replace(/=+$/, '')
+    )
+      throw Error('Invalid Omise webhook secret');
+  }
+  if (live && !signatureKey) throw Error('Live Omise requires a webhook signing secret');
+  function verifySignature(raw, headers) {
+    if (!signatureKey) return;
+    const timestamp = String(headers['omise-signature-timestamp'] ?? '');
+    const signatures = String(headers['omise-signature'] ?? '')
+      .split(',')
+      .map(s => s.trim());
+    if (!/^\d{10,}$/.test(timestamp) || Math.abs(now().getTime() / 1000 - Number(timestamp)) > 300)
+      throw new GatewaySignatureInvalid('Invalid Omise webhook timestamp');
+    const expected = createHmac('sha256', signatureKey)
+      .update(timestamp + '.')
+      .update(raw)
+      .digest();
+    if (
+      !signatures
+        .slice(0, 2)
+        .some(s => /^[0-9a-fA-F]{64}$/.test(s) && timingSafeEqual(Buffer.from(s, 'hex'), expected))
+    )
+      throw new GatewaySignatureInvalid('Invalid Omise webhook signature');
+  }
   const authorization = 'Basic ' + Buffer.from(secretKey + ':').toString('base64');
   async function request(route, body) {
     try {
@@ -30,7 +70,7 @@ export function createOmise({ secretKey, fetchImpl = fetch, remember = async () 
   function validate(charge, internalRef) {
     if (
       !chargeId.test(charge?.id ?? '') ||
-      charge.livemode !== false ||
+      charge.livemode !== live ||
       charge.source?.type !== 'promptpay' ||
       charge.currency?.toUpperCase() !== 'THB' ||
       !Number.isSafeInteger(charge.amount) ||
@@ -114,7 +154,7 @@ export function createOmise({ secretKey, fetchImpl = fetch, remember = async () 
   return {
     provider: 'OMISE',
     simulated: false,
-    testMode: true,
+    testMode: !live,
     async create({ internalRef, amount, expiresAt }) {
       const charge = validate(
         await request('/charges', {
@@ -149,11 +189,12 @@ export function createOmise({ secretKey, fetchImpl = fetch, remember = async () 
       if (a.status === 'PENDING') a.qrPayload = await image(charge);
       return a;
     },
-    async authenticate(raw) {
+    async authenticate(raw, headers = {}) {
+      verifySignature(raw, headers);
       const hint = JSON.parse(raw.toString('utf8'));
       if (!eventId.test(hint?.id ?? '')) throw Error('invalid event');
       const event = await request('/events/' + hint.id);
-      if (event.id !== hint.id || event.livemode !== false || !chargeId.test(event.data?.id ?? ''))
+      if (event.id !== hint.id || event.livemode !== live || !chargeId.test(event.data?.id ?? ''))
         throw Error('invalid event');
       if (!['charge.complete', 'charge.expire'].includes(event.key)) return null;
       const charge = validate(await request('/charges/' + event.data.id));
@@ -175,21 +216,45 @@ export function createOmise({ secretKey, fetchImpl = fetch, remember = async () 
 export function configuredGateway(pool, env = process.env) {
   const provider = env.PAYMENT_PROVIDER ?? 'SIMULATOR';
   if (provider === 'SIMULATOR') return null;
+  if (provider !== 'OMISE') throw Error('Unsupported PAYMENT_PROVIDER');
+  const mode = env.OMISE_MODE ?? 'test';
+  if (!['test', 'live'].includes(mode)) throw Error('Invalid Omise mode');
+  let databaseHost;
   if (env.DATABASE_URL) {
-    let databaseHost;
     try {
       databaseHost = new URL(env.DATABASE_URL).hostname;
     } catch {
-      throw Error('Omise test mode requires a local test database');
+      throw Error('Invalid database configuration for Omise');
     }
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(databaseHost))
-      throw Error('Omise test mode must not use a remote shop database');
   }
-  if (env.REQUIRE_CLOUD === 'true')
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(databaseHost);
+  if (mode === 'test' && ((databaseHost && !local) || env.REQUIRE_CLOUD === 'true'))
     throw Error('Omise test mode must use the local test database, never the live shop');
-  if (provider !== 'OMISE') throw Error('Unsupported PAYMENT_PROVIDER');
+  if (mode === 'live') {
+    if (env.OMISE_LIVE_APPROVED !== 'true')
+      throw Error('Confirm Omise live merchant approval before enabling live payments');
+    if (!databaseHost || local || env.REQUIRE_CLOUD !== 'true')
+      throw Error('Live payments require the production cloud database');
+    let base;
+    try {
+      base = new URL(env.PUBLIC_BASE_URL);
+    } catch {
+      throw Error('Configure the permanent HTTPS shop address');
+    }
+    if (
+      base.origin !== 'https://ft-phatthana-rms.onrender.com' ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash ||
+      base.pathname !== '/'
+    )
+      throw Error('Live payments require the approved permanent HTTPS shop address');
+  }
   return createOmise({
     secretKey: env.OMISE_SECRET_KEY,
+    mode,
+    webhookSecret: env.OMISE_WEBHOOK_SECRET,
     remember: (ref, id) =>
       pool.query(
         "UPDATE gateway_payments SET provider_ref=$2 WHERE internal_ref=$1 AND provider='OMISE' AND provider_ref IS NULL",

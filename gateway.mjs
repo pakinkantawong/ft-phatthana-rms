@@ -27,6 +27,7 @@ export const QR_MINUTES = 10;
 const sign = (secret, raw) => createHmac('sha256', secret).update(raw).digest('hex');
 /** The gateway did not answer: nothing is known, nothing may be assumed. */
 export class GatewayUnreachable extends Error {}
+export class GatewaySignatureInvalid extends Error {}
 
 // ---- The simulator ----
 // Its notification is JSON signed with HMAC-SHA256 of the raw body, hex, in X-Gateway-Signature.
@@ -407,7 +408,7 @@ export function mountGateway({
 
   // ---- FR-35, FR-37: the gateway's notification. Believed only when its signature is right, the
   // reference is one of ours and the amount is the amount asked.
-  async function receive(raw, signature) {
+  async function receive(raw, signature, headers = {}) {
     if (!Buffer.isBuffer(raw) || !raw.length || (!gateway.authenticate && !gateway.verify(raw, signature))) {
       await note(pool, null, {
         source: 'webhook',
@@ -420,9 +421,18 @@ export function mountGateway({
     }
     let e;
     try {
-      e = gateway.authenticate ? await gateway.authenticate(raw) : gateway.parse(raw);
+      e = gateway.authenticate ? await gateway.authenticate(raw, headers) : gateway.parse(raw);
       if (!e) return { status: 200, body: { result: 'ignored' } };
     } catch (error) {
+      if (error instanceof GatewaySignatureInvalid) {
+        await note(pool, null, {
+          source: 'webhook',
+          type: 'unverified',
+          verification: 'BAD_SIGNATURE',
+          processing: 'REJECTED',
+        });
+        return { status: 401, body: { result: 'rejected', reason: 'signature' } };
+      }
       if (error instanceof GatewayUnreachable) return { status: 503, body: { result: 'retry' } };
       await note(pool, null, {
         source: 'webhook',

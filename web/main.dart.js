@@ -31806,7 +31806,7 @@ m=p.HX$
 m===$&&A.a()
 m=m.b
 m===$&&A.a()
-m.n(0,"X-App-Version","2.7.4")
+m.n(0,"X-App-Version","2.7.5")
 s=3
 return A.j(n.xz(),$async$awa)
 case 3:q=n
@@ -139829,7 +139829,7 @@ B.auE=new A.P("\u0e14\u0e36\u0e07\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25",null,null
 B.auF=new A.P("\u0e19\u0e33\u0e1d\u0e32\u0e01\u0e18\u0e19\u0e32\u0e04\u0e32\u0e23",null,null,null,null,null,null,null,null,null,null)
 B.auG=new A.P("\u0e22\u0e01\u0e40\u0e25\u0e34\u0e01\u0e17\u0e31\u0e49\u0e07\u0e1a\u0e34\u0e25\u0e19\u0e35\u0e49",null,null,null,null,null,null,null,null,null,null)
 B.aAj=new A.n("app-version",t.O)
-B.auH=new A.P("\u0e23\u0e38\u0e48\u0e19 2.7.4",null,B.by,B.am,null,null,null,null,null,null,B.aAj)
+B.auH=new A.P("\u0e23\u0e38\u0e48\u0e19 2.7.5",null,B.by,B.am,null,null,null,null,null,null,B.aAj)
 B.auI=new A.P("\u0e15\u0e23\u0e27\u0e08\u0e2d\u0e35\u0e01\u0e04\u0e23\u0e31\u0e49\u0e07",null,null,null,null,null,null,null,null,null,null)
 B.auJ=new A.P("\u0e40\u0e01\u0e47\u0e1a\u0e2a\u0e34\u0e19\u0e04\u0e49\u0e32\u0e17\u0e35\u0e48\u0e23\u0e31\u0e1a\u0e01\u0e25\u0e31\u0e1a\u0e17\u0e35\u0e48",null,B.cG,null,null,null,null,null,null,null,null)
 B.auK=new A.P("\u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19\u0e40\u0e1b\u0e47\u0e19\u0e44\u0e21\u0e48\u0e2d\u0e19\u0e38\u0e21\u0e31\u0e15\u0e34",null,null,null,null,null,null,null,null,null,null)
