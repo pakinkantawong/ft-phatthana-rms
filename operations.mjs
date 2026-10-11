@@ -1087,6 +1087,12 @@ export function mountOperations({
       ).rows,
     });
   });
+  app.get('/api/counts/:id', async (req, res) => {
+    const id = z.uuid().parse(req.params.id);
+    const count = await oneCount(pool, id);
+    if (!count) throw new ApiError(404, 'ไม่พบรอบตรวจนับ');
+    res.json(count);
+  });
   app.post('/api/counts', async (req, res) => {
     const b = z
       .object({ location, items: z.array(sku).min(1).max(100), note })
