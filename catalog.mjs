@@ -185,10 +185,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
   });
   // ---- Catalogue made easy for the owner: several sizes at once with server-made codes,
   // model-wide edits, removal, and one photo per model. ----
-  const notify = () => {
-    for (const socket of sockets)
-      if (socket.readyState === 1 && socket.user) socket.send(JSON.stringify({ type: 'stock.changed' }));
-  };
+
   async function nextCode(c) {
     for (;;) {
       const code = `P${String((await c.query("SELECT nextval('product_code_seq') n")).rows[0].n).padStart(4, '0')}`;
@@ -498,20 +495,21 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           : null;
       if (!mime || mime !== req.headers['content-type'])
         throw new ApiError(400, 'ไฟล์ต้องเป็นรูป JPEG หรือ PNG');
-      if (
-        !(await pool.query('SELECT 1 FROM products WHERE model_id=$1 AND deleted_at IS NULL', [model]))
-          .rowCount
-      )
-        throw new ApiError(404, 'ไม่พบสินค้ารุ่นนี้');
       const sha = createHash('sha256').update(bytes).digest('hex');
-      await pool.query(
-        `INSERT INTO product_images(model_id,sha256,mime,bytes,size,uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
-      ON CONFLICT(model_id) DO UPDATE SET sha256=excluded.sha256,mime=excluded.mime,bytes=excluded.bytes,size=excluded.size,uploaded_by=excluded.uploaded_by,updated_at=now()`,
-        [model, sha, mime, bytes, bytes.length, req.user.id],
-      );
-      await audit(pool, req, 'model.image', model, { size: bytes.length });
-      notify();
-      res.status(201).json({ image: sha.slice(0, 16) });
+      req.fingerprintBody = { model, sha, mime };
+      res.status(201).json(await mutate(req, async c => {
+        // ใช้ล็อกเดียวกับการลบสินค้า และบันทึกรูปพร้อมประวัติในธุรกรรมเดียว
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
+        if (!(await c.query('SELECT 1 FROM products WHERE model_id=$1 AND deleted_at IS NULL', [model])).rowCount)
+          throw new ApiError(404, 'ไม่พบสินค้ารุ่นนี้');
+        await c.query(
+          `INSERT INTO product_images(model_id,sha256,mime,bytes,size,uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
+          ON CONFLICT(model_id) DO UPDATE SET sha256=excluded.sha256,mime=excluded.mime,bytes=excluded.bytes,size=excluded.size,uploaded_by=excluded.uploaded_by,updated_at=now()`,
+          [model, sha, mime, bytes, bytes.length, req.user.id],
+        );
+        await audit(c, req, 'model.image', model, { size: bytes.length });
+        return { image: sha.slice(0, 16) };
+      }));
     },
   );
   app.get('/api/models/:id/image', async (req, res) => {
