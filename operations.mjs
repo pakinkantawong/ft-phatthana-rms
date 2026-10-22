@@ -1211,11 +1211,18 @@ export function mountOperations({
         : null;
       if (creator?.role !== 'manager')
         throw new ApiError(403, 'ทำได้เฉพาะคนที่เริ่มนับ หรือคำขอของผู้จัดการ');
-      // A part taken by somebody else is theirs to count.
-      if (k.claimed_by && k.claimed_by !== req.user.id) {
-        const who = (await c.query('SELECT name FROM users WHERE id=$1', [k.claimed_by])).rows[0]?.name;
-        throw new ApiError(409, `${who ?? 'คนอื่น'} กำลังนับกองนี้อยู่`);
-      }
+    }
+    // A part of a whole-shop round taken by somebody else is theirs to count, the manager's
+    // included (owner, 2026-10-23); the manager may still cancel it.
+    if (
+      status === 'counting' &&
+      sharedRequest &&
+      k.round_id &&
+      k.claimed_by &&
+      k.claimed_by !== req.user.id
+    ) {
+      const who = (await c.query('SELECT name FROM users WHERE id=$1', [k.claimed_by])).rows[0]?.name;
+      throw new ApiError(409, `${who ?? 'คนอื่น'} กำลังนับกองนี้อยู่`);
     }
     return k;
   }
@@ -1315,6 +1322,9 @@ export function mountOperations({
     res.json(
       await mutate(req, async c => {
         const k = await lockCount(c, req, id, 'counting', { sharedRequest: true });
+        // Whoever counts a part has taken it first, so the others see who has it.
+        if (k.round_id && k.claimed_by !== req.user.id)
+          throw new ApiError(409, 'กด "รับนับกองนี้" ก่อนส่งผลนับ');
         const items = (
           await c.query('SELECT product_id FROM stock_count_items WHERE count_id=$1', [id])
         ).rows.map(r => r.product_id);
