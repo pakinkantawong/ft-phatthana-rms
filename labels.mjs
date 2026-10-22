@@ -1,6 +1,8 @@
 // Labels the shop prints and sticks itself: a line barcode for a product on the shelf, and a QR
 // code for its box in the stock room.
 //
+// Each label names the company the product comes from, when it is known (owner, 2026-10-22).
+//
 // A piece on the shelf gets a line barcode (Code 128) of the shop's product code: scanned at the
 // till, it puts that product in the bill. A box gets a QR code of the same code with "BOX:"
 // before it: it is for stock work (receiving, moving to the shelf, counting). The shop sells from
@@ -58,7 +60,7 @@ export function mountLabels({ app, pool, ApiError }) {
       throw new ApiError(400, 'ทำได้ครั้งละไม่เกิน 300 ป้าย');
     const rows = (
       await pool.query(
-        'SELECT id,name,color,size,price,price_confirmed FROM products WHERE id=ANY($1::text[]) AND deleted_at IS NULL',
+        'SELECT p.id,p.name,p.color,p.size,p.price,p.price_confirmed,v.name AS supplier FROM products p LEFT JOIN product_models m ON m.id=p.model_id LEFT JOIN suppliers v ON v.id=m.supplier_id WHERE p.id=ANY($1::text[]) AND p.deleted_at IS NULL',
         [b.items.map(i => i.id)],
       )
     ).rows;
@@ -89,7 +91,8 @@ export function mountLabels({ app, pool, ApiError }) {
       ]
         .filter(Boolean)
         .join(' | ');
-      const price = p.price == null || !p.price_confirmed ? 'รอผู้จัดการยืนยันราคา' : `${(p.price / 100).toFixed(2)} บาท`;
+      const price =
+        p.price == null || !p.price_confirmed ? 'รอผู้จัดการยืนยันราคา' : `${(p.price / 100).toFixed(2)} บาท`;
       for (let i = 0; i < item.count; i++, n++) {
         const k = n % (COLS * ROWS);
         if (k === 0) doc.addPage();
@@ -106,30 +109,41 @@ export function mountLabels({ app, pool, ApiError }) {
             .fillColor('white')
             .fontSize(10)
             .text('ป้ายกล่อง · สต็อก', tx + 4, y + 10, { width: tw - 8, height: 14, lineBreak: false });
-          doc
-            .fillColor('black')
-            .fontSize(12)
-            .text(p.name, tx, y + 30, { width: tw, height: 34, ellipsis: true });
+          doc.fillColor('black');
+          // The company first: the product's name is often only the company's model code.
+          if (p.supplier)
+            doc
+              .fontSize(12)
+              .text(p.supplier, tx, y + 28, { width: tw, height: 17, ellipsis: true, lineBreak: false });
+          // Two lines for a long name.
+          doc.fontSize(10).text(p.name, tx, y + 45, { width: tw, height: 32, ellipsis: true });
           if (variant)
             doc
-              .fontSize(11)
-              .text(variant, tx, y + 66, { width: tw, height: 16, ellipsis: true, lineBreak: false });
+              .fontSize(10)
+              .text(variant, tx, y + 77, { width: tw, height: 14, ellipsis: true, lineBreak: false });
           doc
-            .fontSize(10)
-            .text(`รหัส: ${p.id}`, tx, y + 84, { width: tw, height: 14, ellipsis: true, lineBreak: false });
-          doc.fontSize(12).text(price, tx, y + 100, { width: tw, lineBreak: false });
+            .fontSize(9)
+            .text(`รหัส: ${p.id}`, tx, y + 91, { width: tw, height: 12, ellipsis: true, lineBreak: false });
+          doc.fontSize(12).text(price, tx, y + 103, { width: tw, lineBreak: false });
         } else {
+          if (p.supplier)
+            doc.fontSize(10).text(p.supplier, x + 10, y + 5, {
+              width: W - 20,
+              height: 13,
+              ellipsis: true,
+              lineBreak: false,
+            });
           doc
             .fontSize(12)
-            .text(p.name, x + 10, y + 7, { width: W - 20, height: 18, ellipsis: true, lineBreak: false });
-          doc.fontSize(11).text(variant || ' ', x + 10, y + 27, {
+            .text(p.name, x + 10, y + 17, { width: W - 20, height: 17, ellipsis: true, lineBreak: false });
+          doc.fontSize(11).text(variant || ' ', x + 10, y + 35, {
             width: W - 115,
-            height: 16,
+            height: 15,
             ellipsis: true,
             lineBreak: false,
           });
-          doc.fontSize(13).text(price, x + W - 105, y + 25, { width: 95, align: 'right', lineBreak: false });
-          doc.image(code, x + 12, y + 48, { fit: [W - 24, 50], align: 'center' });
+          doc.fontSize(13).text(price, x + W - 105, y + 33, { width: 95, align: 'right', lineBreak: false });
+          doc.image(code, x + 12, y + 53, { fit: [W - 24, 47], align: 'center' });
           doc.fontSize(10).text(`รหัส: ${p.id}`, x + 10, y + 104, {
             width: W - 20,
             height: 14,

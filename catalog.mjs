@@ -215,6 +215,12 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       (await c.query('INSERT INTO product_categories(name) VALUES($1) RETURNING id', [name])).rows[0].id
     );
   }
+  // The company of a model; null takes it away.
+  async function setSupplier(c, model, supplier) {
+    if (supplier && !(await c.query('SELECT 1 FROM suppliers WHERE id=$1', [supplier])).rowCount)
+      throw new ApiError(404, 'ไม่พบผู้ขาย');
+    await c.query('UPDATE product_models SET supplier_id=$2 WHERE id=$1', [model, supplier]);
+  }
   const dropUnusedCategories = c =>
     c.query(
       'DELETE FROM product_categories k WHERE NOT EXISTS(SELECT 1 FROM product_models m WHERE m.category_id=k.id)',
@@ -235,6 +241,8 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
         unit: text(20).default('ชิ้น'),
         model_id: id.optional(),
         category: blank(40).optional(),
+        // The company the product comes from; null when nobody knows.
+        supplier_id: z.uuid().nullable().optional(),
         variants: z.array(variant).min(1).max(60),
       })
       .strict()
@@ -289,6 +297,8 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
             ),
           );
         }
+        // A new product takes the company it was given; sizes added later keep the product's own.
+        if (!b.model_id && b.supplier_id) await setSupplier(c, model, b.supplier_id);
         // A new product takes the category it was given; sizes added later keep the product's own.
         if (b.category !== undefined && (!b.model_id || (!staff && b.category))) {
           await c.query('UPDATE product_models SET category_id=$2 WHERE id=$1', [
@@ -321,6 +331,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
         threshold: z.number().int().min(0).max(9999).optional(),
         box_threshold: z.number().int().min(0).max(9999).optional(),
         category: blank(40).optional(),
+        supplier_id: z.uuid().nullable().optional(),
       })
       .strict()
       .parse(req.body);
@@ -348,6 +359,16 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           [model, b.name ?? null, b.price ?? null, b.threshold ?? null, b.box_threshold ?? null, !staff],
         );
         if (b.name) await c.query('UPDATE product_models SET name=$2 WHERE id=$1', [model, b.name]);
+        const supplierBefore =
+          b.supplier_id === undefined
+            ? undefined
+            : ((
+                await c.query(
+                  'SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=$1',
+                  [model],
+                )
+              ).rows[0]?.name ?? '');
+        if (b.supplier_id !== undefined) await setSupplier(c, model, b.supplier_id);
         if (b.category !== undefined) {
           await c.query('UPDATE product_models SET category_id=$2 WHERE id=$1', [
             model,
@@ -367,6 +388,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           products: before.map(p => p.id),
           before,
           ...(b.category !== undefined ? { category_before: categoryBefore } : {}),
+          ...(supplierBefore !== undefined ? { supplier_before: supplierBefore } : {}),
         });
         return {
           model_id: model,

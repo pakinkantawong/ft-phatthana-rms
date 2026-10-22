@@ -80,7 +80,7 @@ const saleSchema = z
 const stockSchema = z
   .object({ id: z.string().min(1).max(40), quantity, location, transfer: z.boolean() })
   .strict();
-const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
+const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
 const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.discount,s.total,s.received,s.change,s.status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
@@ -767,6 +767,25 @@ export function createApp(
     res
       .status(201)
       .json(await mutate(req, c => receiveStock(c, req, b.items, b.supplier_id, b.supplier_invoice_no)));
+  });
+  // What the last receipt from a supplier held: the next one can start from its products and
+  // purchase prices. The quantities are given only as a reminder; what arrives is counted anew.
+  app.get('/api/stock/receipts/last', async (req, res) => {
+    const supplier = z.uuid().parse(req.query.supplier);
+    const g = (
+      await pool.query(
+        "SELECT id,'GR-'||lpad(number::text,5,'0') AS number,received_at FROM goods_receipts WHERE supplier_id=$1 AND cancelled_at IS NULL ORDER BY number DESC LIMIT 1",
+        [supplier],
+      )
+    ).rows[0];
+    if (!g) return res.json({ receipt: null, items: [] });
+    const items = (
+      await pool.query(
+        'SELECT i.product_id AS id,i.location,i.quantity,i.unit_cost FROM goods_receipt_items i JOIN products p ON p.id=i.product_id WHERE i.receipt_id=$1 AND p.deleted_at IS NULL ORDER BY i.product_id,i.location',
+        [g.id],
+      )
+    ).rows;
+    res.json({ receipt: g, items });
   });
   mountCatalog({ app, pool, manager, mutate, ApiError, productSQL, saleSQL, sockets });
   app.post('/api/stock/transfers', async (req, res) => {
