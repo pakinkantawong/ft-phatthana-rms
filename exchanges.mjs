@@ -54,7 +54,6 @@ export function mountExchanges({
   manager,
   mutate,
   ApiError,
-  assertFree,
   currentDay,
   bookingDay,
   drawer,
@@ -79,7 +78,6 @@ export function mountExchanges({
       await c.query("SELECT quantity FROM stock WHERE product_id=$1 AND location='shelf' FOR UPDATE", [id])
     ).rows[0];
     if (!row) throw new ApiError(404, `ไม่พบสินค้า ${id}`);
-    await assertFree(c, id, 'shelf');
     const held = (
       await c.query(
         "SELECT coalesce(sum(quantity),0)::integer AS n FROM stock_reservations WHERE product_id=$1 AND location='shelf' AND status='HELD'",
@@ -495,7 +493,8 @@ export function mountExchanges({
             await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR SHARE', [i.id])
           ).rows[0];
           if (!p) throw new ApiError(404, `ไม่พบสินค้า ${i.id}`);
-          if (p.price == null || !p.price_confirmed) throw new ApiError(409, 'สินค้านี้รอผู้จัดการยืนยันราคา');
+          if (p.price == null || !p.price_confirmed)
+            throw new ApiError(409, 'สินค้านี้รอผู้จัดการยืนยันราคา');
           const shelf = await lockShelf(c, i.id);
           const free = shelf.quantity - shelf.held;
           if (free < i.quantity)

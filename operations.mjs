@@ -47,7 +47,6 @@ export function mountOperations({
   mutate,
   ApiError,
   saleSQL,
-  assertFree,
   currentDay,
   bookingDay,
   closesAt,
@@ -71,7 +70,6 @@ export function mountOperations({
       await c.query('SELECT quantity FROM stock WHERE product_id=$1 AND location=$2 FOR UPDATE', [id, loc])
     ).rows[0];
     if (!row) throw new ApiError(404, `ไม่พบสินค้า ${id}`);
-    await assertFree(c, id, loc);
     return row.quantity;
   }
   const move = (c, req, id, type, qty, loc, reference) =>
@@ -1255,8 +1253,6 @@ export function mountOperations({
       }),
     );
   });
-  const release = (c, id) =>
-    c.query('UPDATE sku_holds SET released_at=now() WHERE source_id=$1 AND released_at IS NULL', [id]);
   app.post('/api/counts/:id/submit', async (req, res) => {
     const id = z.uuid().parse(req.params.id);
     const b = z
@@ -1295,7 +1291,6 @@ export function mountOperations({
           );
         }
         await c.query("UPDATE stock_counts SET status='submitted',submitted_at=now() WHERE id=$1", [id]);
-        await release(c, id);
         const out = await oneCount(c, id);
         await audit(c, req, 'count.submitted', out.number, { counted: b.counted, location: k.location });
         return out;
@@ -1311,7 +1306,6 @@ export function mountOperations({
           "UPDATE stock_counts SET status='cancelled',decided_by=$2,decided_at=now() WHERE id=$1",
           [id, req.user.id],
         );
-        await release(c, id);
         const out = await oneCount(c, id);
         await audit(c, req, 'count.cancelled', out.number);
         return out;
@@ -1541,7 +1535,7 @@ const checks = [
     'ยอดบิลเท่ากับผลรวมรายการในบิล',
     `SELECT count(*)::int n FROM sales s
     WHERE s.total<>(SELECT coalesce(sum(i.net),0) FROM sale_items i WHERE i.sale_id=s.id)
-      OR s.subtotal<>(SELECT coalesce(sum(i.price*i.quantity),0) FROM sale_items i WHERE i.sale_id=s.id) OR s.total<>s.subtotal-s.discount`,
+      OR s.subtotal<>(SELECT coalesce(sum(i.price*i.quantity),0) FROM sale_items i WHERE i.sale_id=s.id) OR s.total<>s.subtotal`,
   ],
   [
     'bills_stock_out',

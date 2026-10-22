@@ -30,8 +30,7 @@ CREATE VIEW report."บิลขาย" AS
 SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS "เลขบิล",
   to_char(s.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาขาย",
   s.actor_name AS "ผู้ขาย", s.method AS "ช่องทางชำระ",
-  (s.subtotal/100.0)::numeric(12,2) AS "ยอดก่อนลด (บาท)", (s.discount/100.0)::numeric(12,2) AS "ส่วนลด (บาท)",
-  (s.total/100.0)::numeric(12,2) AS "ยอดสุทธิ (บาท)", (s.received/100.0)::numeric(12,2) AS "รับเงิน (บาท)",
+  (s.total/100.0)::numeric(12,2) AS "ยอดรวม (บาท)", (s.received/100.0)::numeric(12,2) AS "รับเงิน (บาท)",
   (s.change/100.0)::numeric(12,2) AS "เงินทอน (บาท)",
   CASE s.status WHEN 'cancelled' THEN 'ยกเลิกแล้ว' ELSE 'ปกติ' END AS "สถานะ"
 FROM sales s ORDER BY s.number DESC;
@@ -206,7 +205,7 @@ SELECT close_id AS "DailyClose_ID", category AS "ItemType", method AS "PaymentCh
 CREATE VIEW se02."Sale" AS
 SELECT id AS "ID", actor AS "SoldBy", 'FT-'||lpad(number::text,greatest(5,length(number::text)),'0') AS "BillNo",
   created_at AS "SaleDateTime", recorded_at AS "RecordedDateTime", method AS "PaymentChannel",
-  subtotal AS "GrossAmount", discount AS "DiscountAmount", total AS "NetAmount", status AS "Status",
+  subtotal AS "GrossAmount", total AS "NetAmount", status AS "Status",
   coalesce(business_date,(created_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate" FROM sales;
 CREATE VIEW se02."SaleItem" AS
 SELECT i.sale_id AS "Sale_ID", i.product_id AS "SKU_ID", i.location AS "Location_ID", i.quantity AS "Quantity",
@@ -321,10 +320,6 @@ CREATE VIEW se02."StockAdjustment" AS
 SELECT id AS "ID", count_id AS "StockCount_ID", approved_by AS "ApprovedBy", delta AS "Quantity", before AS "BeforeQty", after AS "AfterQty",
   reason AS "Reason", created_at AS "ApprovedDateTime", product_id AS "SKU_ID", location AS "Location_ID" FROM stock_adjustments;
 
--- ERD 8
-CREATE VIEW se02."SkuHold" AS
-SELECT id AS "ID", source_id AS "StockCount_ID", product_id AS "SKU_ID", location AS "Location_ID",
-  created_at AS "HoldStart", released_at AS "HoldEnd", CASE WHEN released_at IS NULL THEN 'active' ELSE 'released' END AS "Status" FROM sku_holds;
 -- ERD 8 of SE02 v.3: claims sent to suppliers
 CREATE VIEW se02."SupplierClaim" AS
 SELECT id AS "ID", supplier_id AS "Supplier_ID", receipt_id AS "GoodsReceipt_ID", requested_by AS "RequestedBy", decided_by AS "ApprovedBy",

@@ -31,17 +31,44 @@ const volatile = ['schema_migrations', 'sessions'];
 // hold only what the condition allows, before it goes; everything else must stay identical.
 const removed = {
   // 019: emergency (paper) bills were taken out of the shop's process.
-  tables: ['emergency_batches', 'emergency_bills', 'emergency_bill_items'],
-  columns: { sales: { source: "source='app'", emergency_bill_id: 'emergency_bill_id IS NULL' } },
+  // 023: paper receipts before the system; holding goods while counting (open holds may go:
+  // nothing creates or reads them since 021).
+  tables: ['emergency_batches', 'emergency_bills', 'emergency_bill_items', 'legacy_receipts'],
+  // A table removed whatever it holds, when it holds only the past.
+  history: { sku_holds: 'released_at IS NOT NULL' },
+  columns: {
+    sales: { source: "source='app'", emergency_bill_id: 'emergency_bill_id IS NULL', discount: 'discount=0' },
+    // 023: what came from a paper receipt.
+    holdings: { legacy_id: 'legacy_id IS NULL' },
+    // 023: the one-step exchange of before 016.
+    exchanges: {
+      holding_id: 'holding_id IS NULL',
+      quantity: 'quantity IS NULL',
+      from_product: 'from_product IS NULL',
+      to_product: 'to_product IS NULL',
+      return_location: 'return_location IS NULL',
+      pick_location: 'pick_location IS NULL',
+      value: 'value IS NULL',
+    },
+  },
 };
 const kept = tables =>
   tables
-    .filter(t => !removed.tables.includes(t.table_name))
+    .filter(t => !removed.tables.includes(t.table_name) && !(t.table_name in removed.history))
     .map(t => ({ ...t, columns: t.columns.filter(c => !(c in (removed.columns[t.table_name] ?? {}))) }));
 async function removable(client, tables) {
   for (const t of tables) {
     if (removed.tables.includes(t.table_name) && t.count)
       throw Error(`${t.table_name} still has ${t.count} rows; it cannot be removed`);
+    if (
+      t.table_name in removed.history &&
+      (
+        await client.query(
+          `SELECT count(*)::int n FROM public."${t.table_name}" WHERE NOT (${removed.history[t.table_name]})`,
+        )
+      ).rows[0].n
+    )
+      throw Error(`${t.table_name} has rows still in use; it cannot be removed`);
     for (const [column, allowed] of Object.entries(removed.columns[t.table_name] ?? {}))
       if (
         t.columns.includes(column) &&

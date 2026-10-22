@@ -2,7 +2,6 @@
 //
 // Routes:
 //   GET  /api/payments
-//   GET  /api/payments/:id
 //   POST /api/payments
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -24,24 +23,6 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay, manualQ
       )
     ).rows;
     res.json({ rows: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null });
-  });
-  app.get('/api/payments/:id', async (req, res) => {
-    const id = z.uuid().parse(req.params.id);
-    const p = (
-      await pool.query(`${summary} WHERE p.id=$1 AND ($2 OR p.actor=$3 OR p.source='gateway' OR p.actor IN (SELECT id FROM users WHERE role='manager'))`, [
-        id,
-        req.user.role === 'manager',
-        req.user.id,
-      ])
-    ).rows[0];
-    if (!p) throw new ApiError(404, 'ไม่พบเงินรับ');
-    const entries = (
-      await pool.query(
-        'SELECT id,account,amount,sale_id,refund_id,created_at FROM payment_allocations WHERE payment_id=$1 ORDER BY id',
-        [id],
-      )
-    ).rows;
-    res.json({ ...p, entries });
   });
   app.post('/api/payments', async (req, res) => {
     if (req.user.role !== 'manager')

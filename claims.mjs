@@ -26,7 +26,7 @@ const baht = v => (v / 100).toFixed(2);
 const claimDoc = n => `CL-${String(n).padStart(5, '0')}`;
 const settleDoc = n => `CS-${String(n).padStart(5, '0')}`;
 
-export function mountClaims({ app, pool, manager, mutate, ApiError, assertFree, bookingDay, drawer }) {
+export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, drawer }) {
   const audit = (c, req, action, reference, details = {}) =>
     c.query('INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,$2,$3,$4)', [
       req.user.id,
@@ -253,7 +253,6 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, assertFree, 
               i.location,
             ])
           ).rows[0];
-          await assertFree(c, i.product_id, i.location);
           if (!row || row.quantity < i.quantity)
             throw new ApiError(
               409,

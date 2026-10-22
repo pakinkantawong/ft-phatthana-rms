@@ -2,7 +2,6 @@
 // the list of bills, and the staff accounts (employee code and 6-digit secret) the manager looks after.
 //
 // Routes:
-//   POST /api/products
 //   POST /api/products/:id/update
 //   POST /api/products/batch
 //   POST /api/models/:id/update
@@ -168,9 +167,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     });
     return (await c.query(`SELECT * FROM (${productSQL}) catalog WHERE id=$1`, [p.id])).rows[0];
   }
-  app.post('/api/products', manager, async (req, res) =>
-    res.status(201).json(await mutate(req, c => saveProduct(c, req, product.parse(req.body), false))),
-  );
   app.post('/api/products/:id/update', async (req, res) => {
     if (req.user.role === 'manager') {
       req.requiresManager = true;
