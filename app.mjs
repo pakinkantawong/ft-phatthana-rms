@@ -43,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.11.0';
-export const MIN_APP = '2.11.0';
+export const API_VERSION = '2.12.0';
+export const MIN_APP = '2.12.0';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -120,7 +120,7 @@ export function receiptPage(s) {
         .filter(Boolean)
         .join(' · ');
       return (
-        `<li><div><div class="name">${escapeHtml(l.name)}</div>` +
+        `<li><div><div class="name">${escapeHtml([l.supplier, l.name].filter(Boolean).join(' · '))}</div>` +
         `<div class="sub">${escapeHtml([variant, `${l.qty} × ${bahtText(l.price)}`].filter(Boolean).join(' · '))}</div></div>` +
         `<div class="amt">${bahtText(l.net ?? l.price * l.qty)}</div></li>`
       );
@@ -169,7 +169,7 @@ const saleSchema = z
   .strict();
 const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
 const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.total,s.received,s.change,s.status,s.receipt_token,
- (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
+ (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
      AND m.reference='FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') ORDER BY m.id LIMIT 1)) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines,
  (SELECT json_build_object('reason',x.reason,'date',x.created_at) FROM sale_cancellations x WHERE x.sale_id=s.id) AS cancellation
@@ -299,7 +299,9 @@ export async function insertSale(
     await c.query(
       // unit_cost: the latest purchase price at this moment (FR-32). A later receipt at another
       // price does not change it; empty while no purchase price is known for the item.
-      'INSERT INTO sale_items(sale_id,product_id,name,color,size,price,quantity,net,location,unit_cost) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      // supplier: the company of the product at this moment, kept with the line as its name is.
+      `INSERT INTO sale_items(sale_id,product_id,name,color,size,price,quantity,net,location,unit_cost,supplier)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,(SELECT v.name FROM products p JOIN product_models m ON m.id=p.model_id JOIN suppliers v ON v.id=m.supplier_id WHERE p.id=$2))`,
       [id, p.id, p.name, p.color, p.size, p.price, p.qty, nets[i], p.location, p.unit_cost ?? null],
     );
     await c.query('UPDATE stock SET quantity=quantity-$3 WHERE product_id=$1 AND location=$2', [
@@ -399,7 +401,7 @@ export function createApp(
     const s = (
       await pool.query(
         `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,
-          (SELECT json_agg(json_build_object('name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
+          (SELECT json_agg(json_build_object('name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
           FROM sales s WHERE s.receipt_token=$1`,
         [token],
       )
@@ -832,7 +834,8 @@ export function createApp(
               .strict(),
           )
           .min(1)
-          .max(100),
+          // A month's delivery from one company is one receipt, however many sizes it has.
+          .max(1000),
       })
       .strict()
       .parse(req.body);
@@ -895,6 +898,7 @@ export function createApp(
     currentDay,
     bookingDay,
     closesAt,
+    roundOf,
     clock,
     manualQr,
     gateway: gw,

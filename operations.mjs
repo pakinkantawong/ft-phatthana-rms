@@ -50,6 +50,7 @@ export function mountOperations({
   currentDay,
   bookingDay,
   closesAt,
+  roundOf,
 }) {
   const audit = (c, req, action, reference, details = {}) =>
     c.query('INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,$2,$3,$4)', [
@@ -1120,6 +1121,44 @@ export function mountOperations({
     return later && !last ? 0 : now;
   }
   const oneCount = async (c, id) => (await c.query(`${countSQL} WHERE k.id=$1`, [id])).rows[0];
+  // A part of a whole-shop round that nobody sent by the close of its round (17:00 of the day it
+  // was started) is cancelled by the system (owner, 2026-10-23), so it does not keep its goods
+  // out of the next round. What was sent stays for the manager.
+  const STALE = 'ไม่มีใครส่งผลนับภายในวัน ระบบยกเลิกกองนี้เมื่อปิดรอบ 17:00 น.';
+  async function expireParts() {
+    const open = (await currentDay()).open;
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const parts = (
+        await c.query(
+          "SELECT id,number,created_at,created_by,part_label FROM stock_counts WHERE status='counting' AND round_id IS NOT NULL ORDER BY number FOR UPDATE SKIP LOCKED",
+        )
+      ).rows.filter(k => roundOf(k.created_at) < open);
+      for (const k of parts) {
+        await c.query(
+          "UPDATE stock_counts SET status='cancelled',decided_at=now(),decision_reason=$2 WHERE id=$1",
+          [k.id, STALE],
+        );
+        // Done by the system: the person named is the manager who started the round.
+        await c.query(
+          "INSERT INTO audit_logs(actor,action,reference,details,actor_type) VALUES($1,'count.expired',$2,$3,'SYSTEM')",
+          [k.created_by, doc('SC', k.number), JSON.stringify({ part: k.part_label })],
+        );
+      }
+      await c.query('COMMIT');
+      return parts.length;
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  app.use('/api/counts', async (req, res, next) => {
+    await expireParts();
+    next();
+  });
   app.get('/api/counts', async (req, res) => {
     const q = z
       .object({ status: z.enum(['counting', 'submitted', 'approved', 'rejected', 'cancelled']).optional() })
