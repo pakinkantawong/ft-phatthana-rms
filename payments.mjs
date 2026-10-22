@@ -8,8 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 export function mountPayments({ app, pool, mutate, ApiError, bookingDay, manualQr }) {
-  // Money the gateway confirmed is everyone's to follow up; money a cashier took is theirs and
-  // the manager's.
+  // Money the gateway confirmed is everyone's to follow up. Money taken before a bill existed is
+  // recorded by the manager only (owner, 2026-10-22), and anyone at the till may then make its
+  // bill; what a cashier recorded before that rule stays theirs and the manager's.
   const summary = `SELECT p.id,p.amount,p.method,p.source,p.created_at,p.actor,u.name AS actor_name,a.note,p.evidence_id,
     coalesce((SELECT sum(amount) FROM payment_allocations WHERE payment_id=p.id AND account='unallocated'),0)::integer AS available
     FROM payment_records p JOIN payment_attempts a ON a.id=p.attempt_id JOIN users u ON u.id=p.actor`;
@@ -17,7 +18,7 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay, manualQ
     const q = z.object({ before: z.uuid().optional() }).parse(req.query);
     const rows = (
       await pool.query(
-        `SELECT * FROM (${summary}) p WHERE ($1 OR actor=$2 OR source='gateway') AND available>0
+        `SELECT * FROM (${summary}) p WHERE ($1 OR actor=$2 OR source='gateway' OR actor IN (SELECT id FROM users WHERE role='manager')) AND available>0
       AND ($3::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM payment_records WHERE id=$3)) ORDER BY created_at DESC,id DESC LIMIT 51`,
         [req.user.role === 'manager', req.user.id, q.before ?? null],
       )
@@ -27,7 +28,7 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay, manualQ
   app.get('/api/payments/:id', async (req, res) => {
     const id = z.uuid().parse(req.params.id);
     const p = (
-      await pool.query(`${summary} WHERE p.id=$1 AND ($2 OR p.actor=$3 OR p.source='gateway')`, [
+      await pool.query(`${summary} WHERE p.id=$1 AND ($2 OR p.actor=$3 OR p.source='gateway' OR p.actor IN (SELECT id FROM users WHERE role='manager'))`, [
         id,
         req.user.role === 'manager',
         req.user.id,
@@ -43,6 +44,8 @@ export function mountPayments({ app, pool, mutate, ApiError, bookingDay, manualQ
     res.json({ ...p, entries });
   });
   app.post('/api/payments', async (req, res) => {
+    if (req.user.role !== 'manager')
+      throw new ApiError(403, 'ผู้จัดการเท่านั้นที่บันทึกเงินที่รับไว้ก่อนมีบิลได้');
     const b = z
       .object({
         amount: z.number().int().positive().max(1000000000),

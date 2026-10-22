@@ -45,8 +45,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.8.0';
-export const MIN_APP = '2.8.0';
+export const API_VERSION = '2.8.1';
+export const MIN_APP = '2.8.1';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -179,10 +179,15 @@ export async function insertSale(
   if (paymentId) {
     if (received !== total)
       throw new ApiError(400, 'เมื่อใช้เงินรับเดิม ยอดรับต้องตรงยอดบิลและไม่รับเงินซ้ำ');
-    const p = (await c.query('SELECT * FROM payment_records WHERE id=$1 FOR UPDATE', [paymentId])).rows[0];
-    // Money the gateway confirmed went to the shop's account, not through one cashier's hands:
-    // anyone at the till may make its bill.
-    if (!p || (!paymentManager && p.actor !== actor && p.source !== 'gateway'))
+    const p = (
+      await c.query(
+        "SELECT p.*,u.role='manager' AS by_manager FROM payment_records p JOIN users u ON u.id=p.actor WHERE p.id=$1 FOR UPDATE OF p",
+        [paymentId],
+      )
+    ).rows[0];
+    // Money the gateway confirmed went to the shop's account, not through one cashier's hands, and
+    // money the manager recorded is the shop's: anyone at the till may make its bill.
+    if (!p || (!paymentManager && p.actor !== actor && p.source !== 'gateway' && !p.by_manager))
       throw new ApiError(404, 'ไม่พบเงินรับ');
     const available = Number(
       (
