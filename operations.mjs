@@ -551,7 +551,8 @@ export function mountOperations({
   }
   async function daySummary(c, d) {
     const items = [];
-    let cashReceived = 0, cashChange = 0;
+    let cashReceived = 0,
+      cashChange = 0;
     const add = (category, m, count, value) =>
       items.push({ category, method: m, count: Number(count), amount: Number(value) });
     for (const r of (
@@ -1067,12 +1068,59 @@ export function mountOperations({
     );
   });
 
-  // ---- Stock counts: hold while counting, then the manager applies the difference to current stock ----
+  // ---- Stock counts, made while the shop is open (owner, 2026-10-22). Nothing is held: each number
+  // is compared with what the system held at the moment it was counted, and the manager applies the
+  // difference to the stock as it is then. A SKU at a place is in one open count at a time. ----
   const countSQL = `SELECT k.id,'SC-'||lpad(k.number::text,5,'0') AS number,k.location,k.status,k.note,k.created_at,k.submitted_at,k.decided_at,k.decision_reason,k.created_by,
-    u.name AS created_name,u.role AS created_role,d.name AS decided_name,
+    u.name AS created_name,u.role AS created_role,d.name AS decided_name,k.round_id,k.part_label,k.claimed_by,c.name AS claimed_name,
+    (SELECT count(*)::int FROM stock_count_items i WHERE i.count_id=k.id) AS item_count,
     (SELECT json_agg(json_build_object('id',i.product_id,'name',p.name,'color',p.color,'size',p.size,'system',i.system_quantity,'counted',i.counted) ORDER BY i.product_id)
       FROM stock_count_items i JOIN products p ON p.id=i.product_id WHERE i.count_id=k.id) AS items
-    FROM stock_counts k JOIN users u ON u.id=k.created_by LEFT JOIN users d ON d.id=k.decided_by`;
+    FROM stock_counts k JOIN users u ON u.id=k.created_by LEFT JOIN users d ON d.id=k.decided_by LEFT JOIN users c ON c.id=k.claimed_by`;
+  const OPEN = "('counting','submitted')";
+  // The SKUs of [ids] at [location] that another open count has already.
+  const inOpenCount = async (c, ids, location) =>
+    (
+      await c.query(
+        `SELECT DISTINCT i.product_id FROM stock_count_items i JOIN stock_counts k ON k.id=i.count_id
+          WHERE k.status IN ${OPEN} AND k.location=$2 AND i.product_id=ANY($1::text[]) ORDER BY 1`,
+        [ids, location],
+      )
+    ).rows.map(r => r.product_id);
+  async function startCount(c, req, location, ids, note, round = {}) {
+    const id = randomUUID();
+    await c.query(
+      'INSERT INTO stock_counts(id,location,note,created_by,round_id,part_label) VALUES($1,$2,$3,$4,$5,$6)',
+      [id, location, note, req.user.id, round.id ?? null, round.label ?? null],
+    );
+    for (const pid of ids)
+      await c.query('INSERT INTO stock_count_items(count_id,product_id,system_quantity) VALUES($1,$2,$3)', [
+        id,
+        pid,
+        await lockStock(c, pid, location),
+      ]);
+    return id;
+  }
+  // What the system held of a SKU at a place at moment [at]: the balance after the last movement
+  // made by then. With no movement by then, nothing was there yet if something moved later (every
+  // stock change is a movement, from 0), and the stock as it is when nothing has moved at all.
+  async function heldAt(c, product, location, at, now) {
+    const last = (
+      await c.query(
+        'SELECT balance FROM movements WHERE product_id=$1 AND location=$2 AND created_at<=$3 ORDER BY id DESC LIMIT 1',
+        [product, location, at],
+      )
+    ).rows[0];
+    if (last && last.balance != null) return last.balance;
+    const later = (
+      await c.query('SELECT 1 FROM movements WHERE product_id=$1 AND location=$2 AND created_at>$3 LIMIT 1', [
+        product,
+        location,
+        at,
+      ])
+    ).rowCount;
+    return later && !last ? 0 : now;
+  }
   const oneCount = async (c, id) => (await c.query(`${countSQL} WHERE k.id=$1`, [id])).rows[0];
   app.get('/api/counts', async (req, res) => {
     const q = z
@@ -1101,24 +1149,14 @@ export function mountOperations({
     const ids = [...new Set(b.items)].sort();
     res.status(201).json(
       await mutate(req, async c => {
-        const id = randomUUID();
-        await c.query('INSERT INTO stock_counts(id,location,note,created_by) VALUES($1,$2,$3,$4)', [
-          id,
-          b.location,
-          b.note,
-          req.user.id,
-        ]);
-        for (const pid of ids) {
-          const quantity = await lockStock(c, pid, b.location);
-          await c.query(
-            "INSERT INTO sku_holds(product_id,location,source,source_id) VALUES($1,$2,'count',$3)",
-            [pid, b.location, id],
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('counts',0))");
+        const busy = await inOpenCount(c, ids, b.location);
+        if (busy.length)
+          throw new ApiError(
+            409,
+            `${busy.slice(0, 5).join(', ')}${busy.length > 5 ? ` และอีก ${busy.length - 5} รายการ` : ''} อยู่ในรอบนับอื่นที่ยังไม่ปิด`,
           );
-          await c.query(
-            'INSERT INTO stock_count_items(count_id,product_id,system_quantity) VALUES($1,$2,$3)',
-            [id, pid, quantity],
-          );
-        }
+        const id = await startCount(c, req, b.location, ids, b.note);
         const k = await oneCount(c, id);
         await audit(c, req, 'count.started', k.number, { location: b.location, items: ids });
         return k;
@@ -1131,17 +1169,112 @@ export function mountOperations({
     if (k.status !== status)
       throw new ApiError(409, 'รอบตรวจนับนี้ถูกแก้จากเครื่องอื่น กรุณาเปิดหน้านี้ใหม่');
     if (status === 'counting' && k.created_by !== req.user.id && req.user.role !== 'manager') {
-      const creator = sharedRequest ? (await c.query('SELECT role FROM users WHERE id=$1', [k.created_by])).rows[0] : null;
-      if (creator?.role !== 'manager') throw new ApiError(403, 'ทำได้เฉพาะคนที่เริ่มนับ หรือคำขอของผู้จัดการ');
+      const creator = sharedRequest
+        ? (await c.query('SELECT role FROM users WHERE id=$1', [k.created_by])).rows[0]
+        : null;
+      if (creator?.role !== 'manager')
+        throw new ApiError(403, 'ทำได้เฉพาะคนที่เริ่มนับ หรือคำขอของผู้จัดการ');
+      // A part taken by somebody else is theirs to count.
+      if (k.claimed_by && k.claimed_by !== req.user.id) {
+        const who = (await c.query('SELECT name FROM users WHERE id=$1', [k.claimed_by])).rows[0]?.name;
+        throw new ApiError(409, `${who ?? 'คนอื่น'} กำลังนับกองนี้อยู่`);
+      }
     }
     return k;
   }
+  // The whole shop at a place, split by company (owner, 2026-10-22): one part per company, a large
+  // company in parts of at most PART items with the sizes of a product kept together. SKUs another
+  // open count has already are left out and said.
+  const PART = 150;
+  app.post('/api/counts/round', manager, async (req, res) => {
+    const b = z.object({ location }).strict().parse(req.body);
+    res.status(201).json(
+      await mutate(req, async c => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('counts',0))");
+        const rows = (
+          await c.query(
+            `SELECT p.id,p.model_id,coalesce(v.name,'ไม่ระบุบริษัท') AS company FROM products p
+              LEFT JOIN product_models m ON m.id=p.model_id LEFT JOIN suppliers v ON v.id=m.supplier_id
+              WHERE p.deleted_at IS NULL ORDER BY v.name NULLS LAST,p.model_id,p.id`,
+          )
+        ).rows;
+        if (!rows.length) throw new ApiError(400, 'ยังไม่มีสินค้าให้นับ');
+        const busy = new Set(
+          await inOpenCount(
+            c,
+            rows.map(r => r.id),
+            b.location,
+          ),
+        );
+        const companies = new Map();
+        for (const r of rows) {
+          if (busy.has(r.id)) continue;
+          const models = companies.get(r.company) ?? new Map();
+          models.set(r.model_id, [...(models.get(r.model_id) ?? []), r.id]);
+          companies.set(r.company, models);
+        }
+        const round = randomUUID();
+        const parts = [];
+        for (const [company, models] of companies) {
+          const chunks = [[]];
+          for (const ids of models.values()) {
+            if (chunks.at(-1).length && chunks.at(-1).length + ids.length > PART) chunks.push([]);
+            chunks.at(-1).push(...ids);
+          }
+          for (const [i, ids] of chunks.entries()) {
+            const label = chunks.length > 1 ? `${company} ${i + 1}/${chunks.length}` : company;
+            await startCount(c, req, b.location, ids, 'นับทั้งร้าน', { id: round, label });
+            parts.push({ label, items: ids.length });
+          }
+        }
+        if (!parts.length) throw new ApiError(409, 'สินค้าทุกรายการอยู่ในรอบนับอื่นที่ยังไม่ปิด');
+        await audit(c, req, 'count.round_started', round, {
+          location: b.location,
+          parts: parts.length,
+          items: parts.reduce((a, p) => a + p.items, 0),
+          skipped: busy.size,
+        });
+        return { round_id: round, location: b.location, parts, skipped: busy.size };
+      }),
+    );
+  });
+  // Taking a part to count: the others see who has it.
+  app.post('/api/counts/:id/claim', async (req, res) => {
+    const id = z.uuid().parse(req.params.id);
+    res.json(
+      await mutate(req, async c => {
+        const k = await lockCount(c, req, id, 'counting', { sharedRequest: true });
+        if (!k.claimed_by) {
+          await c.query('UPDATE stock_counts SET claimed_by=$2,claimed_at=now() WHERE id=$1', [
+            id,
+            req.user.id,
+          ]);
+          await audit(c, req, 'count.claimed', doc('SC', k.number), { part: k.part_label });
+        }
+        return oneCount(c, id);
+      }),
+    );
+  });
   const release = (c, id) =>
     c.query('UPDATE sku_holds SET released_at=now() WHERE source_id=$1 AND released_at IS NULL', [id]);
   app.post('/api/counts/:id/submit', async (req, res) => {
     const id = z.uuid().parse(req.params.id);
     const b = z
-      .object({ counted: z.record(sku, z.number().int().min(0).max(99999)) })
+      .object({
+        counted: z.record(sku, z.number().int().min(0).max(99999)),
+        // How long ago each number was counted, in milliseconds by the counting phone's own clock:
+        // the moment is placed on the server's clock, so a phone set wrong does not matter.
+        ages: z
+          .record(
+            sku,
+            z
+              .number()
+              .int()
+              .min(0)
+              .max(7 * 24 * 3600 * 1000),
+          )
+          .optional(),
+      })
       .strict()
       .parse(req.body);
     res.json(
@@ -1152,12 +1285,15 @@ export function mountOperations({
         ).rows.map(r => r.product_id);
         if (items.some(p => !(p in b.counted)) || Object.keys(b.counted).some(p => !items.includes(p)))
           throw new ApiError(400, 'กรอกจำนวนที่นับได้ให้ครบทุกรายการในรอบนี้');
-        for (const p of items)
-          await c.query('UPDATE stock_count_items SET counted=$3 WHERE count_id=$1 AND product_id=$2', [
-            id,
-            p,
-            b.counted[p],
-          ]);
+        const now = (await c.query('SELECT now() AS t')).rows[0].t;
+        for (const p of items) {
+          const at = new Date(now.getTime() - (b.ages?.[p] ?? 0));
+          const current = await lockStock(c, p, k.location);
+          await c.query(
+            'UPDATE stock_count_items SET counted=$3,counted_at=$4,system_quantity=$5 WHERE count_id=$1 AND product_id=$2',
+            [id, p, b.counted[p], at, await heldAt(c, p, k.location, at, current)],
+          );
+        }
         await c.query("UPDATE stock_counts SET status='submitted',submitted_at=now() WHERE id=$1", [id]);
         await release(c, id);
         const out = await oneCount(c, id);
@@ -1188,49 +1324,63 @@ export function mountOperations({
       .object({ reason: text(300) })
       .strict()
       .parse(req.body);
+    res.json(await mutate(req, c => approveCount(c, req, id, b.reason)));
+  });
+  // Every part of a whole-shop round that has been sent, with one reason.
+  app.post('/api/counts/round/:round/approve', manager, async (req, res) => {
+    const round = z.uuid().parse(req.params.round);
+    const b = z
+      .object({ reason: text(300) })
+      .strict()
+      .parse(req.body);
     res.json(
       await mutate(req, async c => {
-        const k = await lockCount(c, req, id, 'submitted');
-        const ref = doc('SC', k.number);
-        for (const i of (
-          await c.query('SELECT * FROM stock_count_items WHERE count_id=$1 ORDER BY product_id', [id])
-        ).rows) {
-          const delta = i.counted - i.system_quantity;
-          if (!delta) continue;
-          const before = await lockStock(c, i.product_id, k.location);
-          if (before + delta < 0)
-            throw new ApiError(
-              409,
-              `${i.product_id} ยอดปัจจุบัน ${before} ปรับลด ${-delta} แล้วติดลบ ต้องนับใหม่`,
-            );
-          await c.query('UPDATE stock SET quantity=$3 WHERE product_id=$1 AND location=$2', [
-            i.product_id,
-            k.location,
-            before + delta,
-          ]);
+        const ids = (
           await c.query(
-            'INSERT INTO stock_adjustments(count_id,product_id,location,before,after,delta,reason,approved_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-            [id, i.product_id, k.location, before, before + delta, delta, b.reason, req.user.id],
-          );
-          await move(
-            c,
-            req,
-            i.product_id,
-            delta > 0 ? 'ปรับเพิ่ม' : 'ปรับลด',
-            Math.abs(delta),
-            k.location,
-            ref,
-          );
-        }
-        await c.query(
-          "UPDATE stock_counts SET status='approved',decided_by=$2,decided_at=now(),decision_reason=$3 WHERE id=$1",
-          [id, req.user.id, b.reason],
-        );
-        await audit(c, req, 'count.approved', ref, { reason: b.reason });
-        return oneCount(c, id);
+            "SELECT id FROM stock_counts WHERE round_id=$1 AND status='submitted' ORDER BY number",
+            [round],
+          )
+        ).rows.map(r => r.id);
+        if (!ids.length) throw new ApiError(409, 'รอบนี้ยังไม่มีกองที่ส่งผลนับ');
+        const approved = [];
+        for (const id of ids) approved.push((await approveCount(c, req, id, b.reason)).number);
+        return { round_id: round, approved };
       }),
     );
   });
+  // Applies a sent count: each difference, against the stock as it is now.
+  async function approveCount(c, req, id, reason) {
+    const k = await lockCount(c, req, id, 'submitted');
+    const ref = doc('SC', k.number);
+    for (const i of (
+      await c.query('SELECT * FROM stock_count_items WHERE count_id=$1 ORDER BY product_id', [id])
+    ).rows) {
+      const delta = i.counted - i.system_quantity;
+      if (!delta) continue;
+      const before = await lockStock(c, i.product_id, k.location);
+      if (before + delta < 0)
+        throw new ApiError(
+          409,
+          `${i.product_id} ยอดปัจจุบัน ${before} ปรับลด ${-delta} แล้วติดลบ ต้องนับใหม่`,
+        );
+      await c.query('UPDATE stock SET quantity=$3 WHERE product_id=$1 AND location=$2', [
+        i.product_id,
+        k.location,
+        before + delta,
+      ]);
+      await c.query(
+        'INSERT INTO stock_adjustments(count_id,product_id,location,before,after,delta,reason,approved_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+        [id, i.product_id, k.location, before, before + delta, delta, reason, req.user.id],
+      );
+      await move(c, req, i.product_id, delta > 0 ? 'ปรับเพิ่ม' : 'ปรับลด', Math.abs(delta), k.location, ref);
+    }
+    await c.query(
+      "UPDATE stock_counts SET status='approved',decided_by=$2,decided_at=now(),decision_reason=$3 WHERE id=$1",
+      [id, req.user.id, reason],
+    );
+    await audit(c, req, 'count.approved', ref, { reason: reason });
+    return oneCount(c, id);
+  }
   app.post('/api/counts/:id/reject', manager, async (req, res) => {
     const id = z.uuid().parse(req.params.id);
     const b = z

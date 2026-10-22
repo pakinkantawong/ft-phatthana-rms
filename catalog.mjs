@@ -87,8 +87,16 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     if (!update && old) throw new ApiError(409, 'รหัสสินค้าซ้ำ');
     if (update && p.version !== old.version)
       throw new ApiError(409, 'สินค้านี้ถูกแก้จากเครื่องอื่น กรุณาเปิดหน้านี้ใหม่');
-    if (update && (old.color !== p.color || old.size !== p.size) &&
-      (await c.query('SELECT 1 FROM products WHERE model_id=$1 AND id<>$2 AND deleted_at IS NULL AND lower(color)=lower($3) AND lower(size)=lower($4)', [old.model_id, p.id, p.color, p.size])).rowCount)
+    if (
+      update &&
+      (old.color !== p.color || old.size !== p.size) &&
+      (
+        await c.query(
+          'SELECT 1 FROM products WHERE model_id=$1 AND id<>$2 AND deleted_at IS NULL AND lower(color)=lower($3) AND lower(size)=lower($4)',
+          [old.model_id, p.id, p.color, p.size],
+        )
+      ).rowCount
+    )
       throw new ApiError(409, 'มีสีและไซซ์นี้อยู่แล้ว');
     const codes = [...new Set(p.barcodes ?? (p.barcode ? [p.barcode] : []))];
     if (
@@ -133,7 +141,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           model,
           p.unit,
           p.box_threshold ?? null,
-          p.price_confirmed ?? (req.user.role === 'manager'),
+          p.price_confirmed ?? req.user.role === 'manager',
         ],
       );
       await c.query("INSERT INTO stock(product_id,location,quantity) VALUES($1,'box',0),($1,'shelf',0)", [
@@ -173,15 +181,110 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     const allowed = ['id', 'version', 'color', 'size', 'barcodes', 'price'];
     if (Object.keys(req.body).some(k => !allowed.includes(k)))
       throw new ApiError(403, 'พนักงานแก้ได้เฉพาะราคา สี ไซซ์ และบาร์โค้ด');
-    const b = z.object({ id, version: z.number().int().positive(), color: blank(40),
-      size: blank(20), barcodes: z.array(text(80)).max(30), price: z.number().int().min(1).max(10000000).optional() }).strict().parse(req.body);
+    const b = z
+      .object({
+        id,
+        version: z.number().int().positive(),
+        color: blank(40),
+        size: blank(20),
+        barcodes: z.array(text(80)).max(30),
+        price: z.number().int().min(1).max(10000000).optional(),
+      })
+      .strict()
+      .parse(req.body);
     if (b.id !== req.params.id) throw new ApiError(400, 'รหัสสินค้าไม่ตรงกัน');
-    res.json(await mutate(req, async c => {
-      await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
-      const old = (await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [b.id])).rows[0];
-      if (!old) throw new ApiError(404, 'ไม่พบสินค้า');
-      return saveProduct(c, req, { ...old, ...b }, true);
-    }));
+    res.json(
+      await mutate(req, async c => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
+        const old = (
+          await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [b.id])
+        ).rows[0];
+        if (!old) throw new ApiError(404, 'ไม่พบสินค้า');
+        return saveProduct(c, req, { ...old, ...b }, true);
+      }),
+    );
+  });
+  // ---- Factory barcodes, one at a time (owner, 2026-10-22). The goods come with the factory's
+  // barcode but the shop's file has none: each colour and size is scanned once and bound to its
+  // product, so selling and counting can scan the factory's label instead of the shop sticking
+  // its own on every piece. Anyone signed in may do it, as on the product's own page.
+  const barcodeBody = z
+    .object({
+      code: text(80),
+      // Some factories print one barcode for every size of a model: bound to another product
+      // already, it is bound here too only when the person says so.
+      shared: z.boolean().optional(),
+    })
+    .strict();
+  async function barcodeProduct(c, productId) {
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
+    const p = (
+      await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [productId])
+    ).rows[0];
+    if (!p) throw new ApiError(404, 'ไม่พบสินค้า');
+    return p;
+  }
+  const productRow = async (c, productId) =>
+    (await c.query(`SELECT * FROM (${productSQL}) catalog WHERE id=$1`, [productId])).rows[0];
+  app.post('/api/products/:id/barcodes', async (req, res) => {
+    const productId = id.parse(req.params.id);
+    const b = barcodeBody.parse(req.body);
+    res.json(
+      await mutate(req, async c => {
+        const p = await barcodeProduct(c, productId);
+        if ((await c.query('SELECT 1 FROM products WHERE id=$1', [b.code])).rowCount)
+          throw new ApiError(409, `รหัส ${b.code} เป็นรหัสสินค้าของร้าน ไม่ใช่บาร์โค้ดโรงงาน`);
+        const have = (await c.query('SELECT code FROM barcode_refs WHERE product_id=$1', [p.id])).rows;
+        // Bound already: nothing to do, said as it is.
+        if (have.some(r => r.code === b.code)) return { ...(await productRow(c, p.id)), added: false };
+        if (have.length >= 30) throw new ApiError(400, 'สินค้าหนึ่งรายการมีบาร์โค้ดได้ไม่เกิน 30 รหัส');
+        const others = (
+          await c.query(
+            'SELECT p.id,p.name,p.color,p.size FROM barcode_refs r JOIN products p ON p.id=r.product_id WHERE r.code=$1 AND p.deleted_at IS NULL ORDER BY p.id',
+            [b.code],
+          )
+        ).rows;
+        if (others.length && !b.shared)
+          throw new ApiError(
+            409,
+            `บาร์โค้ดนี้ผูกกับ ${others.map(o => [o.name, o.color, o.size].filter(Boolean).join(' ')).join(', ')} อยู่แล้ว`,
+          );
+        await c.query('INSERT INTO barcode_refs(product_id,code) VALUES($1,$2)', [p.id, b.code]);
+        await c.query('UPDATE products SET barcode=coalesce(barcode,$2),version=version+1 WHERE id=$1', [
+          p.id,
+          b.code,
+        ]);
+        await audit(c, req, 'product.barcode_added', p.id, {
+          code: b.code,
+          ...(others.length ? { shared_with: others.map(o => o.id) } : {}),
+        });
+        return { ...(await productRow(c, p.id)), added: true };
+      }),
+    );
+  });
+  // Taking back a barcode bound by mistake.
+  app.post('/api/products/:id/barcodes/remove', async (req, res) => {
+    const productId = id.parse(req.params.id);
+    const b = z
+      .object({ code: text(80) })
+      .strict()
+      .parse(req.body);
+    res.json(
+      await mutate(req, async c => {
+        const p = await barcodeProduct(c, productId);
+        const gone = await c.query('DELETE FROM barcode_refs WHERE product_id=$1 AND code=$2', [
+          p.id,
+          b.code,
+        ]);
+        if (!gone.rowCount) throw new ApiError(404, 'สินค้านี้ไม่มีบาร์โค้ดนี้');
+        await c.query(
+          'UPDATE products SET barcode=CASE WHEN barcode=$2 THEN (SELECT min(code) FROM barcode_refs WHERE product_id=$1) ELSE barcode END,version=version+1 WHERE id=$1',
+          [p.id, b.code],
+        );
+        await audit(c, req, 'product.barcode_removed', p.id, { code: b.code });
+        return await productRow(c, p.id);
+      }),
+    );
   });
   // ---- Catalogue made easy for the owner: several sizes at once with server-made codes,
   // model-wide edits, removal, and one photo per model. ----
@@ -228,7 +331,8 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
   app.post('/api/products/batch', async (req, res) => {
     const staff = req.user.role !== 'manager';
     if (!staff) req.requiresManager = true;
-    if (staff && Object.hasOwn(req.body, 'price')) throw new ApiError(403, 'ผู้จัดการเท่านั้นที่กำหนดราคาได้');
+    if (staff && Object.hasOwn(req.body, 'price'))
+      throw new ApiError(403, 'ผู้จัดการเท่านั้นที่กำหนดราคาได้');
     const b = z
       .object({
         name: text(120),
@@ -266,11 +370,21 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
         let price = staff ? null : b.price;
         let priceConfirmed = !staff;
         if (staff && model) {
-          const source = (await c.query('SELECT name,price,price_confirmed,unit,threshold,box_threshold FROM products WHERE id=$1 AND model_id=$2 AND deleted_at IS NULL FOR SHARE', [b.source_product_id, model])).rows[0];
+          const source = (
+            await c.query(
+              'SELECT name,price,price_confirmed,unit,threshold,box_threshold FROM products WHERE id=$1 AND model_id=$2 AND deleted_at IS NULL FOR SHARE',
+              [b.source_product_id, model],
+            )
+          ).rows[0];
           if (!source) throw new ApiError(400, 'เลือกสินค้าต้นแบบของสีหรือไซซ์ที่เพิ่ม');
           price = source.price;
           priceConfirmed = source.price_confirmed;
-          Object.assign(b, { name: source.name, unit: source.unit, threshold: source.threshold, box_threshold: source.box_threshold });
+          Object.assign(b, {
+            name: source.name,
+            unit: source.unit,
+            threshold: source.threshold,
+            box_threshold: source.box_threshold,
+          });
         }
         const rows = [];
         for (const v of b.variants) {
@@ -412,9 +526,14 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       ).rows.map(r => [r.location, r.quantity]),
     );
     if (
-      (await c.query('SELECT 1 FROM sku_holds WHERE product_id=$1 AND released_at IS NULL', [pid])).rowCount
+      (
+        await c.query(
+          "SELECT 1 FROM stock_count_items i JOIN stock_counts k ON k.id=i.count_id WHERE i.product_id=$1 AND k.status IN ('counting','submitted')",
+          [pid],
+        )
+      ).rowCount
     )
-      throw new ApiError(409, `${label(p)} กำลังตรวจนับหรือตรวจบิลฉุกเฉินอยู่ ลบไม่ได้`);
+      throw new ApiError(409, `${label(p)} อยู่ในรอบตรวจนับที่ยังไม่ปิด ลบไม่ได้`);
     if (
       (
         await c.query(
@@ -510,19 +629,24 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
         throw new ApiError(400, 'ไฟล์ต้องเป็นรูป JPEG หรือ PNG');
       const sha = createHash('sha256').update(bytes).digest('hex');
       req.fingerprintBody = { model, sha, mime };
-      res.status(201).json(await mutate(req, async c => {
-        // ใช้ล็อกเดียวกับการลบสินค้า และบันทึกรูปพร้อมประวัติในธุรกรรมเดียว
-        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
-        if (!(await c.query('SELECT 1 FROM products WHERE model_id=$1 AND deleted_at IS NULL', [model])).rowCount)
-          throw new ApiError(404, 'ไม่พบสินค้ารุ่นนี้');
-        await c.query(
-          `INSERT INTO product_images(model_id,sha256,mime,bytes,size,uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
+      res.status(201).json(
+        await mutate(req, async c => {
+          // ใช้ล็อกเดียวกับการลบสินค้า และบันทึกรูปพร้อมประวัติในธุรกรรมเดียว
+          await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
+          if (
+            !(await c.query('SELECT 1 FROM products WHERE model_id=$1 AND deleted_at IS NULL', [model]))
+              .rowCount
+          )
+            throw new ApiError(404, 'ไม่พบสินค้ารุ่นนี้');
+          await c.query(
+            `INSERT INTO product_images(model_id,sha256,mime,bytes,size,uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
           ON CONFLICT(model_id) DO UPDATE SET sha256=excluded.sha256,mime=excluded.mime,bytes=excluded.bytes,size=excluded.size,uploaded_by=excluded.uploaded_by,updated_at=now()`,
-          [model, sha, mime, bytes, bytes.length, req.user.id],
-        );
-        await audit(c, req, 'model.image', model, { size: bytes.length });
-        return { image: sha.slice(0, 16) };
-      }));
+            [model, sha, mime, bytes, bytes.length, req.user.id],
+          );
+          await audit(c, req, 'model.image', model, { size: bytes.length });
+          return { image: sha.slice(0, 16) };
+        }),
+      );
     },
   );
   app.get('/api/models/:id/image', async (req, res) => {
