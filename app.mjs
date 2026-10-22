@@ -45,8 +45,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.9.0';
-export const MIN_APP = '2.9.0';
+export const API_VERSION = '2.10.0';
+export const MIN_APP = '2.10.0';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -55,6 +55,98 @@ const SCHEMA = fs
   .sort()
   .at(-1)
   .replace(/\.sql$/, '');
+// The customer's copy of a bill as a small page of its own (no app to load on the customer's
+// phone); null says the link leads nowhere.
+const escapeHtml = v =>
+  String(v ?? '').replace(
+    /[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+// Money as the shop writes it: ฿1,250.00.
+const bahtText = satang =>
+  `฿${(satang / 100).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// The page's look: the app's colours and font (the service hands both out), a paper bill on a
+// cream table. Nothing is loaded from elsewhere.
+const RECEIPT_STYLE = `
+@font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-Regular.ttf);font-weight:400}
+@font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-SemiBold.ttf);font-weight:600}
+@font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-Bold.ttf);font-weight:700}
+*{box-sizing:border-box}
+body{margin:0;background:#F5F0E6;color:#17222E;font:17px/1.55 Sarabun,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:440px;margin:0 auto;padding:20px 16px 32px}
+.bill{background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 2px 10px rgba(10,41,71,.12)}
+.top{background:#0A2947;color:#F3E4C9;padding:20px 20px 18px;display:flex;align-items:center;gap:14px}
+.top img{width:52px;height:52px;border-radius:12px;background:#0A2947}
+.shop{font-size:22px;font-weight:700;line-height:1.2}
+.town{font-size:14px;opacity:.85}
+.body{padding:18px 20px 6px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+h1{font-size:21px;margin:0;font-weight:700}
+.chip{font-size:14px;font-weight:600;padding:3px 12px;border-radius:999px;white-space:nowrap}
+.paid{background:#E3EFE8;color:#21644E}.void{background:#FBE4E4;color:#9B1C1C}
+.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:14px 0 6px;padding:12px 14px;background:#F5F0E6;border-radius:14px}
+.meta div{font-size:13px;color:#525860}.meta b{display:block;font-size:16px;color:#17222E;font-weight:600}
+.items{margin:8px 0 0;padding:0;list-style:none}
+.items li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px dashed #D3D4C0}
+.items li:last-child{border-bottom:0}
+.name{font-weight:600}.sub{font-size:14px;color:#525860}
+.amt{font-weight:600;white-space:nowrap;text-align:right}
+.sum{margin:4px -20px 0;padding:16px 20px;background:#E7E9DA;border-top:2px dashed #8C8E79}
+.row{display:flex;justify-content:space-between;gap:12px;font-size:15px;color:#525860}
+.grand{display:flex;justify-content:space-between;align-items:baseline;margin:2px 0 8px}
+.grand span{font-weight:700;font-size:18px}.grand strong{font-size:30px;font-weight:700;color:#0A2947}
+.note{text-align:center;font-size:14px;color:#525860;padding:16px 20px 20px}
+.thanks{font-size:16px;color:#17222E;font-weight:600;display:block;margin-bottom:2px}
+.lost{padding:28px 20px;text-align:center}
+@media print{body{background:#fff}.bill{box-shadow:none}}`;
+export function receiptPage(s) {
+  const page = inner =>
+    '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    `<meta name="robots" content="noindex"><title>ใบเสร็จ F.T. พัฒนา</title><style>${RECEIPT_STYLE}</style></head>` +
+    '<body><main><div class="bill"><div class="top"><img src="/logo.svg" alt=""><div><div class="shop">F.T. พัฒนา</div><div class="town">เชียงใหม่</div></div></div>' +
+    `${inner}</div></main></body></html>`;
+  if (!s)
+    return page(
+      '<div class="lost"><h1>ไม่พบใบเสร็จ</h1><p class="sub">ลิงก์นี้ไม่ถูกต้อง หรือไม่มีบิลนี้ในระบบ</p></div>',
+    );
+  const at = new Date(s.created_at);
+  const part = o => at.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', ...o });
+  const lines = s.lines ?? [];
+  const pieces = lines.reduce((a, l) => a + l.qty, 0);
+  const items = lines
+    .map(l => {
+      const variant = [
+        l.color && l.color !== '-' && `สี${l.color}`,
+        l.size && l.size !== '-' && `ไซซ์ ${l.size}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return (
+        `<li><div><div class="name">${escapeHtml(l.name)}</div>` +
+        `<div class="sub">${escapeHtml([variant, `${l.qty} × ${bahtText(l.price)}`].filter(Boolean).join(' · '))}</div></div>` +
+        `<div class="amt">${bahtText(l.net ?? l.price * l.qty)}</div></li>`
+      );
+    })
+    .join('');
+  const cancelled = s.status === 'cancelled';
+  return page(
+    '<div class="body"><div class="head"><h1>ใบเสร็จรับเงิน</h1>' +
+      `<span class="chip ${cancelled ? 'void">ยกเลิกแล้ว' : 'paid">ชำระแล้ว'}</span></div>` +
+      '<div class="meta">' +
+      `<div>เลขที่บิล<b>${escapeHtml(s.number)}</b></div>` +
+      `<div>วันที่<b>${escapeHtml(part({ day: 'numeric', month: 'short', year: 'numeric' }))}</b></div>` +
+      `<div>ชำระโดย<b>${escapeHtml(s.method)}</b></div>` +
+      `<div>เวลา<b>${escapeHtml(part({ hour: '2-digit', minute: '2-digit' }))} น.</b></div>` +
+      `</div><ul class="items">${items}</ul>` +
+      '<div class="sum">' +
+      `<div class="row"><span>จำนวน</span><span>${pieces} ชิ้น</span></div>` +
+      `<div class="grand"><span>รวมทั้งสิ้น</span><strong>${bahtText(s.total)}</strong></div>` +
+      `<div class="row"><span>รับเงิน</span><span>${bahtText(s.received)}</span></div>` +
+      (s.change ? `<div class="row"><span>เงินทอน</span><span>${bahtText(s.change)}</span></div>` : '') +
+      '</div></div>' +
+      '<div class="note"><span class="thanks">ขอบคุณที่อุดหนุน</span>ไม่ใช่ใบกำกับภาษี<br>เก็บใบเสร็จนี้ไว้ใช้ตอนขอเปลี่ยนไซซ์หรือสี</div>',
+  );
+}
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -81,7 +173,7 @@ const stockSchema = z
   .object({ id: z.string().min(1).max(40), quantity, location, transfer: z.boolean() })
   .strict();
 const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
-const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.discount,s.total,s.received,s.change,s.status,
+const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.discount,s.total,s.received,s.change,s.status,s.receipt_token,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
      AND m.reference='FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') ORDER BY m.id LIMIT 1)) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines,
@@ -96,10 +188,7 @@ export async function assertFree(c, productId, location, exceptSource = null) {
     )
   ).rows[0];
   if (r)
-    throw new ApiError(
-      409,
-      `${productId} ที่${location === 'box' ? 'กล่อง' : 'เชลฟ์'}พักไว้ระหว่างตรวจนับ`,
-    );
+    throw new ApiError(409, `${productId} ที่${location === 'box' ? 'กล่อง' : 'เชลฟ์'}พักไว้ระหว่างตรวจนับ`);
 }
 // ---- The daily round (SE02 v.3 FR-27). The shop is open 10:00-17:00 and the system closes the
 // round of a business day by itself at 17:00, Bangkok time. What is sold or recorded from 17:00
@@ -313,6 +402,27 @@ export function createApp(
   app.get('/health', async (req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', database: 'PostgreSQL', api: API_VERSION, min_app: MIN_APP, schema: SCHEMA });
+  });
+  // The customer's copy of a bill (owner, 2026-10-22): the QR code on the bill's screen opens this
+  // on the customer's phone. Anyone with the link sees that one bill, and nothing else of the shop.
+  app.get('/r/:token', async (req, res) => {
+    const token = String(req.params.token);
+    const page = (status, body) =>
+      res
+        .status(status)
+        .set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
+        .type('html')
+        .send(receiptPage(body));
+    if (!/^[0-9a-f]{32}$/.test(token)) return page(404, null);
+    const s = (
+      await pool.query(
+        `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,
+          (SELECT json_agg(json_build_object('name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
+          FROM sales s WHERE s.receipt_token=$1`,
+        [token],
+      )
+    ).rows[0];
+    page(s ? 200 : 404, s ?? null);
   });
   // Before anything else under /api, signing in included.
   app.use('/api', (req, res, next) => {
