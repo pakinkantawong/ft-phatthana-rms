@@ -27,6 +27,30 @@ const bin =
   process.env.POSTGRES_BIN ?? fileURLToPath(new URL('../../tools/postgres18/pgsql/bin/', import.meta.url));
 // These move on their own and are not part of what a migration must preserve.
 const volatile = ['schema_migrations', 'sessions'];
+// What a migration removes on purpose. A removed table must be empty and a removed column must
+// hold only what the condition allows, before it goes; everything else must stay identical.
+const removed = {
+  // 019: emergency (paper) bills were taken out of the shop's process.
+  tables: ['emergency_batches', 'emergency_bills', 'emergency_bill_items'],
+  columns: { sales: { source: "source='app'", emergency_bill_id: 'emergency_bill_id IS NULL' } },
+};
+const kept = tables =>
+  tables
+    .filter(t => !removed.tables.includes(t.table_name))
+    .map(t => ({ ...t, columns: t.columns.filter(c => !(c in (removed.columns[t.table_name] ?? {}))) }));
+async function removable(client, tables) {
+  for (const t of tables) {
+    if (removed.tables.includes(t.table_name) && t.count)
+      throw Error(`${t.table_name} still has ${t.count} rows; it cannot be removed`);
+    for (const [column, allowed] of Object.entries(removed.columns[t.table_name] ?? {}))
+      if (
+        t.columns.includes(column) &&
+        (await client.query(`SELECT count(*)::int n FROM public."${t.table_name}" WHERE NOT (${allowed})`))
+          .rows[0].n
+      )
+        throw Error(`${t.table_name}.${column} holds data; it cannot be removed`);
+  }
+}
 
 async function run(executable, args, extra = {}, secret = '') {
   const p = spawn(executable, args, {
@@ -212,7 +236,10 @@ async function verify(directory, migrate) {
       verifiedAt: new Date().toISOString(),
     };
     if (migrate) {
-      const legacy = manifest.tables.filter(t => t.table_name !== 'schema_migrations');
+      await removable(pool, manifest.tables);
+      const legacy = kept(manifest.tables.filter(t => t.table_name !== 'schema_migrations'));
+      // Fingerprinted without what a migration removes on purpose, before it runs.
+      const before = await fingerprint(pool, legacy);
       // As migrate.mjs does: the readable views are dropped first and rebuilt afterwards.
       await dropViews(pool);
       report.dryRun = await runMigrations(pool, { dryRun: true });
@@ -221,7 +248,7 @@ async function verify(directory, migrate) {
       const versions = (await pool.query('SELECT version,checksum FROM schema_migrations ORDER BY version'))
         .rows;
       report.applied = await runMigrations(pool);
-      const changed = differences(legacy, await fingerprint(pool, legacy));
+      const changed = differences(before, await fingerprint(pool, legacy));
       if (changed.length) throw Error('Migration changed existing columns: ' + JSON.stringify(changed));
       const after = (await pool.query('SELECT version,checksum FROM schema_migrations ORDER BY version'))
         .rows;
@@ -244,8 +271,10 @@ async function verify(directory, migrate) {
       ).rows;
       for (const v of views) await pool.query(`SELECT * FROM ${v.s}."${v.n}"`);
       report.readableViews = views.length;
-      if (differences(legacy, await fingerprint(pool, legacy)).length)
+      if (differences(before, await fingerprint(pool, legacy)).length)
         throw Error('Building the readable views changed data');
+      // What compare checks the migrated cloud database against.
+      report.keptTables = before;
       // New in 004: every old bill line must have taken the location of its bill.
       if ((await pool.query("SELECT to_regclass('public.goods_receipts') t")).rows[0].t)
         report.linesWithoutBillLocation = (
@@ -272,7 +301,15 @@ async function compare(directory) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const stable = manifest.tables.filter(t => !volatile.includes(t.table_name));
+    // After a migration that removes something, the rehearsal's fingerprint of what was kept is
+    // the one to match; it is made by `verify --migrate` on this same backup.
+    let baseline = manifest.tables;
+    if (JSON.stringify(kept(manifest.tables)) !== JSON.stringify(manifest.tables)) {
+      const rehearsal = JSON.parse(await readFile(path.join(directory, 'rehearsal-result.json'), 'utf8'));
+      if (!rehearsal.keptTables) throw Error('Run verify --migrate on this backup first');
+      baseline = rehearsal.keptTables;
+    }
+    const stable = baseline.filter(t => !volatile.includes(t.table_name));
     const changed = differences(stable, await fingerprint(client, stable));
     const report = {
       comparedAt: new Date().toISOString(),

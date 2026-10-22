@@ -404,15 +404,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       ).rowCount
     )
       throw new ApiError(409, `${label(p)} อยู่ในรายการเปลี่ยนสินค้าที่ยังไม่เสร็จ ลบไม่ได้`);
-    if (
-      (
-        await c.query(
-          "SELECT 1 FROM emergency_bill_items i JOIN emergency_bills e ON e.id=i.bill_id JOIN emergency_batches t ON t.id=e.batch_id WHERE i.product_id=$1 AND t.status IN ('draft','submitted')",
-          [pid],
-        )
-      ).rowCount
-    )
-      throw new ApiError(409, `${label(p)} อยู่ในบิลฉุกเฉินที่ยังไม่ปิด ลบไม่ได้`);
     // What was still in stock is written off in the stock ledger, so the ledger accounts for
     // every piece. (A product with a ledger line keeps its row: it is hidden, not erased.)
     for (const [at, quantity] of Object.entries(stock))

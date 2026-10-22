@@ -33,8 +33,7 @@ SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS "�
   (s.subtotal/100.0)::numeric(12,2) AS "ยอดก่อนลด (บาท)", (s.discount/100.0)::numeric(12,2) AS "ส่วนลด (บาท)",
   (s.total/100.0)::numeric(12,2) AS "ยอดสุทธิ (บาท)", (s.received/100.0)::numeric(12,2) AS "รับเงิน (บาท)",
   (s.change/100.0)::numeric(12,2) AS "เงินทอน (บาท)",
-  CASE s.status WHEN 'cancelled' THEN 'ยกเลิกแล้ว' ELSE 'ปกติ' END AS "สถานะ",
-  CASE s.source WHEN 'emergency' THEN 'บิลฉุกเฉิน' ELSE 'แอป' END AS "ที่มา"
+  CASE s.status WHEN 'cancelled' THEN 'ยกเลิกแล้ว' ELSE 'ปกติ' END AS "สถานะ"
 FROM sales s ORDER BY s.number DESC;
 
 CREATE VIEW report."รายการในบิล" AS
@@ -324,8 +323,7 @@ SELECT id AS "ID", count_id AS "StockCount_ID", approved_by AS "ApprovedBy", del
 
 -- ERD 8
 CREATE VIEW se02."SkuHold" AS
-SELECT id AS "ID", CASE WHEN source='emergency' THEN source_id END AS "ReconciliationBatch_ID",
-  CASE WHEN source='count' THEN source_id END AS "StockCount_ID", product_id AS "SKU_ID", location AS "Location_ID",
+SELECT id AS "ID", source_id AS "StockCount_ID", product_id AS "SKU_ID", location AS "Location_ID",
   created_at AS "HoldStart", released_at AS "HoldEnd", CASE WHEN released_at IS NULL THEN 'active' ELSE 'released' END AS "Status" FROM sku_holds;
 -- ERD 8 of SE02 v.3: claims sent to suppliers
 CREATE VIEW se02."SupplierClaim" AS

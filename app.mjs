@@ -47,6 +47,14 @@ export class ApiError extends Error {
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
 export const API_VERSION = '2.7.7';
 export const MIN_APP = '2.7.7';
+// The newest migration this build knows: /health shows it, so a deploy can be seen to be live
+// before the database is migrated for it.
+const SCHEMA = fs
+  .readdirSync(new URL('./migrations/', import.meta.url))
+  .filter(f => f.endsWith('.sql'))
+  .sort()
+  .at(-1)
+  .replace(/\.sql$/, '');
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -73,25 +81,24 @@ const stockSchema = z
   .object({ id: z.string().min(1).max(40), quantity, location, transfer: z.boolean() })
   .strict();
 const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
-const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.discount,s.total,s.received,s.change,s.status,s.source,
+const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.discount,s.total,s.received,s.change,s.status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
      AND m.reference='FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') ORDER BY m.id LIMIT 1)) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines,
  (SELECT json_build_object('reason',x.reason,'date',x.created_at) FROM sale_cancellations x WHERE x.sale_id=s.id) AS cancellation
  FROM sales s JOIN users u ON u.id=s.actor`;
-const holdName = { count: 'ตรวจนับ', emergency: 'ตรวจบิลฉุกเฉิน' };
 // Call after locking the stock row, so a hold committed concurrently is always seen.
 export async function assertFree(c, productId, location, exceptSource = null) {
   const r = (
     await c.query(
-      'SELECT source FROM sku_holds WHERE product_id=$1 AND location=$2 AND released_at IS NULL AND ($3::uuid IS NULL OR source_id<>$3) LIMIT 1',
+      'SELECT 1 FROM sku_holds WHERE product_id=$1 AND location=$2 AND released_at IS NULL AND ($3::uuid IS NULL OR source_id<>$3) LIMIT 1',
       [productId, location, exceptSource],
     )
   ).rows[0];
   if (r)
     throw new ApiError(
       409,
-      `${productId} ที่${location === 'box' ? 'กล่อง' : 'เชลฟ์'}พักไว้ระหว่าง${holdName[r.source]}`,
+      `${productId} ที่${location === 'box' ? 'กล่อง' : 'เชลฟ์'}พักไว้ระหว่างตรวจนับ`,
     );
 }
 // ---- The daily round (SE02 v.3 FR-27). The shop is open 10:00-17:00 and the system closes the
@@ -134,9 +141,6 @@ export async function insertSale(
     lines,
     received,
     createdAt = null,
-    source = 'app',
-    emergencyBillId = null,
-    holdSource = null,
     movementType = 'ขาย',
     paymentId = null,
     paymentManager = false,
@@ -161,7 +165,7 @@ export async function insertSale(
     ).rows[0].n;
     if (row.quantity - held < p.qty)
       throw new ApiError(409, `${p.id} มีสินค้าไม่พอ: กันไว้สำหรับการเปลี่ยนสินค้า ${held} ชิ้น`);
-    await assertFree(c, p.id, p.location, holdSource);
+    await assertFree(c, p.id, p.location);
   }
   const gross = lines.map(p => p.price * p.qty),
     subtotal = gross.reduce((a, v) => a + v, 0);
@@ -194,7 +198,7 @@ export async function insertSale(
   const id = randomUUID();
   const saved = (
     await c.query(
-      'INSERT INTO sales(id,actor,location,method,subtotal,discount,total,received,change,actor_name,created_at,source,emergency_bill_id,payment_record_id,business_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,coalesce($11::timestamptz,now()),$12,$13,$14,coalesce($15::date,' +
+      'INSERT INTO sales(id,actor,location,method,subtotal,discount,total,received,change,actor_name,created_at,payment_record_id,business_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,coalesce($11::timestamptz,now()),$12,coalesce($13::date,' +
         ROUND_SQL('coalesce($11::timestamptz,now())') +
         ')) RETURNING number',
       [
@@ -209,8 +213,6 @@ export async function insertSale(
         received - total,
         actorName,
         createdAt,
-        source,
-        emergencyBillId,
         paymentId,
         businessDate,
       ],
@@ -305,7 +307,7 @@ export function createApp(
   app.use(express.json({ limit: '128kb' }));
   app.get('/health', async (req, res) => {
     await pool.query('SELECT 1');
-    res.json({ status: 'ok', database: 'PostgreSQL', api: API_VERSION, min_app: MIN_APP });
+    res.json({ status: 'ok', database: 'PostgreSQL', api: API_VERSION, min_app: MIN_APP, schema: SCHEMA });
   });
   // Before anything else under /api, signing in included.
   app.use('/api', (req, res, next) => {

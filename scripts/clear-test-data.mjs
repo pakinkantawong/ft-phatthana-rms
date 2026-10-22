@@ -4,7 +4,7 @@
 //   node --env-file=.env.cloud scripts/clear-test-data.mjs --apply --backup <directory> [options]
 //
 // Always removes every bill and everything recorded around bills and stock: payments, refunds,
-// exchanges, counts, cash drawer, day closes, emergency bills, receipts, transfers, movements,
+// exchanges, counts, cash drawer, day closes, receipts, transfers, movements,
 // evidence photos, activity history and saved request keys. Bill numbers start again at FT-00001.
 // Stock that stays gets one ledger entry "ยอดยกมา" each, so the new ledger starts from it.
 // User accounts and their passwords are never touched.
@@ -50,9 +50,6 @@ const records = [
   'stock_count_items',
   'stock_adjustments',
   'sku_holds',
-  'emergency_batches',
-  'emergency_bills',
-  'emergency_bill_items',
   'payment_events',
   'gateway_payments',
   'gateway_simulator_orders',
