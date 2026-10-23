@@ -1,5 +1,6 @@
 // Claims sent to a supplier (SE02 v.3 FR-23, FR-24, FR-25; ERD 8). Anyone in the shop asks for a
-// claim on goods of one receipt; the manager approves it; the goods leave stock when somebody
+// claim on goods of one receipt, or on the supplier's goods that came in without one (the opening
+// stock was counted in), with a photo of the damage if there is one; the manager approves it; the goods leave stock when somebody
 // confirms they were really sent back; and what the supplier gives for them (an amount taken off
 // a bill, or money returned) is recorded as it happens, until nothing is left and the claim closes.
 //
@@ -37,11 +38,11 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
   // A claim with what it is worth (quantity x the purchase price on the receipt) and what the
   // supplier has given back so far. Cancelled settlements count for nothing.
   const claimSQL = `SELECT k.id,'CL-'||lpad(k.number::text,5,'0') AS number,k.status,k.reason,k.total_cost::integer AS total_cost,
-    k.supplier_id,s.code AS supplier_code,s.name AS supplier_name,k.receipt_id,'GR-'||lpad(g.number::text,5,'0') AS receipt,g.supplier_invoice_no,
+    k.supplier_id,s.code AS supplier_code,s.name AS supplier_name,k.receipt_id,'GR-'||lpad(g.number::text,5,'0') AS receipt,g.supplier_invoice_no,k.evidence_id,
     k.requested_at,r.name AS requested_by,k.decided_at,d.name AS decided_by,k.decision_reason,k.shipped_at,h.name AS shipped_by,k.closed_at,
     (SELECT coalesce(sum(i.quantity),0)::integer FROM supplier_claim_items i WHERE i.claim_id=k.id) AS pieces,
     (SELECT coalesce(sum(x.amount),0)::integer FROM claim_settlements x WHERE x.claim_id=k.id AND x.cancelled_at IS NULL) AS settled
-    FROM supplier_claims k JOIN suppliers s ON s.id=k.supplier_id JOIN goods_receipts g ON g.id=k.receipt_id
+    FROM supplier_claims k JOIN suppliers s ON s.id=k.supplier_id LEFT JOIN goods_receipts g ON g.id=k.receipt_id
     JOIN users r ON r.id=k.requested_by LEFT JOIN users d ON d.id=k.decided_by LEFT JOIN users h ON h.id=k.shipped_by`;
   const withLeft = k => ({ ...k, remaining: k.total_cost - k.settled });
   async function one(c, id) {
@@ -105,13 +106,16 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
   });
   app.get('/api/claims/:id', async (req, res) => res.json(await one(pool, z.uuid().parse(req.params.id))));
 
-  // ---- FR-23: the request. It names the receipt the goods came in on; the price of a piece is
-  // the one on that receipt.
+  // ---- FR-23: the request. It names the receipt the goods came in on, and the price of a piece is
+  // the one on that receipt; or, for goods that came in without a receipt, the supplier and the
+  // price of each piece as the person knows it.
   app.post('/api/claims', async (req, res) => {
     const b = z
       .object({
-        receipt_id: z.uuid(),
+        receipt_id: z.uuid().optional(),
+        supplier_id: z.uuid().optional(),
         reason: text(300),
+        evidence_id: z.uuid().nullable().optional(),
         items: z
           .array(
             z
@@ -120,6 +124,7 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
                 location: place,
                 quantity: z.number().int().min(1).max(9999),
                 reason: blank(200),
+                unit_cost: z.number().int().min(1).max(10000000).optional(),
               })
               .strict(),
           )
@@ -128,10 +133,24 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
       })
       .strict()
       .parse(req.body);
+    if (!b.receipt_id === !b.supplier_id)
+      throw new ApiError(400, 'เลือกใบรับสินค้า หรือเลือกผู้ขายสำหรับของที่ไม่มีใบรับ อย่างใดอย่างหนึ่ง');
     if (new Set(b.items.map(i => `${i.id}:${i.location}`)).size !== b.items.length)
       throw new ApiError(400, 'สินค้าและตำแหน่งซ้ำในคำขอเคลม');
+    if (b.receipt_id && b.items.some(i => i.unit_cost !== undefined))
+      throw new ApiError(400, 'ราคาซื้อของเคลมที่มีใบรับมาจากใบรับ');
+    if (b.supplier_id && b.items.some(i => i.unit_cost === undefined))
+      throw new ApiError(400, 'ของที่ไม่มีใบรับ ใส่ราคาซื้อต่อชิ้นทุกรายการ');
     res.status(201).json(
       await mutate(req, async c => {
+        // A photo of the damage: one this person sent (or any, for the manager).
+        if (b.evidence_id) {
+          const e = (await c.query('SELECT uploaded_by FROM evidence_files WHERE id=$1', [b.evidence_id]))
+            .rows[0];
+          if (!e || (e.uploaded_by !== req.user.id && req.user.role !== 'manager'))
+            throw new ApiError(404, 'ไม่พบรูปหลักฐาน');
+        }
+        if (b.supplier_id) return withoutReceipt(c, req, b);
         // The receipt row is locked: two requests for the same goods wait for each other.
         const g = (await c.query(`${receiptSQL} WHERE g.id=$1 FOR UPDATE OF g`, [b.receipt_id])).rows[0];
         if (!g) throw new ApiError(404, 'ไม่พบใบรับสินค้า');
@@ -159,8 +178,8 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
         const number = claimDoc(
           (
             await c.query(
-              'INSERT INTO supplier_claims(id,supplier_id,receipt_id,reason,total_cost,requested_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING number',
-              [id, g.supplier_id, g.id, b.reason, total, req.user.id],
+              'INSERT INTO supplier_claims(id,supplier_id,receipt_id,reason,total_cost,requested_by,evidence_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING number',
+              [id, g.supplier_id, g.id, b.reason, total, req.user.id, b.evidence_id ?? null],
             )
           ).rows[0].number,
         );
@@ -179,6 +198,54 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
       }),
     );
   });
+  // Goods of the supplier that came in without a receipt: each must be of a model the supplier
+  // makes, and is worth the price the person gave for a piece.
+  async function withoutReceipt(c, req, b) {
+    const supplier = (await c.query('SELECT id,name,active FROM suppliers WHERE id=$1', [b.supplier_id]))
+      .rows[0];
+    if (!supplier) throw new ApiError(404, 'ไม่พบผู้ขาย');
+    const ids = [...new Set(b.items.map(i => i.id))];
+    const found = new Map(
+      (
+        await c.query(
+          `SELECT p.id,p.name,p.color,p.size,m.supplier_id FROM products p JOIN product_models m ON m.id=p.model_id
+          WHERE p.id=ANY($1::text[]) AND p.deleted_at IS NULL`,
+          [ids],
+        )
+      ).rows.map(p => [p.id, p]),
+    );
+    for (const pid of ids) {
+      const p = found.get(pid);
+      if (!p) throw new ApiError(404, `ไม่พบสินค้า ${pid}`);
+      if (p.supplier_id !== supplier.id)
+        throw new ApiError(
+          409,
+          `${[p.name, p.color, p.size].filter(Boolean).join(' ')} ไม่ใช่สินค้าของ ${supplier.name}`,
+        );
+    }
+    const total = b.items.reduce((a, i) => a + i.quantity * i.unit_cost, 0);
+    const id = randomUUID();
+    const number = claimDoc(
+      (
+        await c.query(
+          'INSERT INTO supplier_claims(id,supplier_id,receipt_id,reason,total_cost,requested_by,evidence_id) VALUES($1,$2,NULL,$3,$4,$5,$6) RETURNING number',
+          [id, supplier.id, b.reason, total, req.user.id, b.evidence_id ?? null],
+        )
+      ).rows[0].number,
+    );
+    for (const i of b.items)
+      await c.query(
+        'INSERT INTO supplier_claim_items(claim_id,product_id,location,quantity,unit_cost,reason) VALUES($1,$2,$3,$4,$5,$6)',
+        [id, i.id, i.location, i.quantity, i.unit_cost, i.reason],
+      );
+    await audit(c, req, 'claim.requested', number, {
+      receipt: null,
+      total_cost: total,
+      pieces: b.items.reduce((a, i) => a + i.quantity, 0),
+      reason: b.reason,
+    });
+    return one(c, id);
+  }
   const locked = async (c, id) => {
     const k = (
       await c.query(

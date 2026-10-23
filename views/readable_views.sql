@@ -100,16 +100,16 @@ FROM gateway_payments g JOIN users u ON u.id=g.created_by ORDER BY g.number DESC
 -- Claims sent to suppliers, one line per item, with where the claim stands.
 CREATE VIEW report."เคลมผู้ขาย" AS
 SELECT 'CL-'||lpad(k.number::text,5,'0') AS "เลขที่เคลม", to_char(k.requested_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาขอเคลม",
-  s.name AS "ผู้ขาย", 'GR-'||lpad(g.number::text,5,'0') AS "บิลซื้อเดิม (ใบรับ)", k.reason AS "เหตุผล",
+  s.name AS "ผู้ขาย", coalesce('GR-'||lpad(g.number::text,5,'0'),'ไม่มีใบรับ') AS "บิลซื้อเดิม (ใบรับ)", k.reason AS "เหตุผล",
   p.name AS "ชื่อสินค้า", p.color AS "สี", p.size AS "ไซซ์", i.product_id AS "รหัสสินค้า",
   CASE i.location WHEN 'box' THEN 'กล่อง' ELSE 'เชลฟ์' END AS "หยิบจาก", i.quantity AS "จำนวน",
   (i.unit_cost/100.0)::numeric(12,2) AS "ราคาซื้อต่อชิ้น (บาท)", (k.total_cost/100.0)::numeric(12,2) AS "มูลค่าเคลมทั้งใบ (บาท)",
   ((SELECT coalesce(sum(x.amount),0) FROM claim_settlements x WHERE x.claim_id=k.id AND x.cancelled_at IS NULL)/100.0)::numeric(12,2) AS "ได้คืนแล้ว (บาท)",
   CASE k.status WHEN 'REQUESTED' THEN 'รออนุมัติ' WHEN 'APPROVED' THEN 'อนุมัติแล้ว รอส่งคืน' WHEN 'REJECTED' THEN 'ไม่อนุมัติ'
     WHEN 'SHIPPED' THEN 'ส่งคืนแล้ว รอผลเคลม' ELSE 'ปิดเคลมแล้ว' END AS "สถานะ",
-  r.name AS "ผู้ขอ", d.name AS "ผู้ตัดสิน"
+  r.name AS "ผู้ขอ", d.name AS "ผู้ตัดสิน", CASE WHEN k.evidence_id IS NULL THEN 'ไม่มี' ELSE 'มี' END AS "รูปของที่เสีย"
 FROM supplier_claim_items i JOIN supplier_claims k ON k.id=i.claim_id JOIN suppliers s ON s.id=k.supplier_id
-JOIN goods_receipts g ON g.id=k.receipt_id JOIN products p ON p.id=i.product_id JOIN users r ON r.id=k.requested_by
+LEFT JOIN goods_receipts g ON g.id=k.receipt_id JOIN products p ON p.id=i.product_id JOIN users r ON r.id=k.requested_by
 LEFT JOIN users d ON d.id=k.decided_by ORDER BY k.number DESC, i.product_id;
 
 CREATE VIEW report."จ่ายเงินผู้ขาย" AS
@@ -323,7 +323,7 @@ CREATE VIEW se02."SupplierClaim" AS
 SELECT id AS "ID", supplier_id AS "Supplier_ID", receipt_id AS "GoodsReceipt_ID", requested_by AS "RequestedBy", decided_by AS "ApprovedBy",
   'CL-'||lpad(number::text,5,'0') AS "ClaimNo", reason AS "Reason", status AS "Status", requested_at AS "RequestedDateTime",
   CASE WHEN status<>'REJECTED' THEN decided_at END AS "ApprovedDateTime", shipped_at AS "ShippedDateTime", closed_at AS "ClosedDateTime",
-  total_cost AS "TotalCost", decision_reason AS "RejectReason" FROM supplier_claims;
+  total_cost AS "TotalCost", decision_reason AS "RejectReason", evidence_id AS "EvidenceRef" FROM supplier_claims;
 CREATE VIEW se02."SupplierClaimItem" AS
 SELECT i.claim_id AS "SupplierClaim_ID", k.receipt_id AS "GoodsReceipt_ID", i.product_id AS "SKU_ID", i.location AS "Location_ID",
   i.quantity AS "Quantity", i.unit_cost AS "UnitCost", nullif(i.reason,'') AS "Reason"
