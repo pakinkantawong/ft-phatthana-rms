@@ -51,6 +51,7 @@ export function mountOperations({
   bookingDay,
   closesAt,
   roundOf,
+  broadcast,
 }) {
   const audit = (c, req, action, reference, details = {}) =>
     c.query('INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,$2,$3,$4)', [
@@ -1156,7 +1157,8 @@ export function mountOperations({
     }
   }
   app.use('/api/counts', async (req, res, next) => {
-    await expireParts();
+    // Parts the system closed are said to every device, as a change made by a person is.
+    if ((await expireParts()) > 0) broadcast?.();
     next();
   });
   app.get('/api/counts', async (req, res) => {

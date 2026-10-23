@@ -362,6 +362,9 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
         400,
         b.type === 'DEDUCT_BILL' ? 'เลือกใบรับที่ผู้ขายหักยอดให้' : 'เลือกว่าเงินคืนเข้ามาทางไหน',
       );
+    // Money into the drawer is the manager's to record (owner, 2026-10-10), here as at the drawer.
+    if (b.channel === 'drawer' && req.user.role !== 'manager')
+      throw new ApiError(403, 'เงินเข้าลิ้นชักบันทึกได้เฉพาะผู้จัดการ');
     res.status(201).json(
       await mutate(req, async c => {
         const k = await locked(c, id);
