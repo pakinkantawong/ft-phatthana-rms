@@ -49,6 +49,8 @@ const removed = {
     holdings: { legacy_id: 'legacy_id IS NULL' },
     // 025: a factory barcode on the product itself.
     products: { barcode: 'barcode IS NULL' },
+    // 027: the receipt of a claim went to each of its items (there was no claim when it moved).
+    supplier_claims: { receipt_id: 'receipt_id IS NULL' },
     // 023: the one-step exchange of before 016.
     exchanges: {
       holding_id: 'holding_id IS NULL',

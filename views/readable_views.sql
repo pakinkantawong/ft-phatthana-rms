@@ -109,7 +109,7 @@ SELECT 'CL-'||lpad(k.number::text,5,'0') AS "เลขที่เคลม", to
     WHEN 'SHIPPED' THEN 'ส่งคืนแล้ว รอผลเคลม' ELSE 'ปิดเคลมแล้ว' END AS "สถานะ",
   r.name AS "ผู้ขอ", d.name AS "ผู้ตัดสิน", CASE WHEN k.evidence_id IS NULL THEN 'ไม่มี' ELSE 'มี' END AS "รูปของที่เสีย"
 FROM supplier_claim_items i JOIN supplier_claims k ON k.id=i.claim_id JOIN suppliers s ON s.id=k.supplier_id
-LEFT JOIN goods_receipts g ON g.id=k.receipt_id JOIN products p ON p.id=i.product_id JOIN users r ON r.id=k.requested_by
+LEFT JOIN goods_receipts g ON g.id=i.receipt_id JOIN products p ON p.id=i.product_id JOIN users r ON r.id=k.requested_by
 LEFT JOIN users d ON d.id=k.decided_by ORDER BY k.number DESC, i.product_id;
 
 CREATE VIEW report."จ่ายเงินผู้ขาย" AS
@@ -320,12 +320,12 @@ SELECT id AS "ID", count_id AS "StockCount_ID", approved_by AS "ApprovedBy", del
 
 -- ERD 8 of SE02 v.3: claims sent to suppliers
 CREATE VIEW se02."SupplierClaim" AS
-SELECT id AS "ID", supplier_id AS "Supplier_ID", receipt_id AS "GoodsReceipt_ID", requested_by AS "RequestedBy", decided_by AS "ApprovedBy",
+SELECT id AS "ID", supplier_id AS "Supplier_ID", requested_by AS "RequestedBy", decided_by AS "ApprovedBy",
   'CL-'||lpad(number::text,5,'0') AS "ClaimNo", reason AS "Reason", status AS "Status", requested_at AS "RequestedDateTime",
   CASE WHEN status<>'REJECTED' THEN decided_at END AS "ApprovedDateTime", shipped_at AS "ShippedDateTime", closed_at AS "ClosedDateTime",
   total_cost AS "TotalCost", decision_reason AS "RejectReason", evidence_id AS "EvidenceRef" FROM supplier_claims;
 CREATE VIEW se02."SupplierClaimItem" AS
-SELECT i.claim_id AS "SupplierClaim_ID", k.receipt_id AS "GoodsReceipt_ID", i.product_id AS "SKU_ID", i.location AS "Location_ID",
+SELECT i.claim_id AS "SupplierClaim_ID", i.receipt_id AS "GoodsReceipt_ID", i.product_id AS "SKU_ID", i.location AS "Location_ID",
   i.quantity AS "Quantity", i.unit_cost AS "UnitCost", nullif(i.reason,'') AS "Reason"
 FROM supplier_claim_items i JOIN supplier_claims k ON k.id=i.claim_id;
 CREATE VIEW se02."ClaimSettlement" AS

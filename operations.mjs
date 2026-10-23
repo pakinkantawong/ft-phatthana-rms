@@ -1017,7 +1017,7 @@ export function mountOperations({
         if (
           (
             await c.query(
-              `SELECT 1 FROM supplier_claims WHERE receipt_id=$1 AND status<>'REJECTED'
+              `SELECT 1 FROM supplier_claim_items i JOIN supplier_claims k ON k.id=i.claim_id WHERE i.receipt_id=$1 AND k.status<>'REJECTED'
               UNION ALL SELECT 1 FROM claim_settlements WHERE deduct_receipt_id=$1 AND cancelled_at IS NULL`,
               [id],
             )
