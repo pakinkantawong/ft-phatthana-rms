@@ -46,18 +46,21 @@ export function mountLabels({ app, pool, ApiError }) {
     const b = z
       .object({
         items: z
-          .array(z.object({ id, count: z.number().int().min(1).max(100) }).strict())
+          .array(z.object({ id, count: z.number().int().min(1).max(1000) }).strict())
           .min(1)
-          .max(100),
+          .max(1000),
         // Where the labels will be stuck: one file holds one kind.
         place: z.enum(['shelf', 'box']).default('shelf'),
+        // The price on the label (owner, 2026-10-23: the person chooses). A label stays on the
+        // goods, so a price not yet confirmed is never printed: it would stay wrong.
+        price: z.boolean().default(true),
       })
       .strict()
       .parse(req.body);
     if (new Set(b.items.map(i => i.id)).size !== b.items.length)
       throw new ApiError(400, 'สินค้าซ้ำในรายการป้าย');
-    if (b.items.reduce((a, i) => a + i.count, 0) > 300)
-      throw new ApiError(400, 'ทำได้ครั้งละไม่เกิน 300 ป้าย');
+    if (b.items.reduce((a, i) => a + i.count, 0) > 1000)
+      throw new ApiError(400, 'ทำได้ครั้งละไม่เกิน 1,000 ป้าย');
     const rows = (
       await pool.query(
         'SELECT p.id,p.name,p.color,p.size,p.price,p.price_confirmed,v.name AS supplier FROM products p LEFT JOIN product_models m ON m.id=p.model_id LEFT JOIN suppliers v ON v.id=m.supplier_id WHERE p.id=ANY($1::text[]) AND p.deleted_at IS NULL',
@@ -65,6 +68,14 @@ export function mountLabels({ app, pool, ApiError }) {
       )
     ).rows;
     if (b.items.some(i => !rows.some(p => p.id === i.id))) throw new ApiError(404, 'ไม่พบสินค้า');
+    const unpriced = rows.filter(p => p.price == null || !p.price_confirmed);
+    if (b.price && unpriced.length)
+      throw new ApiError(
+        409,
+        `ยังไม่ได้ยืนยันราคา ${unpriced.length} รายการ เช่น ${[unpriced[0].name, unpriced[0].color, unpriced[0].size]
+          .filter(v => v && v !== '-')
+          .join(' ')} ให้ผู้จัดการยืนยันราคาก่อน หรือพิมพ์แบบไม่มีราคา`,
+      );
     const doc = new PDFDocument({ size: 'A4', margin: 30, autoFirstPage: false });
     doc.font(labelFont);
     const chunks = [];
@@ -91,8 +102,7 @@ export function mountLabels({ app, pool, ApiError }) {
       ]
         .filter(Boolean)
         .join(' | ');
-      const price =
-        p.price == null || !p.price_confirmed ? 'รอผู้จัดการยืนยันราคา' : `${(p.price / 100).toFixed(2)} บาท`;
+      const price = b.price ? `${(p.price / 100).toFixed(2)} บาท` : '';
       for (let i = 0; i < item.count; i++, n++) {
         const k = n % (COLS * ROWS);
         if (k === 0) doc.addPage();
@@ -124,7 +134,7 @@ export function mountLabels({ app, pool, ApiError }) {
           doc
             .fontSize(9)
             .text(`รหัส: ${p.id}`, tx, y + 91, { width: tw, height: 12, ellipsis: true, lineBreak: false });
-          doc.fontSize(12).text(price, tx, y + 103, { width: tw, lineBreak: false });
+          if (price) doc.fontSize(12).text(price, tx, y + 103, { width: tw, lineBreak: false });
         } else {
           if (p.supplier)
             doc.fontSize(10).text(p.supplier, x + 10, y + 5, {
@@ -137,12 +147,13 @@ export function mountLabels({ app, pool, ApiError }) {
             .fontSize(12)
             .text(p.name, x + 10, y + 17, { width: W - 20, height: 17, ellipsis: true, lineBreak: false });
           doc.fontSize(11).text(variant || ' ', x + 10, y + 35, {
-            width: W - 115,
+            width: price ? W - 115 : W - 20,
             height: 15,
             ellipsis: true,
             lineBreak: false,
           });
-          doc.fontSize(13).text(price, x + W - 105, y + 33, { width: 95, align: 'right', lineBreak: false });
+          if (price)
+            doc.fontSize(13).text(price, x + W - 105, y + 33, { width: 95, align: 'right', lineBreak: false });
           doc.image(code, x + 12, y + 53, { fit: [W - 24, 47], align: 'center' });
           doc.fontSize(10).text(`รหัส: ${p.id}`, x + 10, y + 104, {
             width: W - 20,
@@ -159,7 +170,7 @@ export function mountLabels({ app, pool, ApiError }) {
       req.user.id,
       'labels.exported',
       'PDF',
-      JSON.stringify({ items: b.items, place: b.place }),
+      JSON.stringify({ items: b.items, place: b.place, price: b.price }),
     ]);
     res
       .type('application/pdf')
