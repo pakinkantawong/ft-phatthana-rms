@@ -163,7 +163,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     }
     const allowed = ['id', 'version', 'color', 'size', 'price'];
     if (Object.keys(req.body).some(k => !allowed.includes(k)))
-      throw new ApiError(403, 'พนักงานแก้ได้เฉพาะราคา สี และไซซ์');
+      throw new ApiError(403, 'พนักงานแก้ได้เฉพาะสีและไซซ์ (ราคาของสินค้าใหม่ที่รอยืนยัน)');
     const b = z
       .object({
         id,
@@ -182,6 +182,10 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [b.id])
         ).rows[0];
         if (!old) throw new ApiError(404, 'ไม่พบสินค้า');
+        // The selling price is the manager's (owner, 2026-10-23). Staff give one only to a new
+        // product, which is not sold until the manager confirms it.
+        if (b.price !== undefined && b.price !== old.price && old.price_confirmed)
+          throw new ApiError(403, 'ราคาขายเปลี่ยนได้เฉพาะผู้จัดการ');
         return saveProduct(c, req, { ...old, ...b }, true);
       }),
     );
@@ -359,6 +363,18 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           )
         ).rows;
         if (!before.length) throw new ApiError(404, 'ไม่พบสินค้ารุ่นนี้');
+        // The selling price is the manager's: staff price only a new product, not yet confirmed.
+        if (
+          staff &&
+          b.price !== undefined &&
+          (
+            await c.query(
+              'SELECT 1 FROM products WHERE model_id=$1 AND deleted_at IS NULL AND price_confirmed AND price IS DISTINCT FROM $2',
+              [model, b.price],
+            )
+          ).rowCount
+        )
+          throw new ApiError(403, 'ราคาขายเปลี่ยนได้เฉพาะผู้จัดการ');
         // Kept with the record of the edit, so the activity page can show old → new.
         const categoryBefore =
           (
