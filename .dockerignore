@@ -24,6 +24,9 @@
 !omise.mjs
 !weekly.mjs
 !automation.mjs
+!agent-tools.mjs
+!gemini.mjs
+!line-agent.mjs
 !migrations/
 !migrations/*.sql
 !views/

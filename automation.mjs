@@ -63,10 +63,10 @@ export function mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt,
   app.get(`${base}/reports/daily`, allow('reports:read'), async(req,res) => {
     res.json(await report(closedDate(req.query.date)));
   });
-  app.get(`${base}/stock`, allow('stock:read'), async(req,res) => {
-    const q = z.string().max(80).parse(req.query.q ?? '');
-    const low = z.enum(['true','false']).parse(req.query.low ?? 'false') === 'true';
-    const offset = z.coerce.number().int().min(0).max(1000000).parse(req.query.offset ?? 0);
+  async function stock(input={}) {
+    const q = z.string().max(80).parse(input.q ?? '');
+    const low = z.enum(['true','false']).parse(input.low ?? 'false') === 'true';
+    const offset = z.coerce.number().int().min(0).max(1000000).parse(input.offset ?? 0);
     const rows = (await pool.query(`SELECT p.id,p.name,p.color,p.size,s.location,s.quantity,
       CASE WHEN s.location='box' THEN p.box_threshold ELSE p.threshold END AS threshold,
       (SELECT coalesce(sum(r.quantity),0)::int FROM stock_reservations r WHERE r.product_id=p.id AND r.location=s.location AND r.status='HELD') AS reserved
@@ -74,8 +74,9 @@ export function mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt,
       AND ($1='' OR strpos(lower(p.id||' '||p.name),lower($1))>0)
       AND (NOT $2 OR s.quantity<=CASE WHEN s.location='box' THEN p.box_threshold ELSE p.threshold END)
       ORDER BY p.id,s.location LIMIT 101 OFFSET $3`,[q,low,offset])).rows;
-    res.json({generated_at:clock.now().toISOString(),rows:rows.slice(0,100),next_offset:rows.length>100?offset+100:null});
-  });
+    return {generated_at:clock.now().toISOString(),rows:rows.slice(0,100),next_offset:rows.length>100?offset+100:null};
+  }
+  app.get(`${base}/stock`, allow('stock:read'), async(req,res) => res.json(await stock(req.query)));
   // A stable snapshot + LINE retry key survives workflow restarts and concurrent executions.
   // Re-send only with that key inside 23 hours (LINE retains retry keys for 24 hours).
   app.post(`${base}/deliveries/prepare`, allow('reports:read'), allow('delivery:write'), async(req,res)=>{
@@ -95,4 +96,9 @@ export function mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt,
     if (!row.rowCount) throw new ApiError(404,'Delivery not found');
     res.json({ok:true});
   });
+  return {readTool:async intent=>{
+    if(intent.tool==='daily_report')return report(closedDate(intent.date??undefined));
+    if(intent.tool==='stock')return stock({q:intent.query,low:String(intent.low)});
+    throw new ApiError(400,'Unsupported read-only tool');
+  }};
 }

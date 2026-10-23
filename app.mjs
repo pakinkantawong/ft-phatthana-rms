@@ -24,6 +24,7 @@ import { mountSuppliers } from './suppliers.mjs';
 import { mountGateway, createSimulator, QR_MINUTES } from './gateway.mjs';
 import { mountWeekly, weekOf } from './weekly.mjs';
 import { mountAutomation } from './automation.mjs';
+import { cloudLineAgent } from './line-agent.mjs';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +45,7 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.16.5';
+export const API_VERSION = '2.16.6';
 export const MIN_APP = '2.16.5';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
@@ -331,7 +332,7 @@ export const QR_ONLY = 'รับชำระผ่าน QR ต้องสร�
 export function createApp(
   pool,
   secret,
-  { sellFromBox = false, webDir = null, https = true, manualQr = false, gateway = null } = {},
+  { sellFromBox = false, webDir = null, https = true, manualQr = false, gateway = null, lineAgent = {} } = {},
 ) {
   if (!secret || secret.length < 32) throw Error('JWT_SECRET must contain at least 32 characters');
   const app = express();
@@ -383,12 +384,19 @@ export function createApp(
       res.status(answer.status).json(answer.body);
     },
   );
+  // This public integration uses LINE's raw-body signature, independently of app logins.
+  // It is mounted before JSON parsing and integration Bearer authentication.
+  let cloudAgent;
+  app.post('/integrations/v1/line/ask',rateLimit({windowMs:60000,limit:30,standardHeaders:true,legacyHeaders:false}),
+    express.raw({type:'application/json',limit:'64kb'}),(req,res,next)=>cloudAgent.handle(req,res).catch(next));
+  app.get('/integrations/v1/line/health',(req,res,next)=>cloudAgent.health(req,res).catch(next));
   app.use(express.json({ limit: '128kb' }));
   app.get('/health', async (req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', database: 'PostgreSQL', api: API_VERSION, min_app: MIN_APP, schema: SCHEMA });
   });
-  mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt, gateway: gw });
+  const automation=mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt, gateway: gw });
+  cloudAgent=cloudLineAgent({pool,clock,readTool:automation.readTool,config:lineAgent});
   // The customer's copy of a bill (owner, 2026-10-22): the QR code on the bill's screen opens this
   // on the customer's phone. Anyone with the link sees that one bill, and nothing else of the shop.
   app.get('/r/:token', async (req, res) => {
