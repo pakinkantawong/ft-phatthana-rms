@@ -8,7 +8,7 @@
 // evidence photos, activity history and saved request keys. Bill numbers start again at FT-00001.
 // Stock that stays gets one ledger entry "ยอดยกมา" each, so the new ledger starts from it.
 // User accounts and their passwords are never touched.
-//   --products          also remove products (with their barcodes, prices and stock)
+//   --products          also remove products (with their prices and stock)
 //   --keep id,id        with --products: product codes to keep
 //   --remove id,id      remove only these products (trial ones among the shop's real list);
 //                       not together with --products
@@ -101,18 +101,18 @@ export async function clearData(c, { products = false, keep = [], remove = [], z
     throw Error('Unknown product codes in --remove: ' + report.unknownRemove.join(', '));
   await c.query(`TRUNCATE ${records.map(t => `public."${t}"`).join(',')} RESTART IDENTITY`);
   // Nothing refers to products the owner removed in the app any more: drop their rows.
-  for (const table of ['barcode_refs', 'price_history', 'stock'])
+  for (const table of ['price_history', 'stock'])
     await c.query(
       `DELETE FROM ${table} WHERE product_id IN (SELECT id FROM products WHERE deleted_at IS NOT NULL)`,
     );
   await c.query('DELETE FROM products WHERE deleted_at IS NOT NULL');
   if (products) {
-    for (const table of ['barcode_refs', 'price_history', 'stock'])
+    for (const table of ['price_history', 'stock'])
       await c.query(`DELETE FROM ${table} WHERE NOT (product_id = ANY($1::text[]))`, [keep]);
     await c.query('DELETE FROM products WHERE NOT (id = ANY($1::text[]))', [keep]);
   }
   if (remove.length) {
-    for (const table of ['barcode_refs', 'price_history', 'stock'])
+    for (const table of ['price_history', 'stock'])
       await c.query(`DELETE FROM ${table} WHERE product_id = ANY($1::text[])`, [remove]);
     await c.query('DELETE FROM products WHERE id = ANY($1::text[])', [remove]);
   }

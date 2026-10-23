@@ -37,11 +37,10 @@ export async function migrate(pool, password, { seedDemo = false } = {}) {
             name,
           ]);
           const result = await c.query(
-            'INSERT INTO products(id,name,color,size,barcode,price,threshold,model_id) VALUES($1,$2,$3,$4,$5,$6,12,$1) ON CONFLICT DO NOTHING RETURNING id',
-            [id, name, color, size, id, name === 'เสื้อนักเรียน' ? 18000 : 25000],
+            'INSERT INTO products(id,name,color,size,price,threshold,model_id) VALUES($1,$2,$3,$4,$5,12,$1) ON CONFLICT DO NOTHING RETURNING id',
+            [id, name, color, size, name === 'เสื้อนักเรียน' ? 18000 : 25000],
           );
           if (result.rowCount) {
-            await c.query('INSERT INTO barcode_refs(product_id,code) VALUES($1,$1)', [id]);
             await c.query("INSERT INTO price_history(product_id,price,reason) VALUES($1,$2,'demo seed')", [
               id,
               name === 'เสื้อนักเรียน' ? 18000 : 25000,

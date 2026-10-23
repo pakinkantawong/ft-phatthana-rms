@@ -19,8 +19,8 @@ import { mountOperations } from './operations.mjs';
 import { mountLabels } from './labels.mjs';
 import { mountExchanges } from './exchanges.mjs';
 import { mountPayments } from './payments.mjs';
-import { mountSuppliers } from './suppliers.mjs';
 import { mountClaims } from './claims.mjs';
+import { mountSuppliers } from './suppliers.mjs';
 import { mountGateway, createSimulator, QR_MINUTES } from './gateway.mjs';
 import { mountWeekly, weekOf } from './weekly.mjs';
 import express from 'express';
@@ -43,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.12.2';
-export const MIN_APP = '2.12.2';
+export const API_VERSION = '2.13.0';
+export const MIN_APP = '2.13.0';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -167,7 +167,7 @@ const saleSchema = z
     expectedPrices: z.record(z.string(), z.number().int().positive()).optional(),
   })
   .strict();
-const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, coalesce((SELECT json_agg(code ORDER BY code) FROM barcode_refs WHERE product_id=p.id),'[]'::json) AS barcodes, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
+const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
 const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.total,s.received,s.change,s.status,s.receipt_token,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'

@@ -275,8 +275,6 @@ SELECT id AS "ID", model_id AS "Product_ID", id AS "SkuCode", color AS "Color", 
   threshold AS "ReorderPoint", box_threshold AS "BoxReorderPoint", CASE WHEN deleted_at IS NULL THEN 'active' ELSE 'removed' END AS "Status" FROM products;
 CREATE VIEW se02."StockLocation" AS
 SELECT * FROM (VALUES ('box','BOX','กล่อง (ของสำรอง)','box'),('shelf','SHELF','เชลฟ์ (หน้าร้าน)','shelf')) AS l("ID","LocationCode","Description","LocationType");
-CREATE VIEW se02."BarcodeRef" AS
-SELECT b.product_id AS "SKU_ID", b.code AS "Barcode", b.code=p.barcode AS "IsPrimary" FROM barcode_refs b JOIN products p ON p.id=b.product_id;
 CREATE VIEW se02."PriceHistory" AS
 SELECT id AS "ID", product_id AS "SKU_ID", actor AS "CreatedBy", price AS "ListPrice", created_at AS "EffectiveFrom",
   lead(created_at) OVER (PARTITION BY product_id ORDER BY id) AS "EffectiveTo" FROM price_history;

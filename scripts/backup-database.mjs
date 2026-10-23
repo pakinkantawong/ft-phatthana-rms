@@ -33,13 +33,22 @@ const removed = {
   // 019: emergency (paper) bills were taken out of the shop's process.
   // 023: paper receipts before the system; holding goods while counting (open holds may go:
   // nothing creates or reads them since 021).
-  tables: ['emergency_batches', 'emergency_bills', 'emergency_bill_items', 'legacy_receipts'],
+  // 025: factory barcodes (the shop scans only the labels the app prints).
+  tables: [
+    'emergency_batches',
+    'emergency_bills',
+    'emergency_bill_items',
+    'legacy_receipts',
+    'barcode_refs',
+  ],
   // A table removed whatever it holds, when it holds only the past.
   history: { sku_holds: 'released_at IS NOT NULL' },
   columns: {
     sales: { source: "source='app'", emergency_bill_id: 'emergency_bill_id IS NULL', discount: 'discount=0' },
     // 023: what came from a paper receipt.
     holdings: { legacy_id: 'legacy_id IS NULL' },
+    // 025: a factory barcode on the product itself.
+    products: { barcode: 'barcode IS NULL' },
     // 023: the one-step exchange of before 016.
     exchanges: {
       holding_id: 'holding_id IS NULL',

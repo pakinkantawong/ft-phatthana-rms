@@ -1,4 +1,4 @@
-// Products and what belongs to them: models, sizes and colours, prices, pictures, barcodes,
+// Products and what belongs to them: models, sizes and colours, prices, pictures,
 // the list of bills, and the staff accounts (employee code and 6-digit secret) the manager looks after.
 //
 // Routes:
@@ -32,8 +32,6 @@ const product = z
     size: blank(20),
     model_id: id.optional(),
     unit: text(20).default('ชิ้น'),
-    barcode: z.string().trim().max(80).nullable().optional(),
-    barcodes: z.array(text(80)).max(30).optional(),
     price: z.number().int().min(1).max(10000000),
     threshold: z.number().int().min(0).max(9999),
     // The box has its own alert point; when it is left out the product keeps the one it has.
@@ -79,7 +77,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       JSON.stringify(details),
     ]);
   async function saveProduct(c, req, p, update) {
-    // Catalog lock also serializes cross-SKU barcode/identifier validation.
+    // Catalog lock also serializes cross-SKU identifier validation.
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
     const old = (await c.query('SELECT * FROM products WHERE id=$1 FOR UPDATE', [p.id])).rows[0];
     if (update && (!old || old.deleted_at)) throw new ApiError(404, 'ไม่พบสินค้า');
@@ -97,12 +95,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       ).rowCount
     )
       throw new ApiError(409, 'มีสีและไซซ์นี้อยู่แล้ว');
-    const codes = [...new Set(p.barcodes ?? (p.barcode ? [p.barcode] : []))];
-    if (
-      (await c.query('SELECT 1 FROM products WHERE id=ANY($1::text[]) AND id<>$2', [codes, p.id])).rowCount ||
-      (await c.query('SELECT 1 FROM barcode_refs WHERE code=$1 AND product_id<>$1', [p.id])).rowCount
-    )
-      throw new ApiError(409, 'บาร์โค้ดนี้ซ้ำกับรหัสของสินค้าอื่น');
     const model = p.model_id ?? old?.model_id ?? p.id;
     await c.query('INSERT INTO product_models(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING', [
       model,
@@ -110,14 +102,13 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     ]);
     if (update)
       await c.query(
-        `UPDATE products SET name=$2,color=$3,size=$4,barcode=$5,price=$6,threshold=$7,
-      model_id=$8,unit=$9,box_threshold=coalesce($10,box_threshold),version=version+1,price_confirmed=CASE WHEN $11 THEN true ELSE price_confirmed END WHERE id=$1`,
+        `UPDATE products SET name=$2,color=$3,size=$4,price=$5,threshold=$6,
+      model_id=$7,unit=$8,box_threshold=coalesce($9,box_threshold),version=version+1,price_confirmed=CASE WHEN $10 THEN true ELSE price_confirmed END WHERE id=$1`,
         [
           p.id,
           p.name,
           p.color,
           p.size,
-          codes[0] ?? null,
           p.price,
           p.threshold,
           model,
@@ -128,13 +119,12 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       );
     else {
       await c.query(
-        'INSERT INTO products(id,name,color,size,barcode,price,threshold,model_id,unit,box_threshold,price_confirmed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,3),$11)',
+        'INSERT INTO products(id,name,color,size,price,threshold,model_id,unit,box_threshold,price_confirmed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,3),$10)',
         [
           p.id,
           p.name,
           p.color,
           p.size,
-          codes[0] ?? null,
           p.price,
           p.threshold,
           model,
@@ -147,9 +137,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
         p.id,
       ]);
     }
-    await c.query('DELETE FROM barcode_refs WHERE product_id=$1', [p.id]);
-    for (const code of codes)
-      await c.query('INSERT INTO barcode_refs(product_id,code) VALUES($1,$2)', [p.id, code]);
     if (p.price != null && (!old || old.price !== p.price))
       await c.query(
         'INSERT INTO price_history(product_id,old_price,price,actor,reason) VALUES($1,$2,$3,$4,$5)',
@@ -163,7 +150,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       );
     await audit(c, req, update ? 'product.updated' : 'product.created', p.id, {
       before: old ?? null,
-      after: { ...p, barcodes: codes },
+      after: p,
     });
     return (await c.query(`SELECT * FROM (${productSQL}) catalog WHERE id=$1`, [p.id])).rows[0];
   }
@@ -174,16 +161,15 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       if (p.id !== req.params.id) throw new ApiError(400, 'รหัสสินค้าไม่ตรงกัน');
       return res.json(await mutate(req, c => saveProduct(c, req, p, true)));
     }
-    const allowed = ['id', 'version', 'color', 'size', 'barcodes', 'price'];
+    const allowed = ['id', 'version', 'color', 'size', 'price'];
     if (Object.keys(req.body).some(k => !allowed.includes(k)))
-      throw new ApiError(403, 'พนักงานแก้ได้เฉพาะราคา สี ไซซ์ และบาร์โค้ด');
+      throw new ApiError(403, 'พนักงานแก้ได้เฉพาะราคา สี และไซซ์');
     const b = z
       .object({
         id,
         version: z.number().int().positive(),
         color: blank(40),
         size: blank(20),
-        barcodes: z.array(text(80)).max(30),
         price: z.number().int().min(1).max(10000000).optional(),
       })
       .strict()
@@ -200,88 +186,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       }),
     );
   });
-  // ---- Factory barcodes, one at a time (owner, 2026-10-22). The goods come with the factory's
-  // barcode but the shop's file has none: each colour and size is scanned once and bound to its
-  // product, so selling and counting can scan the factory's label instead of the shop sticking
-  // its own on every piece. Anyone signed in may do it, as on the product's own page.
-  const barcodeBody = z
-    .object({
-      code: text(80),
-      // Some factories print one barcode for every size of a model: bound to another product
-      // already, it is bound here too only when the person says so.
-      shared: z.boolean().optional(),
-    })
-    .strict();
-  async function barcodeProduct(c, productId) {
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog',0))");
-    const p = (
-      await c.query('SELECT * FROM products WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [productId])
-    ).rows[0];
-    if (!p) throw new ApiError(404, 'ไม่พบสินค้า');
-    return p;
-  }
-  const productRow = async (c, productId) =>
-    (await c.query(`SELECT * FROM (${productSQL}) catalog WHERE id=$1`, [productId])).rows[0];
-  app.post('/api/products/:id/barcodes', async (req, res) => {
-    const productId = id.parse(req.params.id);
-    const b = barcodeBody.parse(req.body);
-    res.json(
-      await mutate(req, async c => {
-        const p = await barcodeProduct(c, productId);
-        if ((await c.query('SELECT 1 FROM products WHERE id=$1', [b.code])).rowCount)
-          throw new ApiError(409, `รหัส ${b.code} เป็นรหัสสินค้าของร้าน ไม่ใช่บาร์โค้ดโรงงาน`);
-        const have = (await c.query('SELECT code FROM barcode_refs WHERE product_id=$1', [p.id])).rows;
-        // Bound already: nothing to do, said as it is.
-        if (have.some(r => r.code === b.code)) return { ...(await productRow(c, p.id)), added: false };
-        if (have.length >= 30) throw new ApiError(400, 'สินค้าหนึ่งรายการมีบาร์โค้ดได้ไม่เกิน 30 รหัส');
-        const others = (
-          await c.query(
-            'SELECT p.id,p.name,p.color,p.size FROM barcode_refs r JOIN products p ON p.id=r.product_id WHERE r.code=$1 AND p.deleted_at IS NULL ORDER BY p.id',
-            [b.code],
-          )
-        ).rows;
-        if (others.length && !b.shared)
-          throw new ApiError(
-            409,
-            `บาร์โค้ดนี้ผูกกับ ${others.map(o => [o.name, o.color, o.size].filter(Boolean).join(' ')).join(', ')} อยู่แล้ว`,
-          );
-        await c.query('INSERT INTO barcode_refs(product_id,code) VALUES($1,$2)', [p.id, b.code]);
-        await c.query('UPDATE products SET barcode=coalesce(barcode,$2),version=version+1 WHERE id=$1', [
-          p.id,
-          b.code,
-        ]);
-        await audit(c, req, 'product.barcode_added', p.id, {
-          code: b.code,
-          ...(others.length ? { shared_with: others.map(o => o.id) } : {}),
-        });
-        return { ...(await productRow(c, p.id)), added: true };
-      }),
-    );
-  });
-  // Taking back a barcode bound by mistake.
-  app.post('/api/products/:id/barcodes/remove', async (req, res) => {
-    const productId = id.parse(req.params.id);
-    const b = z
-      .object({ code: text(80) })
-      .strict()
-      .parse(req.body);
-    res.json(
-      await mutate(req, async c => {
-        const p = await barcodeProduct(c, productId);
-        const gone = await c.query('DELETE FROM barcode_refs WHERE product_id=$1 AND code=$2', [
-          p.id,
-          b.code,
-        ]);
-        if (!gone.rowCount) throw new ApiError(404, 'สินค้านี้ไม่มีบาร์โค้ดนี้');
-        await c.query(
-          'UPDATE products SET barcode=CASE WHEN barcode=$2 THEN (SELECT min(code) FROM barcode_refs WHERE product_id=$1) ELSE barcode END,version=version+1 WHERE id=$1',
-          [p.id, b.code],
-        );
-        await audit(c, req, 'product.barcode_removed', p.id, { code: b.code });
-        return await productRow(c, p.id);
-      }),
-    );
-  });
   // ---- Catalogue made easy for the owner: several sizes at once with server-made codes,
   // model-wide edits, removal, and one photo per model. ----
 
@@ -291,7 +195,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       if (
         !(
           await c.query(
-            'SELECT 1 FROM products WHERE id=$1 UNION ALL SELECT 1 FROM product_models WHERE id=$1 UNION ALL SELECT 1 FROM barcode_refs WHERE code=$1',
+            'SELECT 1 FROM products WHERE id=$1 UNION ALL SELECT 1 FROM product_models WHERE id=$1',
             [code],
           )
         ).rowCount
@@ -300,7 +204,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     }
   }
   const variant = z
-    .object({ color: blank(40), size: blank(20), barcodes: z.array(text(80)).max(30).optional() })
+    .object({ color: blank(40), size: blank(20) })
     .strict();
   // How a product is named to people: colour and size only when it has them.
   const label = p => [p.name, p.color, p.size].filter(Boolean).join(' ');
@@ -401,7 +305,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
                 price_confirmed: priceConfirmed,
                 threshold: b.threshold,
                 box_threshold: b.box_threshold,
-                barcodes: v.barcodes ?? [],
               },
               false,
             ),
@@ -554,7 +457,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     await c.query('SAVEPOINT remove_product');
     let kept = false;
     try {
-      for (const table of ['barcode_refs', 'price_history', 'stock'])
+      for (const table of ['price_history', 'stock'])
         await c.query(`DELETE FROM ${table} WHERE product_id=$1`, [pid]);
       await c.query('DELETE FROM products WHERE id=$1', [pid]);
       await c.query('RELEASE SAVEPOINT remove_product');
@@ -564,7 +467,6 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       kept = true;
       await c.query('UPDATE products SET deleted_at=now(),version=version+1 WHERE id=$1', [pid]);
       await c.query('DELETE FROM stock WHERE product_id=$1', [pid]);
-      await c.query('DELETE FROM barcode_refs WHERE product_id=$1', [pid]);
     }
     if (!(await c.query('SELECT 1 FROM products WHERE model_id=$1', [p.model_id])).rowCount) {
       await c.query('DELETE FROM product_images WHERE model_id=$1', [p.model_id]);
