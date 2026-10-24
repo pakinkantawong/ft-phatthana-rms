@@ -3,6 +3,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import {shopInsights} from './shop-insights.mjs';
 
 export const tokenHash = token => createHash('sha256').update(token).digest('hex');
 export async function issueAutomationToken(pool, name, scopes, days = 90) {
@@ -77,6 +78,10 @@ export function mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt,
     return {generated_at:clock.now().toISOString(),rows:rows.slice(0,100),next_offset:rows.length>100?offset+100:null};
   }
   app.get(`${base}/stock`, allow('stock:read'), async(req,res) => res.json(await stock(req.query)));
+  const insights=shopInsights({pool,clock,roundOf,gateway,ApiError});
+  app.get(`${base}/reports/weekly`,allow('reports:read'),async(req,res)=>res.json(await insights.weekly(req.query)));
+  app.get(`${base}/reports/analysis`,allow('reports:read'),async(req,res)=>res.json(await insights.analysis(req.query)));
+  app.get(`${base}/purchasing/draft`,allow('reports:read'),allow('stock:read'),async(req,res)=>res.json(await insights.purchaseDraft(req.query)));
   // A stable snapshot + LINE retry key survives workflow restarts and concurrent executions.
   // Re-send only with that key inside 23 hours (LINE retains retry keys for 24 hours).
   app.post(`${base}/deliveries/prepare`, allow('reports:read'), allow('delivery:write'), async(req,res)=>{
@@ -99,6 +104,9 @@ export function mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt,
   return {readTool:async intent=>{
     if(intent.tool==='daily_report')return report(closedDate(intent.date??undefined));
     if(intent.tool==='stock')return stock({q:intent.query,low:String(intent.low)});
+    if(intent.tool==='weekly_report')return insights.weekly(intent);
+    if(intent.tool==='sales_analysis')return insights.analysis(intent);
+    if(intent.tool==='purchase_draft')return insights.purchaseDraft(intent);
     throw new ApiError(400,'Unsupported read-only tool');
   }};
 }

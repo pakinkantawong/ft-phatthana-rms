@@ -42,9 +42,9 @@ export function cloudLineAgent({pool,clock,readTool,config={},classify=classifyG
       let text='โควตา AI วันนี้ครบแล้ว กรุณาลองใหม่วันถัดไป ระบบไม่ได้แก้ข้อมูลร้าน';
       if(state==='reserved')try{
         const intent=await classify(event.message.text,{apiKey:config.apiKey});
-        if(intent.tool==='unsupported')text='ขณะนี้ถามได้เฉพาะยอดขายรอบที่ปิดแล้ว และสต็อกสินค้า ระบบนี้ไม่มีสิทธิ์แก้ไขข้อมูลร้าน';
+        if(intent.tool==='unsupported')text='ถามยอดขายรายวัน/สัปดาห์ วิเคราะห์ยอดขาย สต็อก หรือขอร่างสั่งซื้อแยกบริษัทได้ ระบบไม่มีสิทธิ์สั่งซื้อจริงหรือแก้ข้อมูลร้าน';
         else text=formatResult(intent,await readTool(intent));
-      }catch(e){text=e.status===409?'รอบวันที่ขอยังไม่ปิด กรุณาถามรอบล่าสุดที่ปิดแล้ว':'ยังอ่านข้อมูลไม่ได้หรือโควตา AI ไม่พร้อม กรุณาลองใหม่ภายหลัง ระบบไม่ได้แก้ข้อมูลร้าน';}
+      }catch(e){text=e.status===409?'ช่วงวันที่ขอยังมีรอบไม่ปิดหรือยังไม่มีรอบปิด กรุณาถามช่วงที่จบแล้ว':e.status===400?'กรุณาระบุช่วงวันที่ไม่เกิน 93 วัน หรือระบุบริษัท/สินค้าให้ชัดเจน':'ยังอ่านข้อมูลไม่ได้หรือโควตา AI ไม่พร้อม กรุณาลองใหม่ภายหลัง ระบบไม่ได้แก้ข้อมูลร้าน';}
       responses.push({replyToken:event.replyToken,messages:[{type:'text',text:text.slice(0,4500)}]});
     }
     res.json({responses});
