@@ -27,6 +27,7 @@
 !agent-tools.mjs
 !gemini.mjs
 !line-agent.mjs
+!line-access.mjs
 !shop-insights.mjs
 !migrations/
 !migrations/*.sql

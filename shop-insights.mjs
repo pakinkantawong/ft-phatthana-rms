@@ -10,18 +10,21 @@ const numeric=row=>Object.fromEntries(Object.entries(row).map(([k,v])=>
 export function shopInsights({pool,clock,roundOf,gateway,ApiError}){
   const latest=()=>shiftDay(roundOf(),-1);
   function range(input={}){
-    const period=z.enum(['last_7_days','last_30_days','this_week','last_week','this_month','last_month','custom']).parse(input.period??'last_7_days');
-    const end=latest(), current=roundOf();let from,to=end;
+    const period=z.enum(['today','last_7_days','last_30_days','this_week','last_week','this_month','last_month','this_year','last_year','custom']).parse(input.period??'last_7_days');
+    const end=latest(), current=new Date(clock.now().getTime()+7*3600000).toISOString().slice(0,10);let from,to=end;
     if(period==='last_7_days')from=shiftDay(end,-6);
     if(period==='last_30_days')from=shiftDay(end,-29);
     if(period==='this_week')from=weekOf(current);
     if(period==='last_week'){from=shiftDay(weekOf(current),-7);to=shiftDay(from,6);}
     if(period==='this_month')from=current.slice(0,7)+'-01';
     if(period==='last_month'){to=shiftDay(current.slice(0,7)+'-01',-1);from=to.slice(0,7)+'-01';}
+    if(period==='this_year')from=current.slice(0,4)+'-01-01';
+    if(period==='last_year'){from=(Number(current.slice(0,4))-1)+'-01-01';to=from.slice(0,4)+'-12-31';}
+    if(period==='today'){from=new Date(clock.now().getTime()+7*3600000).toISOString().slice(0,10);to=from;}
     if(period==='custom'){from=day.parse(input.from);to=day.parse(input.to);}
     if(from>to)throw new ApiError(409,'ยังไม่มีรอบที่ปิดในช่วงวันที่ขอ');
-    if(to>=roundOf())throw new ApiError(409,'ช่วงวันที่ขอมีรอบที่ยังไม่ปิด');
-    if((Date.parse(to)-Date.parse(from))/86400000>92)throw new ApiError(400,'อ่านได้ไม่เกิน 93 วันต่อครั้ง');
+    if(period!=='today'&&to>=roundOf())throw new ApiError(409,'ช่วงวันที่ขอมีรอบที่ยังไม่ปิด');
+    if((Date.parse(to)-Date.parse(from))/86400000>365)throw new ApiError(400,'อ่านได้ไม่เกิน 366 วันต่อครั้ง');
     return {from,to,period};
   }
   const meta=()=>({contract_version:1,timezone:'Asia/Bangkok',currency:'THB',money_unit:'satang',generated_at:clock.now().toISOString(),
@@ -52,7 +55,7 @@ export function shopInsights({pool,clock,roundOf,gateway,ApiError}){
   }
   async function analysis(input={}){
     const period=range(input),query=literal.parse(input.q??input.query??''),supplier=literal.parse(input.supplier??'');
-    const group=z.enum(['summary','day','product','supplier']).parse(input.group_by??'summary');
+    const group=z.enum(['summary','day','month','product','supplier']).parse(input.group_by??'summary');
     const metric=z.enum(['sales','quantity','gross']).parse(input.metric??'sales');
     const limit=z.coerce.number().int().min(1).max(10).parse(input.limit??5);
     return read(async c=>{
@@ -62,8 +65,8 @@ export function shopInsights({pool,clock,roundOf,gateway,ApiError}){
       const previous=await figures(c,previousPeriod,query,supplier);
       let rows=[];
       if(group!=='summary'){
-        const keys={day:`${soldDay}::text`,product:'i.product_id',supplier:"coalesce(nullif(i.supplier,''),'ยังไม่ระบุบริษัท')"};
-        const labels={day:`${soldDay}::text`,product:"max(coalesce(nullif(i.supplier,'')||' · ','')||i.name||' · '||i.color||' · '||i.size)",supplier:keys.supplier};
+        const keys={day:`${soldDay}::text`,month:`to_char(${soldDay},'YYYY-MM')`,product:'i.product_id',supplier:"coalesce(nullif(i.supplier,''),'ยังไม่ระบุบริษัท')"};
+        const labels={day:keys.day,month:keys.month,product:"max(coalesce(nullif(i.supplier,'')||' · ','')||i.name||' · '||i.color||' · '||i.size)",supplier:keys.supplier};
         const sorts={sales:'sum(i.net)',quantity:'sum(i.quantity)',gross:'(coalesce(sum(i.net) FILTER(WHERE i.unit_cost IS NOT NULL),0)-coalesce(sum(i.unit_cost::bigint*i.quantity),0))'};
         rows=(await c.query(`SELECT ${keys[group]} AS id,${labels[group]} AS name,
           sum(i.net)::text AS total_satang,sum(i.quantity)::text AS quantity,count(DISTINCT s.id)::int AS bills,
@@ -74,10 +77,10 @@ export function shopInsights({pool,clock,roundOf,gateway,ApiError}){
           AND ($3='' OR strpos(lower(i.product_id||' '||i.name),lower($3))>0)
           AND ($4='' OR strpos(lower(coalesce(i.supplier,'')),lower($4))>0)
           GROUP BY ${keys[group]} ${metric==='gross'?"HAVING count(i.unit_cost)>0":''}
-          ORDER BY ${group==='day'?'id ASC':`${sorts[metric]} DESC,id ASC`} LIMIT $5`,
-          [period.from,period.to,query,supplier,group==='day'?93:limit])).rows.map(r=>({...numeric(r),gross_known_satang:Number(r.gross_known_satang)}));
+          ORDER BY ${['day','month'].includes(group)?'id ASC':`${sorts[metric]} DESC,id ASC`} LIMIT $5`,
+          [period.from,period.to,query,supplier,group==='day'?366:group==='month'?13:limit])).rows.map(r=>({...numeric(r),gross_known_satang:Number(r.gross_known_satang)}));
       }
-      return {...meta(),...period,group_by:group,metric,query,supplier,limit,totals,
+      return {...meta(),...period,is_closed:period.to<roundOf(),group_by:group,metric,query,supplier,limit,totals,
         comparison:{...previousPeriod,total_satang:previous.total_satang,bills:previous.bills,
           difference_satang:totals.total_satang-previous.total_satang,
           percent:previous.total_satang===0?null:Math.round((totals.total_satang-previous.total_satang)*10000/previous.total_satang)/100},rows};

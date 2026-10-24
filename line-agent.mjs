@@ -2,6 +2,7 @@
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {classifyGemini,GEMINI_MODEL} from './gemini.mjs';
 import {formatResult} from './agent-tools.mjs';
+import {lineAccess} from './line-access.mjs';
 const hash=x=>createHash('sha256').update(x).digest('hex');
 export function validLineSignature(raw,signature,secret){
   if(!Buffer.isBuffer(raw)||!secret||typeof signature!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(signature))return false;
@@ -9,8 +10,9 @@ export function validLineSignature(raw,signature,secret){
 }
 export function cloudLineAgent({pool,clock,readTool,config={},classify=classifyGemini}){
   const enabled=Boolean(config.apiKey&&config.channelSecret&&/^U[a-f0-9]{32}$/.test(config.ownerId??''));
+  const access=lineAccess({pool,ownerId:config.ownerId});
   const health=async(_req,res)=>{
-    const schema=Boolean((await pool.query("SELECT to_regclass('public.automation_ai_events') IS NOT NULL AS ready")).rows[0].ready);
+    const schema=Boolean((await pool.query("SELECT to_regclass('public.automation_ai_events') IS NOT NULL AND to_regclass('public.automation_line_members') IS NOT NULL AS ready")).rows[0].ready);
     res.set('Cache-Control','no-store').json({provider:'gemini',model:GEMINI_MODEL,configured:enabled,ready:enabled&&schema});
   };
   async function reserve(id){
@@ -35,16 +37,29 @@ export function cloudLineAgent({pool,clock,readTool,config={},classify=classifyG
     if(!Array.isArray(input.events)||input.events.length>10)return res.status(400).json({error:'Invalid LINE events'});
     const responses=[];
     for(const event of input.events){
-      if(event.type!=='message'||event.message?.type!=='text'||event.source?.type!=='user'||event.source.userId!==config.ownerId)continue;
-      if(typeof event.webhookEventId!=='string'||!event.webhookEventId||event.webhookEventId.length>100||typeof event.replyToken!=='string'||!event.replyToken||event.replyToken.length>200||typeof event.message.text!=='string'||!event.message.text.trim()||event.message.text.length>1000)continue;
+      if(event.source?.type!=='user'||!/^U[a-f0-9]{32}$/.test(event.source.userId??''))continue;
+      if(typeof event.webhookEventId!=='string'||!event.webhookEventId||event.webhookEventId.length>100||typeof event.replyToken!=='string'||!event.replyToken||event.replyToken.length>200)continue;
+      const userId=event.source.userId;
+      if(event.type==='follow'){
+        if(await access.once(event.webhookEventId))responses.push({replyToken:event.replyToken,messages:[{type:'text',text:await access.role(userId)?'ยินดีต้อนรับสู่ F.T. พัฒนา\nบัญชีนี้มีสิทธิ์แล้ว ลองถามข้อมูลตามสิทธิ์ของคุณได้เลย':access.help}]});
+        continue;
+      }
+      if(event.type!=='message'||event.message?.type!=='text'||typeof event.message.text!=='string'||!event.message.text.trim()||event.message.text.length>1000)continue;
+      const command=await access.command(event.webhookEventId,userId,event.message.text.trim());
+      if(command!==null){if(command)responses.push({replyToken:event.replyToken,messages:[{type:'text',text:command}]});continue;}
+      if(!await access.role(userId)){
+        if(await access.once(event.webhookEventId))responses.push({replyToken:event.replyToken,messages:[{type:'text',text:access.help}]});
+        continue;
+      }
       const state=await reserve(event.webhookEventId);
       if(state==='duplicate')continue;
       let text='โควตา AI วันนี้ครบแล้ว กรุณาลองใหม่วันถัดไป ระบบไม่ได้แก้ข้อมูลร้าน';
       if(state==='reserved')try{
         const intent=await classify(event.message.text,{apiKey:config.apiKey});
-        if(intent.tool==='unsupported')text='ถามยอดขายรายวัน/สัปดาห์ วิเคราะห์ยอดขาย สต็อก หรือขอร่างสั่งซื้อแยกบริษัทได้ ระบบไม่มีสิทธิ์สั่งซื้อจริงหรือแก้ข้อมูลร้าน';
+        if(!access.allows(await access.role(userId),intent.tool))text='บัญชีนี้ไม่มีสิทธิ์ดูข้อมูลประเภทนี้ พนักงานดูได้เฉพาะสต็อก กรุณาติดต่อเจ้าของร้านหากต้องการเปลี่ยนสิทธิ์';
+        else if(intent.tool==='unsupported')text='ถามยอดขายรายวัน/สัปดาห์/เดือน/ปี สต็อก หรือขอร่างสั่งซื้อแยกบริษัทได้ ระบบไม่มีสิทธิ์สั่งซื้อจริงหรือแก้ข้อมูลร้าน';
         else text=formatResult(intent,await readTool(intent));
-      }catch(e){text=e.status===409?'ช่วงวันที่ขอยังมีรอบไม่ปิดหรือยังไม่มีรอบปิด กรุณาถามช่วงที่จบแล้ว':e.status===400?'กรุณาระบุช่วงวันที่ไม่เกิน 93 วัน หรือระบุบริษัท/สินค้าให้ชัดเจน':'ยังอ่านข้อมูลไม่ได้หรือโควตา AI ไม่พร้อม กรุณาลองใหม่ภายหลัง ระบบไม่ได้แก้ข้อมูลร้าน';}
+      }catch(e){text=e.status===409?'ช่วงวันที่ขอยังมีรอบไม่ปิดหรือยังไม่มีรอบปิด ลองถาม “ยอดขายวันนี้” เพื่อดูยอดระหว่างวัน หรือเลือกช่วงที่จบแล้ว':e.status===400?'กรุณาระบุช่วงวันที่ไม่เกิน 366 วัน หรือระบุบริษัท/สินค้าให้ชัดเจน':'ยังอ่านข้อมูลไม่ได้หรือโควตา AI ไม่พร้อม กรุณาลองใหม่ภายหลัง ระบบไม่ได้แก้ข้อมูลร้าน';}
       responses.push({replyToken:event.replyToken,messages:[{type:'text',text:text.slice(0,4500)}]});
     }
     res.json({responses});

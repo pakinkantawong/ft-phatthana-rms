@@ -69,6 +69,10 @@ export function mountAutomation({ app, pool, ApiError, clock, roundOf, closesAt,
     const low = z.enum(['true','false']).parse(input.low ?? 'false') === 'true';
     const offset = z.coerce.number().int().min(0).max(1000000).parse(input.offset ?? 0);
     const rows = (await pool.query(`SELECT p.id,p.name,p.color,p.size,s.location,s.quantity,
+      (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier,
+      (SELECT jsonb_object_agg(ss.location,jsonb_build_object('quantity',ss.quantity,'reserved',
+        (SELECT coalesce(sum(rr.quantity),0)::int FROM stock_reservations rr WHERE rr.product_id=p.id AND rr.location=ss.location AND rr.status='HELD')))
+        FROM stock ss WHERE ss.product_id=p.id) AS balances,
       CASE WHEN s.location='box' THEN p.box_threshold ELSE p.threshold END AS threshold,
       (SELECT coalesce(sum(r.quantity),0)::int FROM stock_reservations r WHERE r.product_id=p.id AND r.location=s.location AND r.status='HELD') AS reserved
       FROM products p JOIN stock s ON s.product_id=p.id WHERE p.deleted_at IS NULL
