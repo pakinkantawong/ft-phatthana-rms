@@ -1,3 +1,5 @@
+import {mountOmiseTransfers} from './omise-transfers.mjs';
+import { mountAuth } from './auth.mjs';
 // The API itself: version gate, sign-in and account lock, sessions, the idempotent write helper,
 // selling, goods receipts and transfers, and the error answers. The other route modules are mounted here.
 // The same service hands out the web pages (the Flutter Web build), so the pages and the API share
@@ -28,8 +30,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
-import jwt from 'jsonwebtoken';
-import argon2 from 'argon2';
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -43,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.16.10';
-export const MIN_APP = '2.16.10';
+export const API_VERSION = '2.16.11';
+export const MIN_APP = '2.16.11';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -419,95 +419,13 @@ export function createApp(
       throw new ApiError(426, OUTDATED);
     next();
   });
-  const loginLimit = rateLimit({
-    windowMs: 60000,
-    limit: 15,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'ลองเข้าสู่ระบบใหม่ในอีกหนึ่งนาที' },
-  });
-  // Five wrong passwords in a row lock the account for five minutes: a 6-digit password cannot be
-  // guessed through this door. A locked account is refused before its password is looked at.
-  const lockedText = minutes =>
-    `กดรหัสผ่านผิดหลายครั้ง บัญชีนี้พักชั่วคราว ลองใหม่ในอีก ${Math.max(1, minutes)} นาที`;
-  const wrongSecret = async id =>
-    (
-      await pool.query(
-        `UPDATE users SET failed_logins=CASE WHEN failed_logins>=4 THEN 0 ELSE failed_logins+1 END,
-    locked_until=CASE WHEN failed_logins>=4 THEN now()+interval '5 minutes' ELSE locked_until END WHERE id=$1
-    RETURNING failed_logins,coalesce(locked_until>now(),false) AS locked`,
-        [id],
-      )
-    ).rows[0];
-  const lockSQL =
-    'coalesce(locked_until>now(),false) AS locked,ceil(extract(epoch FROM locked_until-now())/60)::integer AS wait';
-  app.post('/api/auth/login', loginLimit, async (req, res) => {
-    const body = z
-      .object({ username: z.string().min(1).max(80), password: z.string().min(1).max(128) })
-      .parse(req.body);
-    const { rows } = await pool.query(`SELECT *,${lockSQL} FROM users WHERE username=$1 AND active=true`, [
-      cleanUsername(body.username),
-    ]);
-    const user = rows[0];
-    if (user?.locked) throw new ApiError(429, lockedText(user.wait));
-    if (!user || !(await argon2.verify(user.password_hash, body.password))) {
-      const after = user && (await wrongSecret(user.id));
-      if (after?.locked) throw new ApiError(429, lockedText(5));
-      throw new ApiError(
-        401,
-        'รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง' +
-          (after?.failed_logins >= 3 ? ` กดผิดอีก ${5 - after.failed_logins} ครั้งบัญชีจะพัก 5 นาที` : ''),
-      );
-    }
-    if (user.failed_logins || user.locked_until)
-      await pool.query('UPDATE users SET failed_logins=0,locked_until=NULL WHERE id=$1', [user.id]);
-    // One sign-in lasts the whole working day, from opening the shop to closing it.
-    const id = randomUUID();
-    await pool.query("INSERT INTO sessions(id,user_id,expires_at) VALUES($1,$2,now()+interval '16 hours')", [
-      id,
-      user.id,
-    ]);
-    const token = jwt.sign({ sub: user.id, jti: id }, secret, {
-      expiresIn: '16h',
-      issuer: 'ft-rms',
-      audience: 'ft-rms-web',
-      algorithm: 'HS256',
-    });
-    res.json({ token, user: { id: user.id, name: user.name, role: user.role } });
-  });
-  async function authenticate(token) {
-    let payload;
-    try {
-      payload = jwt.verify(token, secret, {
-        issuer: 'ft-rms',
-        audience: 'ft-rms-web',
-        algorithms: ['HS256'],
-      });
-    } catch {
-      throw new ApiError(401, 'กรุณาเข้าสู่ระบบใหม่');
-    }
-    const { rows } = await pool.query(
-      'SELECT u.id,u.name,u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.id=$1 AND u.id=$2 AND s.expires_at>now() AND u.active=true',
-      [payload.jti, payload.sub],
-    );
-    if (!rows[0]) throw new ApiError(401, 'เข้าสู่ระบบไว้นานเกินไป กรุณาเข้าสู่ระบบใหม่');
-    return { ...rows[0], session: payload.jti };
-  }
-  app.use('/api', async (req, res, next) => {
-    req.user = await authenticate((req.headers.authorization ?? '').replace(/^Bearer /, ''));
-    next();
-  });
-  app.get('/api/auth/me', (req, res) => res.json({ user: req.user }));
-  app.post('/api/auth/logout', async (req, res) => {
-    await pool.query('DELETE FROM sessions WHERE id=$1', [req.user.session]);
-    for (const client of sockets) if (client.user?.session === req.user.session) client.close(1008, 'Logout');
-    res.json({ ok: true });
-  });
+  const {authenticate,originOK,same}=mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets});
   const manager = (req, res, next) => {
     req.requiresManager = true;
     if (req.user.role !== 'manager') throw new ApiError(403, 'รายการนี้ทำได้เฉพาะผู้จัดการ');
     next();
   };
+  mountOmiseTransfers({app,pool,manager,mutate,ApiError});
   app.get('/api/state', async (req, res) => {
     // Exchanges past their last day are closed first, so the shelf figures below are free of them.
     await context.exchange.expire?.();
@@ -613,7 +531,7 @@ export function createApp(
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [key]);
       const access = (
         await c.query(
-          'SELECT u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND u.active AND s.id=$2 AND s.expires_at>now()',
+          `SELECT u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND u.active AND s.id=$2 AND s.expires_at>now() AND s.last_seen_at>now()-interval '30 minutes' AND s.created_at>now()-interval '8 hours'`,
           [req.user.id, req.user.session],
         )
       ).rows[0];
@@ -929,6 +847,7 @@ export function createApp(
         error: 'ข้อมูลที่กรอกไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่',
         fields: e.issues.map(i => i.path.join('.')),
       });
+    if(e.code==='23505' && e.constraint==='omise_transfers_reference_no_active') return res.status(409).json({error:'เลขอ้างอิงยอดโอนนี้ถูกบันทึกแล้ว'});
     if (e.code === '23505') return res.status(409).json({ error: 'รหัสสินค้าหรือรหัสพนักงานซ้ำ' });
     // The database refused to take goods that are kept aside for an exchange (FR-17).
     if (e.constraint === 'stock_reserved')
@@ -945,12 +864,14 @@ export function createApp(
   });
   function attachWebSocket(server) {
     const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
-    wss.on('connection', socket => {
+    wss.on('connection', (socket,req) => {
       const deadline = setTimeout(() => socket.close(1008, 'Authentication required'), 5000);
       socket.once('message', async message => {
         try {
           const b = JSON.parse(message.toString());
-          socket.user = await authenticate(b.token);
+          if(!originOK(req))throw new ApiError(403,'Unauthorized');
+          socket.user = await authenticate(req);
+          if(!same(b.csrf_token,socket.user.csrf_token))throw new ApiError(403,'Unauthorized');
           clearTimeout(deadline);
           sockets.add(socket);
           socket.send(JSON.stringify({ type: 'connected' }));
@@ -967,7 +888,7 @@ export function createApp(
     const timer = setInterval(async () => {
       for (const socket of sockets) {
         const r = await pool
-          .query('SELECT 1 FROM sessions WHERE id=$1 AND expires_at>now()', [socket.user.session])
+          .query(`SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND u.active AND s.expires_at>now() AND s.last_seen_at>now()-interval '30 minutes' AND s.created_at>now()-interval '8 hours'`, [socket.user.session])
           .catch(() => ({ rowCount: 0 }));
         if (!r.rowCount) socket.close(1008, 'Session expired');
       }

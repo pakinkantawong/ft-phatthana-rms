@@ -594,7 +594,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     res.json({
       rows: (
         await pool.query(
-          'SELECT id,username,name,role,active,version,coalesce(locked_until>now(),false) AS locked FROM users ORDER BY username',
+          `SELECT id,username,name,role,active,version,EXISTS(SELECT 1 FROM login_failures f WHERE f.user_id=users.id AND f.attempts>=5 AND f.window_started_at>now()-interval '5 minutes') AS locked FROM users ORDER BY username`,
         )
       ).rows,
     }),
@@ -652,6 +652,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
             [uid, b.username, b.name, b.role, b.active, hash],
           )
         ).rows[0];
+      if(update && b.password) await c.query('DELETE FROM login_failures WHERE user_id=$1',[uid]);
       if (update && (b.password || !b.active || b.role !== old.role))
         await c.query('DELETE FROM sessions WHERE user_id=$1', [uid]);
       await audit(c, req, update ? 'user.updated' : 'user.created', uid, {

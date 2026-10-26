@@ -27,6 +27,7 @@ import { databaseConfig } from '../database.mjs';
 // Listed in full and truncated without CASCADE, so a table added later that depends on one
 // of these makes the command fail instead of being emptied by surprise.
 const records = [
+  'omise_transfers',
   'requests',
   'movements',
   'sale_items',

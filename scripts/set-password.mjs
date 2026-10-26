@@ -20,6 +20,7 @@ export async function setPassword(pool, name, password) {
       [user.id, hash],
     );
     // Same rule as the app: a new password ends every existing session of the account.
+    await c.query('DELETE FROM login_failures WHERE user_id=$1',[user.id]);
     const revoked = (await c.query('DELETE FROM sessions WHERE user_id=$1', [user.id])).rowCount;
     await c.query(
       "INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,'user.password_reset',$2,$3)",

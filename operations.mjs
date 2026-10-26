@@ -1,3 +1,4 @@
+import {transferTotals} from './omise-transfers.mjs';
 // The shop's other jobs: cancelling a bill, refunds, the cash drawer, business days and the day
 // close, cancelling a goods receipt, stock counts, the activity record, the sales report and the
 // records check. (Exchanging goods is in exchanges.mjs.)
@@ -83,18 +84,18 @@ export function mountOperations({
   // Private evidence: JPEG/PNG only, readable by the uploader and managers.
   app.post(
     '/api/evidence',
-    express.raw({ type: ['image/jpeg', 'image/png'], limit: '3mb' }),
+    express.raw({ type: ['image/jpeg', 'image/png','application/pdf'], limit: '5mb' }),
     async (req, res) => {
       const bytes = req.body;
       if (!Buffer.isBuffer(bytes) || !bytes.length)
-        throw new ApiError(400, 'แนบรูป JPEG หรือ PNG ไม่เกิน 3 MB');
+        throw new ApiError(400, 'แนบไฟล์ JPEG PNG หรือ PDF ไม่เกิน 5 MB');
       const mime = bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
         ? 'image/jpeg'
         : bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
           ? 'image/png'
-          : null;
+          : bytes.subarray(0,5).toString()==='%PDF-' && bytes.subarray(-1024).includes(Buffer.from('%%EOF')) ? 'application/pdf' : null;
       if (!mime || mime !== req.headers['content-type'])
-        throw new ApiError(400, 'ไฟล์ต้องเป็นรูป JPEG หรือ PNG');
+        throw new ApiError(400, 'ไฟล์ต้องเป็น JPEG PNG หรือ PDF');
       const sha = createHash('sha256').update(bytes).digest('hex');
       const row = (
         await pool.query(
@@ -114,7 +115,7 @@ export function mountOperations({
     ).rows[0];
     if (!row || (row.uploaded_by !== req.user.id && req.user.role !== 'manager'))
       throw new ApiError(404, 'ไม่พบไฟล์หลักฐาน');
-    res.set('Cache-Control', 'private, no-store').type(row.mime).send(row.bytes);
+    res.set('Cache-Control', 'private, no-store').set('Content-Disposition', `attachment; filename="${req.params.id}.${row.mime==='application/pdf'?'pdf':row.mime==='image/png'?'png':'jpg'}"`).type(row.mime).send(row.bytes);
   });
 
   // ---- Whole-bill cancellation, refunds and manager advances ----
@@ -1527,6 +1528,7 @@ export function mountOperations({
           [q.from, q.to],
         )
       ).rows[0];
+      const omiseTransfers=await transferTotals(c,q.from,q.to);
       await c.query('COMMIT');
       const sum = k => days.reduce((a, r) => a + r[k], 0);
       res.json({
@@ -1546,6 +1548,7 @@ export function mountOperations({
           pieces_without_cost: cost.pieces_uncosted,
         },
         exchanges: { ...exchanges, ...swapped },
+        omise_transfers:omiseTransfers,
       });
     } catch (e) {
       await c.query('ROLLBACK');
