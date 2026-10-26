@@ -1,4 +1,4 @@
-import {mountOmiseTransfers} from './omise-transfers.mjs';
+import {createFinanceSync} from './omise-transfers.mjs';
 import { mountAuth } from './auth.mjs';
 // The API itself: version gate, sign-in and account lock, sessions, the idempotent write helper,
 // selling, goods receipts and transfers, and the error answers. The other route modules are mounted here.
@@ -43,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.16.11';
-export const MIN_APP = '2.16.11';
+export const API_VERSION = '2.16.12';
+export const MIN_APP = '2.16.12';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -425,7 +425,7 @@ export function createApp(
     if (req.user.role !== 'manager') throw new ApiError(403, 'รายการนี้ทำได้เฉพาะผู้จัดการ');
     next();
   };
-  mountOmiseTransfers({app,pool,manager,mutate,ApiError});
+  const finance=createFinanceSync({pool,gateway:gw,broadcast});
   app.get('/api/state', async (req, res) => {
     // Exchanges past their last day are closed first, so the shelf figures below are free of them.
     await context.exchange.expire?.();
@@ -820,6 +820,7 @@ export function createApp(
     clock,
     manualQr,
     gateway: gw,
+    finance,
     hook,
     broadcast,
     // Filled by the exchange module: what a QR for an exchange asks for, and finishing it.
@@ -847,7 +848,6 @@ export function createApp(
         error: 'ข้อมูลที่กรอกไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่',
         fields: e.issues.map(i => i.path.join('.')),
       });
-    if(e.code==='23505' && e.constraint==='omise_transfers_reference_no_active') return res.status(409).json({error:'เลขอ้างอิงยอดโอนนี้ถูกบันทึกแล้ว'});
     if (e.code === '23505') return res.status(409).json({ error: 'รหัสสินค้าหรือรหัสพนักงานซ้ำ' });
     // The database refused to take goods that are kept aside for an exchange (FR-17).
     if (e.constraint === 'stock_reserved')
@@ -897,5 +897,5 @@ export function createApp(
     wss.on('close', () => clearInterval(timer));
     return wss;
   }
-  return { app, attachWebSocket };
+  return { app, attachWebSocket, finance };
 }

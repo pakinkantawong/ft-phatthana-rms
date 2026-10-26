@@ -157,9 +157,9 @@ SELECT u.username AS "รหัสพนักงาน", u.name AS "ชื่�
 FROM users u ORDER BY u.username;
 
 CREATE VIEW report."ประวัติการทำรายการ" AS
-SELECT to_char(a.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลา", u.name AS "ผู้ทำรายการ",
+SELECT to_char(a.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลา", CASE a.actor_type WHEN 'GATEWAY' THEN 'Payment Gateway' WHEN 'SYSTEM' THEN 'ระบบ' ELSE u.name END AS "ผู้ทำรายการ",
   a.action AS "รายการ", a.reference AS "เอกสารอ้างอิง", a.details AS "รายละเอียด"
-FROM audit_logs a JOIN users u ON u.id=a.actor ORDER BY a.id DESC;
+FROM audit_logs a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC;
 
 -- ------------------------------------------------------------------ se02 (names of the ER diagrams)
 -- Attributes the system does not store are left out; docs/DATABASE.md lists every difference.

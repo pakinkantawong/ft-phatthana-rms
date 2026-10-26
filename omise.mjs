@@ -48,7 +48,7 @@ export function createOmise({
       throw new GatewaySignatureInvalid('Invalid Omise webhook signature');
   }
   const authorization = 'Basic ' + Buffer.from(secretKey + ':').toString('base64');
-  async function request(route, body) {
+  async function request(route, body, signal) {
     try {
       const response = await fetchImpl(API + route, {
         method: body ? 'POST' : 'GET',
@@ -59,7 +59,7 @@ export function createOmise({
           ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
         },
         ...(body ? { body: new URLSearchParams(body).toString() } : {}),
-        signal: AbortSignal.timeout(15000),
+        signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
       });
       if (!response.ok) throw Error('unavailable');
       return await response.json();
@@ -151,8 +151,55 @@ export function createOmise({
       throw new GatewayUnreachable('Omise QR image is unavailable');
     }
   }
+  const money=v=>Number.isSafeInteger(v)&&v>=0;
+  const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+  const transferId=live?/^trsf_(?!test_)[a-z0-9]+$/:/^trsf_test_[a-z0-9]+$/;
+  const recipientId=live?/^recp_(?!test_)[a-z0-9]+$/:/^recp_test_[a-z0-9]+$/;
+  const recipients=new Map();
+  async function readTransfer(t,signal) {
+    if(!transferId.test(t?.id??'')||t.object!=='transfer'||t.livemode!==live||!date(t.created_at))throw new GatewayUnreachable('Invalid Omise transfer');
+    if(typeof t.currency!=='string'||!/^\w{3}$/.test(t.currency))throw new GatewayUnreachable('Invalid Omise transfer currency');
+    if(t.currency.toUpperCase()!=='THB')return null;
+    const rid=typeof t.recipient==='string'?t.recipient:t.recipient?.id;
+    if(!recipientId.test(rid??''))throw new GatewayUnreachable('Invalid Omise recipient');
+    let cached=recipients.get(rid);
+    if(!cached||now().getTime()-cached.at>300000){
+      const recipient=await request('/recipients/'+rid,undefined,signal);
+      if(recipient.id!==rid||recipient.object!=='recipient'||recipient.livemode!==live||typeof recipient.default!=='boolean')throw new GatewayUnreachable('Invalid Omise recipient');
+      cached={at:now().getTime(),isDefault:recipient.default};recipients.set(rid,cached);
+    }
+    if(!cached.isDefault)return null;
+    if(![t.amount,t.fee,t.fee_vat,t.net].every(money)||t.amount<=0||t.net+t.fee+t.fee_vat!==t.amount||
+      (t.total_fee!=null&&t.total_fee!==t.fee+t.fee_vat)||typeof t.paid!=='boolean'||typeof t.sent!=='boolean'||typeof t.deleted!=='boolean'||(t.paid&&!date(t.paid_at)))throw new GatewayUnreachable('Invalid Omise transfer amounts');
+    return {id:t.id,livemode:live,created_at:t.created_at,paid_at:t.paid?t.paid_at:null,
+      status:t.paid?'PAID':t.deleted?'CANCELLED':t.failure_code?'FAILED':t.sent?'PROCESSING':'PENDING',
+      gross:t.amount,fee:t.fee,fee_vat:t.fee_vat,deposited:t.net,recipient:rid,
+      bank:typeof t.bank_account?.brand==='string'?t.bank_account.brand.slice(0,100):''};
+  }
+  const finance={
+    async listTransfers({from,to,offset=0,signal}) {
+      const q=new URLSearchParams({from,to,offset:String(offset),limit:'100',order:'chronological'});
+      const page=await request('/transfers?'+q,undefined,signal);
+      if(page.object!=='list'||!Array.isArray(page.data)||page.data.length>100||!Number.isSafeInteger(page.total)||page.total<0||page.offset!==offset||(page.data.length>0&&offset+page.data.length>page.total))throw new GatewayUnreachable('Invalid Omise transfer list');
+      const rows=[];for(const t of page.data){const row=await readTransfer(t,signal);if(row)rows.push(row);}
+      return {rows,total:page.total,scanned:page.data.length};
+    },
+    async transfer({id,signal}) {
+      if(!transferId.test(id??''))throw new GatewayUnreachable('Invalid Omise transfer reference');
+      const t=await request('/transfers/'+id,undefined,signal);
+      if(t.id!==id)throw new GatewayUnreachable('Invalid Omise transfer reference');
+      return readTransfer(t,signal);
+    },
+    async charge({providerRef,internalRef,amount,signal}) {
+      if(!chargeId.test(providerRef??''))throw new GatewayUnreachable('Invalid Omise charge reference');
+      const t=validate(await request('/charges/'+providerRef,undefined,signal),internalRef);
+      if(t.id!==providerRef||t.amount!==amount||t.status!=='successful'||t.paid!==true||!date(t.paid_at)||![t.fee,t.fee_vat,t.net].every(money)||t.net+t.fee+t.fee_vat!==t.amount)throw new GatewayUnreachable('Invalid Omise charge fees');
+      return {amount:t.amount,fee:t.fee,fee_vat:t.fee_vat,net:t.net,paid_at:t.paid_at};
+    },
+  };
   return {
     provider: 'OMISE',
+    finance,
     simulated: false,
     testMode: !live,
     async create({ internalRef, amount, expiresAt }) {
@@ -194,9 +241,10 @@ export function createOmise({
       const hint = JSON.parse(raw.toString('utf8'));
       if (!eventId.test(hint?.id ?? '')) throw Error('invalid event');
       const event = await request('/events/' + hint.id);
-      if (event.id !== hint.id || event.livemode !== live || !chargeId.test(event.data?.id ?? ''))
+      if (event.id !== hint.id || event.livemode !== live)
         throw Error('invalid event');
       if (!['charge.complete', 'charge.expire'].includes(event.key)) return null;
+      if(!chargeId.test(event.data?.id??''))throw Error('invalid charge');
       const charge = validate(await request('/charges/' + event.data.id));
       if (charge.id !== event.data.id) throw Error('invalid charge');
       const a = answer(charge);

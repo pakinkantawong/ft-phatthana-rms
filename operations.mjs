@@ -53,6 +53,7 @@ export function mountOperations({
   closesAt,
   roundOf,
   broadcast,
+  finance,
 }) {
   const audit = (c, req, action, reference, details = {}) =>
     c.query('INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,$2,$3,$4)', [
@@ -1465,7 +1466,7 @@ export function mountOperations({
         `SELECT *,date::text AS at FROM (
       SELECT m.id,m.created_at AS date,'stock' AS kind,m.type AS action,m.reference,jsonb_build_object('sku',m.product_id,'qty',m.quantity,'location',m.location) AS details,u.name AS actor FROM movements m JOIN users u ON u.id=m.actor
       UNION ALL SELECT a.id,a.created_at,'audit',a.action,a.reference,a.details,
-        CASE a.actor_type WHEN 'GATEWAY' THEN 'Payment Gateway' WHEN 'SYSTEM' THEN 'ระบบ' ELSE u.name END FROM audit_logs a JOIN users u ON u.id=a.actor) x
+        CASE a.actor_type WHEN 'GATEWAY' THEN 'Payment Gateway' WHEN 'SYSTEM' THEN 'ระบบ' ELSE u.name END FROM audit_logs a LEFT JOIN users u ON u.id=a.actor) x
       WHERE $1::timestamptz IS NULL OR (date,kind,id)<($1::timestamptz,$2::text,$3::bigint) ORDER BY date DESC,kind DESC,id DESC LIMIT $4`,
         [...cursor, q.limit + 1],
       )
@@ -1528,7 +1529,7 @@ export function mountOperations({
           [q.from, q.to],
         )
       ).rows[0];
-      const omiseTransfers=await transferTotals(c,q.from,q.to);
+      const omiseTransfers=await transferTotals(c,q.from,q.to,finance);
       await c.query('COMMIT');
       const sum = k => days.reduce((a, r) => a + r[k], 0);
       res.json({
