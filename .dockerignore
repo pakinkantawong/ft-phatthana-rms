@@ -23,12 +23,6 @@
 !gateway.mjs
 !omise.mjs
 !weekly.mjs
-!automation.mjs
-!agent-tools.mjs
-!gemini.mjs
-!line-agent.mjs
-!line-access.mjs
-!shop-insights.mjs
 !migrations/
 !migrations/*.sql
 !views/

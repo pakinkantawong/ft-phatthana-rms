@@ -9,7 +9,6 @@ const { app, attachWebSocket } = createApp(pool, process.env.JWT_SECRET, {
   gateway: configuredGateway(pool),
   webDir: process.env.WEB_DIR || null,
   https: process.env.PLAIN_HTTP !== 'true',
-  lineAgent:{apiKey:process.env.GEMINI_API_KEY,channelSecret:process.env.LINE_CHANNEL_SECRET,ownerId:process.env.LINE_OWNER_ID},
 });
 const server = app.listen(Number(process.env.PORT ?? 3200), process.env.HOST ?? '127.0.0.1', () =>
   console.log('F.T. Phatthana Cloud RMS ready; PostgreSQL connection verified'),

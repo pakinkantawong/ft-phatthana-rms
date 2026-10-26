@@ -409,14 +409,9 @@ export function mountOperations({
       })
       .strict()
       .parse(req.body);
-    if (b.type !== 'opening') {
-      req.requiresManager = true;
-      if (req.user.role !== 'manager')
-        throw new ApiError(403, 'เงินเข้า–เงินออกของลิ้นชักบันทึกได้เฉพาะผู้จัดการ');
-    }
-    // Nothing is recorded as "money in" by itself (the owner's rule, 2026-10-10): money comes into
-    // the drawer by selling, by money received at the till, and by the manager's top-up, which the
-    // shop owes back. A count that finds more than the records is kept with its round.
+    // FR-26 and the owner confirmation (2026-10-26): staff may record ordinary
+    // expenses. There is no other income; sales, claims and manager top-ups
+    // record their own money once. Counts keep any surplus with the round.
     if (b.type === 'in')
       throw new ApiError(
         400,
