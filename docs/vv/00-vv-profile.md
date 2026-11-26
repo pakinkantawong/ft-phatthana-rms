@@ -1,6 +1,6 @@
 # V&V Profile ของทีม — D02
 
-ทีม: Txx (รอเลขทีมจริง) | ระบบ: F.T. พัฒนา Cloud RMS | baseline: 2.16.12
+ทีม: T02  | ระบบ: F.T. พัฒนา Cloud RMS | baseline: 2.16.12
 รหัสโครงงาน: SE-02 ตาม proposal.pdf หน้า 1; ยังไม่ใช้รหัสโครงงานแทนเลขทีมรายวิชา V&V
 สมาชิกตาม proposal.pdf หน้า 4 และ 50:
 
