@@ -93,8 +93,8 @@ def main():
     qa = ROOT / '.review/vv'
     qa.mkdir(parents=True, exist_ok=True)
     specs = [
-        ('docs/srs/SRS-Txx.md', 'docs/srs/SRS-Txx.docx', 'docs/srs/SRS-Txx.pdf', False),
-        ('docs/design/SDD-Txx.md', 'docs/design/SDD-Txx.docx', 'docs/design/SDD-Txx.pdf', False),
+        ('docs/srs/SRS-T02.md', 'docs/srs/SRS-T02.docx', 'docs/srs/SRS-T02.pdf', False),
+        ('docs/design/SDD-T02.md', 'docs/design/SDD-T02.docx', 'docs/design/SDD-T02.pdf', False),
         ('docs/vv/01-case-analysis.md', '.review/vv/01-case-analysis.docx', 'docs/vv/01-case-analysis.pdf', False),
         ('docs/vv/showcase/slides.md', '.review/vv/slides.docx', 'docs/vv/showcase/slides.pdf', True),
     ]
