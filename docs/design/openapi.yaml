@@ -1,0 +1,73 @@
+openapi: 3.0.3
+info:
+  title: F.T. Phatthana API - partial draft
+  version: 2.16.12
+  description: >-
+    Draft verified against ./app.mjs and ./auth.mjs.
+    Only health and login are specified. Other endpoints remain to be documented.
+servers:
+  - url: http://127.0.0.1:3200
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Check API and PostgreSQL availability
+      responses:
+        '200':
+          description: Database responds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, database, api, min_app, schema]
+                properties:
+                  status: {type: string, enum: [ok]}
+                  database: {type: string, enum: [PostgreSQL]}
+                  api: {type: string}
+                  min_app: {type: string}
+                  schema: {type: string, example: 035_automatic_omise_finance}
+        '500':
+          description: Database or server error
+  /api/auth/login:
+    post:
+      operationId: login
+      summary: Create server session and return CSRF token
+      parameters:
+        - in: header
+          name: X-App-Version
+          required: true
+          schema: {type: string, example: 2.16.12}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string, minLength: 1, maxLength: 80}
+                password: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: >-
+            Returns user and csrf_token. Sets HttpOnly ft_session cookie,
+            SameSite Strict, Secure on HTTPS. Use X-CSRF-Token for authenticated mutations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, csrf_token]
+                properties:
+                  csrf_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+                  user:
+                    type: object
+                    required: [id, name, role]
+                    properties:
+                      id: {type: string}
+                      name: {type: string}
+                      role: {type: string, enum: [staff, manager]}
+        '400': {description: Invalid input}
+        '401': {description: Incorrect or inactive account}
+        '403': {description: Cross-origin request refused}
+        '426': {description: Missing or outdated X-App-Version}
+        '429': {description: Too many failed attempts for this account and IP}

@@ -1,0 +1,8 @@
+flowchart LR
+  Staff[พนักงานและผู้จัดการ] --> Web[Flutter Web]
+  Web -->|HTTPS API และ session cookie| API[Express API]
+  API -->|WebSocket| Web
+  API --> DB[(PostgreSQL)]
+  API -->|Test adapter หรือ simulator| Gateway[Omise]
+  Gateway -->|Webhook| API
+  Customer[ลูกค้า] -->|Receipt token| API

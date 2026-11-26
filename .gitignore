@@ -8,3 +8,17 @@ credentials.txt
 !.env.example
 !.env.cloud.example
 cloud-credentials.txt
+
+# Local tools, secrets and generated verification artifacts
+.claude/
+.review/
+**/__pycache__/
+*.pyc
+**/*credentials*.txt
+backups/
+signing/
+**/*.jks
+**/*.keystore
+**/key.properties
+docs/vv/cp3/*.lcov
+app/coverage/

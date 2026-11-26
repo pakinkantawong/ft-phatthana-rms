@@ -1,0 +1,15 @@
+erDiagram
+    users ||--o{ sessions : authenticates
+    users ||--o{ sales : records
+    users ||--o{ movements : records
+    product_models ||--o{ products : contains
+    products ||--o{ stock : stores
+    products ||--o{ sale_items : sold_as
+    products ||--o{ movements : tracks
+    sales ||--o{ sale_items : contains
+    suppliers |o--o{ product_models : supplies
+    suppliers |o--o{ goods_receipts : delivers
+    goods_receipts ||--o{ goods_receipt_items : contains
+    products ||--o{ goods_receipt_items : received_as
+    goods_receipts ||--o{ supplier_payments : paid_by
+    suppliers ||--o{ supplier_payments : receives

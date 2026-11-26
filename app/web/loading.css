@@ -1,0 +1,22 @@
+/* The waiting page before the system has loaded. Flutter removes nothing here by itself:
+   its own view is drawn over the whole window once it is ready. */
+/* พื้นนอก Flutter ใช้สีเดียวกับหัวแอป เพื่อให้แถบสถานะ iPhone ต่อกัน */
+html, body { height: 100%; margin: 0; background: #F3E4C9; overflow: hidden; }
+body { position: fixed; inset: 0; height: var(--app-height, 100dvh); }
+/* เว้นพื้นที่รอยบากและแถบ Home ก่อนให้ Flutter วัดขนาดจริง */
+#flutter-host {
+  position: absolute; top: env(safe-area-inset-top, 0px);
+  right: env(safe-area-inset-right, 0px); bottom: env(safe-area-inset-bottom, 0px);
+  left: env(safe-area-inset-left, 0px); overflow: hidden;
+}
+#safe-bottom { position: absolute; left: 0; right: 0; bottom: 0;
+  height: env(safe-area-inset-bottom, 0px); background: white; pointer-events: none; }
+#loading {
+  background: #F5F0E6;
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 18px;
+  font-family: "Sarabun", "Leelawadee UI", "Thonburi", "Tahoma", sans-serif;
+  color: #17222E; font-size: 20px; text-align: center; padding: 24px;
+}
+#loading .mark { width: 96px; height: 96px; }
+#loading p { margin: 0; }

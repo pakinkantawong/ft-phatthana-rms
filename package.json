@@ -4,17 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node dev.mjs",
     "start": "node server.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "migrate": "node migrate.mjs",
     "start:cloud": "node --env-file=.env.cloud server.mjs",
     "db:check:cloud": "node --env-file=.env.cloud check-database.mjs",
     "db:migrate:cloud": "node --env-file=.env.cloud migrate.mjs",
     "test:config": "node --test test/database-config.test.mjs",
     "test:api": "node --test test/api.test.mjs",
-    "check": "node --check app.mjs && node --check auth.mjs && node --check omise-transfers.mjs && node --check database.mjs && node --check server.mjs && node --check migrate.mjs && node --check dev.mjs && node --check scripts/prepare-deploy.mjs && node --check migration-runner.mjs && node --check catalog.mjs && node --check operations.mjs && node --check exchanges.mjs && node --check labels.mjs && node --check payments.mjs && node --check suppliers.mjs && node --check claims.mjs && node --check gateway.mjs && node --check omise.mjs && node --check weekly.mjs && node --check scripts/setup-shop-users.mjs && node --check scripts/set-password.mjs && node --check scripts/backup-database.mjs && node --check scripts/clear-test-data.mjs && node --check scripts/reconcile.mjs && node --check scripts/opening-balance.mjs && node --check scripts/opening-stock.mjs && node --check scripts/set-alert-points.mjs",
-    "prepare:deploy": "node scripts/prepare-deploy.mjs",
+    "check": "node tools/vv/check-syntax.mjs",
     "format": "npx --yes prettier@3 --write \"*.mjs\" \"scripts/*.mjs\" \"test/*.mjs\"",
     "migrate:check": "node migrate.mjs --dry-run",
     "user:password:cloud": "node --env-file=.env.cloud scripts/set-password.mjs",
@@ -26,7 +24,9 @@
     "data:opening:cloud": "node --env-file=.env.cloud scripts/opening-balance.mjs",
     "data:stock-form:cloud": "node --env-file=.env.cloud scripts/opening-stock.mjs form",
     "data:stock-import:cloud": "node --env-file=.env.cloud scripts/opening-stock.mjs import",
-    "data:alert-points:cloud": "node --env-file=.env.cloud scripts/set-alert-points.mjs"
+    "data:alert-points:cloud": "node --env-file=.env.cloud scripts/set-alert-points.mjs",
+    "test:unit": "node tests/run.mjs unit --coverage",
+    "test:integration": "node tests/run.mjs integration --coverage"
   },
   "dependencies": {
     "argon2": "^0.45.1",
