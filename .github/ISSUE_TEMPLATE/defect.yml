@@ -1,0 +1,41 @@
+name: Defect report
+description: บันทึกข้อบกพร่องจาก review หรือ test พร้อม requirement และหลักฐาน
+title: "[Defect] "
+labels: ["type:defect"]
+body:
+  - type: input
+    id: requirement
+    attributes:
+      label: Requirement และ Test Case ID
+      placeholder: FR-11 / REQ-TC-FR-11
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: หลังสร้างให้ติด severity label ที่ตรงกับตัวเลือกนี้ด้วย
+      options:
+        - critical
+        - major
+        - minor
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Baseline ตำแหน่งและวิธีทำซ้ำ
+      description: ระบุ commit ไฟล์หรือ API environment และขั้นตอน ใช้ข้อมูลจำลอง
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: ผลที่คาดเทียบกับผลจริง
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: หลักฐาน ผลกระทบ และผล retest
+      description: แนบ log หรือรูปที่ไม่มี token รหัสผ่าน ข้อมูลลูกค้าหรือ connection string

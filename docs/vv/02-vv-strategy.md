@@ -1,25 +1,49 @@
-# V&V Strategy — D06
+# V&V Strategy ของทีม T02
 
-ตรวจระบบขายและ stock โดยให้ความถูกต้องของเงิน ธุรกรรม และสิทธิ์มาก่อนความสวยงาม
-baseline ปัจจุบัน 2.16.12; ใช้ proposal.pdf ฉบับสมบูรณ์ที่ผู้ใช้ยืนยัน 26 พฤศจิกายน 2026 เป็นฐานข้อกำหนด
-FR-01–41 และ NFR-01–21 ถูกขึ้นทะเบียนใน RTM แล้ว มีกรณีระดับข้อกำหนด 62 ข้อใน test-cases/requirements-cases.md รอทีมทบทวนและรัน
+ระบบ F.T. พัฒนา Cloud RMS; ฉบับ 1.0 วันที่ 1 ธันวาคม 2569
+ฐาน: proposal.pdf, SRS-T02 ฉบับ 1.0 และ V&V Profile ข้อ 5 เป็นแผนที่เสนอสำหรับงานรายวิชา
 
-| ระดับ | วิธี | หลักฐาน |
+## 1. ระดับความสำคัญของระบบ (integrity level ตาม IEEE 1012)
+
+| คำถาม | คำตอบของทีม |
+|---|---|
+| ผลเสียร้ายแรงที่สุดและผู้ได้รับผล | บิล/เงิน/stock ซ้ำทำให้งานขายผิด; สิทธิ์ผิดทำให้หลักฐาน private รั่ว กระทบร้าน พนักงานและลูกค้า |
+| ความรุนแรง | งานทั่วไปปานกลาง; เงินและการเข้าถึงหลักฐานร้ายแรง ไม่มีการควบคุมอุปกรณ์อันตรายต่อชีวิต |
+| โอกาสเกิด | บางครั้งสำหรับ race/replay/ผลชำระช้า เพราะระบบมีหลายเครื่องและ provider ภายนอก |
+| integrity level ทั้งระบบ | ระดับ 2 ตามตารางรายวิชา: งานร้านที่ผิดยังตรวจเอกสารและแก้ไขด้วยมือได้ ต้องตรวจความสอดคล้องก่อนยืนยันยอด |
+| ส่วนที่สูงกว่า | ขาย/เงิน/สิทธิ์ระดับ 3: ตั้งเป้า branch coverage โมดูลเสี่ยงอย่างน้อย 90% เทียบกับ 80% ส่วนอื่น ทดสอบทุกบทบาท และ review โดยคน 2 คนก่อนรับรองส่วนเสี่ยง ผู้เขียนไม่ถือเป็น reviewer อิสระของตนเอง หากทีมมีเพียงสองคนต้องขอ reviewer อีกคนในกิจกรรมรายวิชา |
+
+## 2. ทดสอบอะไร ระดับไหน เมื่อไร
+
+| ระดับ | ส่วนที่จะตรวจ | ช่วงเวลา | เครื่องมือ | ผู้รับผิดชอบตามส่วนงาน |
+|---|---|---|---|---|
+| component (unit) | database config, Omise adapter, กฎ/widget Flutter | ก่อน PR ทุกครั้งและ CP3 | node:test, flutter test | ภาคิน: API; ธวัชชัย: Flutter |
+| integration | API/PostgreSQL, transaction, race, rollback, QR stub | ทุก PR; เพิ่มตาม CP2–CP3 | node:test, embedded-postgres | ภาคิน |
+| system | ขาย รับเข้า เปลี่ยน/เคลม ปิดรอบครบ flow และ browser | หลังรวมโมดูล ก่อน CP4 | browser จริง, บันทึกเวลาตาม UAT | ธวัชชัย, ภาคิน |
+| acceptance (UAT) | ภารกิจผู้จัดการ/พนักงาน 5 คน, ความเร็วและ SUS | ก่อน CP4 เมื่อ test environment พร้อม | docs/vv/uat-plan.md | ธวัชชัยประสาน; ผู้ใช้จริงตัดสินผล |
+
+## 3. ทวนสอบเชิงสถิต (ไม่ต้องรันโค้ด)
+
+| สิ่งที่ทบทวน | วิธี | เมื่อไร |
 |---|---|---|
-| Static | ทบทวน SRS/SDD/RTM, npm run check, flutter analyze | review, log |
-| Unit | database config และ Omise adapter จำลอง HTTP | Node test log และ LCOV |
-| Integration | API + PostgreSQL ชั่วคราว, replay, rollback, race, webhook | integration log และ LCOV |
-| UI | Flutter unit/widget และหน้าที่เกี่ยวกับ session/ชำระ/stock | Flutter log และ LCOV |
-| Acceptance | ผู้ใช้จริง 5 คน อุปกรณ์จริง ความเร็วและ SUS | UAT แบบไม่ระบุตัวตน |
+| SRS | ใช้ checklist รายวิชาและ inspection ข้ามทีม; เก็บ findings/การแก้ | ครั้งที่ 3 CP1; self-review เตรียมคาบอยู่ใน cp1/ |
+| ออกแบบ | walkthrough C2/ER/sequence และเทียบ API กับ SRS/RTM | ครั้งที่ 4 ก่อน baseline ออกแบบรุ่นถัดไป |
+| โค้ด | PR review ไขว้ส่วนงานและ syntax/Flutter analyzer; ส่วนระดับ 3 ใช้ reviewer 2 คน | ทุก PR ก่อน merge; บันทึกชื่อและผลจริง |
 
-ออกแบบกรณีด้วย equivalence partition, boundary value, role matrix, fault injection และ concurrency
-เริ่มจาก stock ชิ้นสุดท้าย เงินซ้ำ session หมดอายุ เวลา 17:00 และหลักฐานขนาด 5 MB
-ใช้ Test Case ID เดียวกันใน test-cases และ RTM; ชื่อในโค้ดเดิมที่เป็น TC-xx คงไว้และ map ผ่าน RTM
+## 4. ชนิดการทดสอบ
 
-Entry: มี baseline, requirement ที่อ้างได้, ข้อมูลจำลอง และ environment แยกฐานร้าน
-Exit ที่เสนอให้ทีมทบทวน: static/tests ผ่าน ไม่มี defect เงิน/stock/สิทธิ์ระดับร้ายแรงค้าง
-และ UAT/เกณฑ์ NFR ที่อยู่ใน scope มีหลักฐานจริงครบ ห้ามใช้ coverage แทนผล acceptance
-ยังไม่กำหนด coverage threshold จนกว่าจะมีเกณฑ์รายวิชาหรือทีมยืนยัน
+- เชิงฟังก์ชัน: FR-01–41 ผ่านกรณี REQ-TC ใน test-cases/requirements-cases.md เน้น FR-11/13 (ขาย), FR-15–20 (เปลี่ยน), FR-27–31 (เงิน), FR-34–40 (QR)
+- เชิงไม่เป็นฟังก์ชัน: ความมั่นคงปลอดภัย NFR-05/12/13/16–21 เพราะคุมสิทธิ์และหลักฐาน; ความเชื่อถือได้ NFR-07/08/11/14/15 เพราะเงิน/stock ต้องไม่ซ้ำหรือหายเมื่อเครือข่ายขัดข้อง ความเร็ว NFR-01/02 วัดแยกบนเครื่องจริง
+- regression: unit/API/widget ทุก PR และ push main; หลังแก้ defect รันกรณีเดิมรวม flow ที่ใช้ตารางเงิน/stock ร่วมกัน เก็บ coverage ใน CI artifacts
+- ไม่ทดสอบ: Native app, LINE AI, ส่วนลด และการคืนเงินอัตโนมัติผ่าน gateway เพราะอยู่นอก scope ไม่ใช้ Omise Live หรือฐานร้านในการทดสอบอัตโนมัติ; สำรอง/กู้คืนยังอยู่ในแผน NFR-10
 
-ทุกผลตรวจบันทึก commit, environment, command, วันเวลา และผู้ตรวจ ถ้าแก้ให้รันซ้ำส่วนที่กระทบ
-ผลทดสอบที่ยังไม่รันใช้ NOT RUN; เอกสารร่างใช้ DRAFT ไม่กรอก PASS ล่วงหน้า
+## 5. ส่วนที่เสี่ยงจาก V&V Profile
+
+| ส่วนที่เสี่ยง | วิธีตรวจให้พบเร็ว |
+|---|---|
+| ขายและกัน stock พร้อมกัน | ทบทวนกฎ shelf/reservation; integration ยิง stock=1 พร้อมกันและฉีด DB failure |
+| Session สิทธิ์ และหลักฐาน | role matrix, idle/absolute expiry/CSRF และไฟล์ปลอม/เกินขนาด/ผู้ไม่มีสิทธิ์ |
+| QR และรอบเงิน | stub success/pending/unknown และ replay; boundary 16:59/17:00 Bangkok; เทียบ ledger กับบิล |
+
+แหล่งรูปแบบและตารางระดับ: https://github.com/se-rmutl/se-rmutl.github.io/blob/main/engse601/handouts/vv-strategy-template.md
+ผลผ่านของแผนนี้ยังไม่ใช่ผล UAT หรือการรับรองระบบ เกณฑ์ coverage เป็นเป้าหมายใหม่ ไม่ใช่ผลที่ทำได้ครบแล้ว

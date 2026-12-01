@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import date
 
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
@@ -14,7 +15,7 @@ from docx.oxml.ns import qn
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build(source, target, slides=False):
+def build(source, target, slides=False, export_date='2026-11-26', status='DRAFT'):
     document = Document()
     section = document.sections[0]
     if slides:
@@ -79,7 +80,7 @@ def build(source, target, slides=False):
             pending.append(line)
     flush()
     footer = section.footer.paragraphs[0]
-    footer.text = 'F.T. Phatthana | DRAFT | 2026-11-26 | '
+    footer.text = f'F.T. Phatthana | {status} | {export_date} | '
     field = OxmlElement('w:fldSimple')
     field.set(qn('w:instr'), 'PAGE')
     footer._p.append(field)
@@ -89,18 +90,22 @@ def build(source, target, slides=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--renderer', required=True, type=Path)
+    parser.add_argument('--only', nargs='+', choices=['SRS-T02', 'SDD-T02', 'slides'])
+    parser.add_argument('--date', default='2026-11-26', type=lambda value: date.fromisoformat(value).isoformat())
+    parser.add_argument('--status', choices=['DRAFT', 'REVIEW'], default='DRAFT')
     args = parser.parse_args()
     qa = ROOT / '.review/vv'
     qa.mkdir(parents=True, exist_ok=True)
     specs = [
         ('docs/srs/SRS-T02.md', 'docs/srs/SRS-T02.docx', 'docs/srs/SRS-T02.pdf', False),
         ('docs/design/SDD-T02.md', 'docs/design/SDD-T02.docx', 'docs/design/SDD-T02.pdf', False),
-        ('docs/vv/01-case-analysis.md', '.review/vv/01-case-analysis.docx', 'docs/vv/01-case-analysis.pdf', False),
         ('docs/vv/showcase/slides.md', '.review/vv/slides.docx', 'docs/vv/showcase/slides.pdf', True),
     ]
     for source, word, pdf, slides in specs:
+        if args.only and Path(source).stem not in args.only:
+            continue
         source, word, pdf = (ROOT / name for name in (source, word, pdf))
-        build(source, word, slides)
+        build(source, word, slides, args.date, args.status)
         output = qa / source.stem
         subprocess.run([sys.executable, str(args.renderer), str(word), '--output_dir',
                         str(output), '--emit_pdf'], check=True)
