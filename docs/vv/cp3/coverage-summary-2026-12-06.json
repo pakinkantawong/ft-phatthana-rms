@@ -1,0 +1,70 @@
+{
+  "baseline": "505f09e812092a90c8364ec8bcd2176ae08ab3d5",
+  "workflow_run_id": 47617532969,
+  "test_date": "2026-12-06",
+  "suites": {
+    "backend-unit": {
+      "passed": 19,
+      "failed": 0
+    },
+    "backend-integration": {
+      "passed": 111,
+      "failed": 0
+    },
+    "flutter": {
+      "passed": 274,
+      "failed": 0
+    }
+  },
+  "lcov": {
+    "backend-integration.lcov": {
+      "files": 25,
+      "totals": {
+        "lines": {
+          "found": 8296,
+          "hit": 7665
+        },
+        "branches": {
+          "found": 2215,
+          "hit": 1955
+        }
+      }
+    },
+    "backend-unit.lcov": {
+      "files": 3,
+      "totals": {
+        "lines": {
+          "found": 1130,
+          "hit": 385
+        },
+        "branches": {
+          "found": 219,
+          "hit": 178
+        }
+      }
+    },
+    "lcov.info": {
+      "files": 32,
+      "totals": {
+        "lines": {
+          "found": 10074,
+          "hit": 8608
+        },
+        "branches": {
+          "found": 0,
+          "hit": 0
+        }
+      }
+    }
+  },
+  "artifacts": {
+    "backend": {
+      "id": 15973878771,
+      "sha256": "6364b8c491c80b13c2fe2646a7d265e31c7746656d29882e56fd28c6405fac60"
+    },
+    "flutter": {
+      "id": 15974117715,
+      "sha256": "39955abe9b59f20936fb8c7fbaba272d103e166f6be9781cf5952fd4ad9d711b"
+    }
+  }
+}

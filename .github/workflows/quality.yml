@@ -27,10 +27,12 @@ jobs:
       - run: npm ci
       - name: Syntax checks
         run: npm run check
+      - name: Submission structure
+        run: node tools/vv/check-submission.mjs
       - name: Unit tests and coverage
         run: node tests/run.mjs unit --coverage
       - name: Integration and API tests and coverage
-        run: node tests/run.mjs integration --coverage
+        run: node tests/integration/run.mjs --coverage
       - uses: actions/upload-artifact@v4
         if: always()
         with:

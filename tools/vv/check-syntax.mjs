@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const folders = ['', 'scripts', 'test', 'tests', 'tools/vv'];
+const folders = ['', 'scripts', 'test', 'tests', 'tests/integration', 'tools/vv'];
 let checked = 0;
 for (const folder of folders) {
   for (const name of readdirSync(path.join(root, folder)).sort()) {

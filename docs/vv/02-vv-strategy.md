@@ -1,7 +1,7 @@
 # V&V Strategy ของทีม T02
 
 ระบบ F.T. พัฒนา Cloud RMS; ฉบับ 1.1 วันที่ 6 ธันวาคม 2569
-ฐาน: [SRS-T02-v1.1.docx](../srs/SRS-T02-v1.1.docx) และ [V&V Profile ข้อ 5](00-vv-profile.md) หน้าที่อ้าง [README หลัก](../../README.md#2-ทีมและหน้าที่) เป็นแผนสำหรับงานรายวิชา
+ฐาน: [SRS-T02.docx](../srs/SRS-T02.docx) และ [V&V Profile ข้อ 5](00-vv-profile.md) หน้าที่อ้าง [README หลัก](../../README.md#2-ทีมและหน้าที่) เป็นแผนสำหรับงานรายวิชา
 
 ## 1. ระดับความสำคัญของระบบ (integrity level ตาม IEEE 1012)
 

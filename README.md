@@ -9,9 +9,9 @@
 - ระบบทำอะไร: จัดการสินค้าแยกกล่องและเชลฟ์ ขายและออกใบเสร็จ รับเข้า ย้าย ตรวจนับ เปลี่ยนและเคลมสินค้า พร้อมบันทึกรายจ่าย นับเงิน ส่งมอบเงิน และรายงานตามสิทธิ์ ข้อมูลธุรกรรมและสต็อกใช้ฐานข้อมูลร่วมกันและแจ้งการเปลี่ยนแปลงผ่าน WebSocket
 - ผู้ใช้หลัก: พนักงานและผู้จัดการร้าน ลูกค้าและผู้ขายเกี่ยวข้องกับธุรกรรมแต่ไม่ใช่บัญชีผู้ใช้ภายในตาม SRS v1.1
 - หน่วยงานที่ร่วมโครงงาน: ร้าน F.T. พัฒนา เป็นแหล่งความต้องการและกลุ่มผู้ใช้เป้าหมายสำหรับ UAT
-- สถานะ ณ 6 ธันวาคม 2569: API รุ่น `2.16.12` มี source และชุดทดสอบแล้ว กำลังเตรียมทบทวน SRS/CP1; หลักฐานไม่ได้กำหนดหมายเลข Sprint ผล inspection ข้ามทีมและ UAT ยังรอเก็บจริง
+- สถานะ ณ 6 ธันวาคม 2569: API รุ่น `2.16.12` มี source และชุดทดสอบแล้ว มีชุดแผน/ออกแบบ/รายงาน V&V และผล CI ล่าสุด; หลักฐานไม่ได้กำหนดหมายเลข Sprint ผล inspection ข้ามทีมและ UAT ยังรอเก็บจริง
 - ระบบที่ deploy แล้ว: **[เปิดเว็บโปรเจค](https://ft-phatthana-rms.onrender.com/)** บน Render; หน้าเว็บตอบ HTTP 200 เมื่อ 6 ธันวาคม 2569 การเปิดหน้าเว็บได้ยังไม่ใช่ผลผ่าน UAT
-- ข้อกำหนดปัจจุบัน: **[SRS-T02-v1.1.docx](docs/srs/SRS-T02-v1.1.docx)** ฉบับ 1.1 วันที่ 6 ธันวาคม 2569
+- ข้อกำหนดปัจจุบัน: **[SRS-T02.docx](docs/srs/SRS-T02.docx)** ฉบับ 1.1 วันที่ 6 ธันวาคม 2569
 
 **ส่วนที่ต้องปรับให้ตรงกัน:** SRS v1.1 กำหนด QR ของร้านและการตรวจสลิปด้วยคน แต่โค้ดปัจจุบันยังมี Omise adapter/webhook และรายงานค่าธรรมเนียม เอกสารออกแบบและกรณีทดสอบเดิมต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ ดู [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md)
 
@@ -86,7 +86,7 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 |---|---|---|
 | สารบัญเอกสาร | [docs/README.md](docs/README.md) | ปรับล่าสุด 6 ธ.ค. 2569 |
 | D05 แบบเสนอโครงงาน SE02 | [proposal.pdf](docs/srs/proposal.pdf), [proposal.docx](docs/srs/proposal.docx) | ฉบับสมบูรณ์ล่าสุดที่เจ้าของส่งให้ 6 ธ.ค. 2569; ใช้ไฟล์ต้นฉบับโดยไม่แปลงหรือแก้เนื้อหา |
-| SRS และ RTM ปัจจุบัน | [SRS-T02-v1.1.docx](docs/srs/SRS-T02-v1.1.docx), [RTM จาก SRS](docs/vv/rtm-srs-v1.1.md) | 1.1 วันที่ 6 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
+| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM จาก SRS](docs/vv/rtm-srs-v1.1.md) | 1.1 วันที่ 6 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
 | สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
 | เอกสารออกแบบ | [docs/design/](docs/design/) | SDD 1.0 ของโค้ดเดิม; OpenAPI บางส่วน รอเทียบ SRS 1.1 |
 | V&V Profile | [00-vv-profile.md](docs/vv/00-vv-profile.md) | 1.1 วันที่ 6 ธ.ค. 2569 |
@@ -94,13 +94,14 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 | Issue tracker | [d04-issue-tracker.md](docs/vv/d04-issue-tracker.md) | D04 วิธีบันทึกข้อบกพร่อง |
 | V&V Strategy | [02-vv-strategy.md](docs/vv/02-vv-strategy.md) | 1.1 แผนตามขอบเขต SRS ปัจจุบัน |
 | CP1 ทบทวน SRS | [cp1/](docs/vv/cp1/) | โครงตามแม่แบบ; รอผลตรวจข้ามทีม |
-| CP2 แผนการทดสอบหลัก | [cp2/](docs/vv/cp2/) | ร่าง เตรียมแผนตามความเสี่ยง |
-| CP3 ออกแบบการทดสอบและ component tests | [cp3/](docs/vv/cp3/) | มีผลเก่า 26 พ.ย. 2569; รอเทียบ requirement ใหม่ |
-| CP4 ผล integration/system/UAT/NFR | [cp4/](docs/vv/cp4/) | รอหลักฐานอุปกรณ์และผู้ใช้จริง |
-| CP5 สรุป V&V | [cp5/](docs/vv/cp5/) | ร่าง รอผลเทียบ exit criteria |
-| กรณีทดสอบและ RTM เดิม | [test-cases/](docs/vv/test-cases/), [rtm.csv](docs/vv/rtm.csv) | 62 ข้อตามฐานเดิม ไม่ใช่ coverage ของ SRS 1.1 |
+| CP2 แผนการทดสอบหลัก | [cp2/](docs/vv/cp2/) | [Master Test Plan 1.0](docs/vv/cp2/master-test-plan.md) พร้อม risk/criteria/PERT |
+| CP3 ออกแบบการทดสอบและ component tests | [cp3/](docs/vv/cp3/) | [TDS](docs/vv/cp3/test-design-specification.md), [ผล CI 6 ธ.ค.](docs/vv/cp3/verification-2026-12-06.md); cases ใหม่ยัง NOT RUN |
+| CP4 ผล integration/system/UAT/NFR | [cp4/](docs/vv/cp4/) | [Execution report](docs/vv/cp4/test-execution-report.md); ผลอุปกรณ์/UAT ไม่รวมในรอบนี้ |
+| CP5 สรุป V&V | [cp5/](docs/vv/cp5/) | [Completion report](docs/vv/cp5/test-completion-report.md) เทียบ exit criteria; NO-GO ต่อการรับรองทั้งระบบ |
+| D10/D11 กรณีทดสอบปัจจุบัน | [test-cases/](docs/vv/test-cases/), [RTM](docs/vv/rtm-srs-v1.1.md) | 20 D10 subcases และ GWT/state cases ตาม SRS 1.1 |
+| ประวัติกรณีทดสอบและ RTM เดิม | [62 ข้อเดิม](docs/vv/archive/requirements-cases-legacy.md), [rtm.csv](docs/vv/rtm.csv) | เก็บเพื่อย้อนตรวจ ไม่ใช่ coverage ของ SRS 1.1 |
 | ข้อมูลทดสอบและแผน UAT | [test-data-plan.md](docs/vv/test-data-plan.md), [uat-plan.md](docs/vv/uat-plan.md) | แผน รอปรับตาม SRS 1.1 และรันทดสอบ |
-| RCA และ Showcase | [rca.md](docs/vv/rca.md), [showcase/](docs/vv/showcase/) | ร่าง ต้องเติม defect และผลจริง |
+| RCA และ Showcase | [rca.md](docs/vv/rca.md), [showcase/](docs/vv/showcase/) | RCA 3 defect ชุดส่งงานที่ตรวจพบจริง; Showcase PDF ยังเป็นร่างเดิม |
 | คู่มือและหลักฐานระบบเดิม | [OPERATIONS.md](docs/OPERATIONS.md), [UAT-PLAN.md](docs/UAT-PLAN.md), [SECURITY-VERIFICATION.md](docs/SECURITY-VERIFICATION.md), [AUTOMATIC-OMISE.md](docs/AUTOMATIC-OMISE.md) | เอกสาร implementation/ผลเก่า อ่านร่วมกับสถานะเทียบ SRS |
 | คู่มือรูปเล่ม | [thesis-handbook.pdf](docs/reference/thesis-handbook.pdf) | เอกสารอ้างอิง |
 
