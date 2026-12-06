@@ -11,9 +11,9 @@
 - หน่วยงานที่ร่วมโครงงาน: ร้าน F.T. พัฒนา เป็นแหล่งความต้องการและกลุ่มผู้ใช้เป้าหมายสำหรับ UAT
 - สถานะ ณ 6 ธันวาคม 2569: API รุ่น `2.16.12` มี source และชุดทดสอบแล้ว มีชุดแผน/ออกแบบ/รายงาน V&V และผล CI ล่าสุด; หลักฐานไม่ได้กำหนดหมายเลข Sprint ผล inspection ข้ามทีมและ UAT ยังรอเก็บจริง
 - ระบบที่ deploy แล้ว: **[เปิดเว็บโปรเจค](https://ft-phatthana-rms.onrender.com/)** บน Render; หน้าเว็บตอบ HTTP 200 เมื่อ 6 ธันวาคม 2569 การเปิดหน้าเว็บได้ยังไม่ใช่ผลผ่าน UAT
-- ข้อกำหนดปัจจุบัน: **[SRS-T02.docx](docs/srs/SRS-T02.docx)** ฉบับ 1.1 วันที่ 6 ธันวาคม 2569
+- ข้อกำหนดปัจจุบัน: **[SRS-T02.docx](docs/srs/SRS-T02.docx)** และ [PDF](docs/srs/SRS-T02.pdf) ฉบับ 1.0 วันที่ 7 ธันวาคม 2569 ตามไฟล์ล่าสุดที่เจ้าของเลือกส่ง; [บันทึก baseline](docs/vv/srs-current-baseline.md)
 
-**ส่วนที่ต้องปรับให้ตรงกัน:** SRS v1.1 กำหนด QR ของร้านและการตรวจสลิปด้วยคน แต่โค้ดปัจจุบันยังมี Omise adapter/webhook และรายงานค่าธรรมเนียม เอกสารออกแบบและกรณีทดสอบเดิมต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ ดู [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md)
+**ส่วนที่ต้องปรับให้ตรงกัน:** SRS ปัจจุบัน กำหนด QR ของร้านและการตรวจสลิปด้วยคน แต่โค้ดปัจจุบันยังมี Omise adapter/webhook และรายงานค่าธรรมเนียม เอกสารออกแบบและกรณีทดสอบเดิมต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ ดู [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md)
 
 ## 2. ทีมและหน้าที่
 
@@ -86,7 +86,7 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 |---|---|---|
 | สารบัญเอกสาร | [docs/README.md](docs/README.md) | ปรับล่าสุด 6 ธ.ค. 2569 |
 | D05 แบบเสนอโครงงาน SE02 | [proposal.pdf](docs/srs/proposal.pdf), [proposal.docx](docs/srs/proposal.docx) | ฉบับสมบูรณ์ล่าสุดที่เจ้าของส่งให้ 6 ธ.ค. 2569; ใช้ไฟล์ต้นฉบับโดยไม่แปลงหรือแก้เนื้อหา |
-| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM จาก SRS](docs/vv/rtm-srs-v1.1.md) | 1.1 วันที่ 6 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
+| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM จาก SRS](docs/vv/rtm-current.md) | 1.0 วันที่ 7 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
 | สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
 | เอกสารออกแบบ | [docs/design/](docs/design/) | SDD 1.0 ของโค้ดเดิม; OpenAPI บางส่วน รอเทียบ SRS 1.1 |
 | V&V Profile | [00-vv-profile.md](docs/vv/00-vv-profile.md) | 1.1 วันที่ 6 ธ.ค. 2569 |

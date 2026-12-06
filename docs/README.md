@@ -6,8 +6,8 @@
 
 | เอกสาร | ไฟล์ | ฉบับ/สถานะ |
 |---|---|---|
-| SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.1 วันที่ 6 ธ.ค. 2569 รอทบทวน |
-| RTM ปัจจุบัน | [rtm-srs-v1.1.md](vv/rtm-srs-v1.1.md) | ถอดจาก SRS 139 รายการ รอทบทวน/ทดสอบ |
+| SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.0 วันที่ 7 ธ.ค. 2569 ชุด first-reviewed ล่าสุดจากเจ้าของ |
+| RTM ปัจจุบัน | [rtm-current.md](vv/rtm-current.md) | ถอดจาก SRS 139 รายการ รอทบทวน/ทดสอบ |
 | การเทียบขอบเขตใหม่กับของเดิม | [srs-v1.1-alignment.md](vv/srs-v1.1-alignment.md) | QR ร้าน/ตรวจสลิปด้วยคนต่างจาก Omise ในโค้ดเดิม |
 | SDD | [SDD-T02.md](design/SDD-T02.md), [Word](design/SDD-T02.docx), [PDF](design/SDD-T02.pdf) | 1.0 อธิบายโค้ดเดิม ยังไม่ยืนยันความตรงกับ SRS 1.1 |
 | สถาปัตยกรรม/ER/API | [design/](design/) | แผนภาพและ OpenAPI บางส่วน |
@@ -23,7 +23,7 @@ D05 ใช้ [SE02 ฉบับสมบูรณ์ PDF](srs/proposal.pdf) แ
 | D03 | [ใบงานกรณีศึกษา](vv/01-case-analysis.pdf) | ต้นฉบับที่มีใน repo |
 | D04 | [Issue tracker](vv/d04-issue-tracker.md) | แนวทาง labels และ defect form |
 | D05 | [proposal.pdf](srs/proposal.pdf), [proposal.docx](srs/proposal.docx) | SE02 ฉบับสมบูรณ์จากเจ้าของ อัปเดต 6 ธ.ค. 2569 |
-| D07 | [SRS](srs/SRS-T02.docx), [RTM](vv/rtm-srs-v1.1.md) | SRS 1.1 รอทบทวน/ยืนยัน baseline |
+| D07 | [SRS](srs/SRS-T02.docx), [RTM](vv/rtm-current.md) | SRS 1.0 วันที่ 7 ธ.ค. 2569 ตามไฟล์ที่เจ้าของเลือกส่ง |
 | D06 | [V&V Strategy](vv/02-vv-strategy.md) | 1.1 แผนทดสอบตามความเสี่ยง |
 | CP1 | [Inspection SRS](vv/cp1/) | มีโครงตามแม่แบบ รอผลตรวจจากทีมคู่ |
 | D08 | [เอกสารออกแบบ](design/) | ร่าง 1.0 รอปรับ SRS 1.1 |
@@ -43,3 +43,5 @@ D05 ใช้ [SE02 ฉบับสมบูรณ์ PDF](srs/proposal.pdf) แ
 [rtm.csv](vv/rtm.csv), [กรณี REQ-TC เก็บใน archive](vv/archive/requirements-cases-legacy.md) และ self-review เดิมยังเก็บไว้เพื่อย้อนตรวจ แต่ไม่ได้ยืนยัน coverage ของ SRS 1.1 สถานะร่าง/รอทดสอบไม่ใช่การส่งผ่านหรือการอนุมัติของผู้สอน
 
 แม่แบบและรายการส่งงาน: [ENGSE601](https://se-rmutl.github.io/engse601/deliverables.html)
+
+เอกสารปัจจุบันเปลี่ยนเป็นชุด first-reviewed วันที่ 7 ธันวาคม ดู [บันทึก baseline](vv/srs-current-baseline.md) รายงานที่อ้าง SRS 1.1 วันที่ 6 ธันวาคมยังเป็นหลักฐานของรุ่นเดิม
