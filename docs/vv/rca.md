@@ -34,7 +34,7 @@
 - Classification: artifact=testware, type=packaging/interface omission, detection=static repository structure, impact=test entry not available at required location
 - 5 Whys: (1) detector เห็น README-only (2) source tests เก็บนอก folder นี้ (3) README บอกคำสั่งแต่ไม่มี executable ใน path ที่ rubric ใช้ (4) workflow เรียก runner ภายนอกจึงไม่ตรวจพบปัญหา folder (5) baseline ไม่มี submission guard; แก้ให้ CI ใช้ entry นี้โดยตรงและตรวจ syntax/ไฟล์จริง
 - Fix: `tests/integration/run.mjs` เรียก runner/suites เดิมแบบ subprocess จึงไม่ทำสำเนา test cases และส่ง exit code กลับ; workflow เปลี่ยนมาเรียก entry ใหม่
-- Retest: `--help` และ `node --check` ผ่าน; full integration retest ต้องอ้าง workflow ของ commit ที่มี runner นี้ตาม issue #2
+- Retest: `--help` และ `node --check` ผ่าน; full integration retest ของ c211e97 ผ่าน 111 กรณีใน run 47618820659; issue #2 ปิดหลังตรวจผลจริง
 - Prevention: เพิ่ม folder ใน syntax scanner และตรวจ runner ใน submission guard
 
 ## 4. RCA-03 — CP2 ไม่มี Master Test Plan ชิ้นงานจริง
@@ -51,3 +51,5 @@
 ## 5. ข้อจำกัดและข้อสรุป
 
 สิ่งที่ตรวจยืนยันแล้วคือการไม่มีชิ้นงาน/ชื่อ path และการแก้ packaging รายงานไม่อ้างว่า defect ธุรกรรมเงิน/stock ทั้งหมดถูกค้นพบหรือปิดแล้ว การปิด issue เอกสารไม่เท่ากับยอมรับระบบตาม SRS; [Completion Report](cp5/test-completion-report.md) จึงยังเสนอ NO-GO ต่อการรับรอง SRS 1.1 ทั้งระบบ
+
+สถานะหลัง retest c211e97: issue #1–3 ปิด completed จากผลแก้ที่ตรวจได้; backend และ Flutter ใน run 47618820659 จบ success การปิดงานนี้ไม่รวม peer CP1/UAT หรือการยอมรับ SRS ทั้งระบบ

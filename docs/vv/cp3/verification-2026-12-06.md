@@ -33,3 +33,9 @@ Codex อ่าน job logs และ LCOV artifacts เพื่อสรุป
 ผลนี้ยืนยันเฉพาะ assertions ของ implementation เดิม ใช้ temporary PostgreSQL/ข้อมูลสังเคราะห์/จำลอง gateway ไม่เชื่อม Omise Live ผล NFR-17/18 และหลักฐานทั่วไป NFR-21 สนับสนุน security verification บางส่วน แต่ยังไม่ยืนยันสิทธิ์/ไฟล์ทุกแบบหรือ flow ตรวจสลิปด้วยคนตาม SRS 1.1
 
 [กรณี D10 ใหม่](../test-cases/requirements-cases.md) และ [D11](../test-cases/acceptance-state-cases.md) มีสถานะ NOT RUN ส่วนผล peer CP1/UAT ข้ามในรอบนี้ตามคำขอเจ้าของ การสรุป release อยู่ใน [completion report](../cp5/test-completion-report.md)
+
+## 5. Retest หลังเพิ่ม submission guard และ integration entry
+
+Commit `c211e97230f059ac3a941ae83e3d2fdb99a7fc37` ใช้ [run 47618820659](https://github.com/pakinkantawong/ft-phatthana-rms/actions/runs/47618820659) backend job `145985010691` ผ่าน syntax 39 modules, submission structure 11 artifacts, unit 19 และ integration/API 111 กรณี (0 fail) โดย CI เรียก `node tests/integration/run.mjs --coverage` จริง จึงยืนยัน runner ใหม่ได้ ไม่ใช้ผล baseline เก่าแทนการ retest entry นี้
+
+Flutter job `145985010446` ใน run เดียวกันผ่าน analyze และ 274 tests; workflow ทั้งชุดจบ success จึงมีผล retest ของ c211e97 ทั้ง backend และ Flutter แล้ว
