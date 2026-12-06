@@ -1,37 +1,44 @@
-# เอกสารโครงงาน F.T. พัฒนา
+# เอกสารโครงงาน F.T. พัฒนา Cloud RMS
 
-โครงสร้างตามภาพอ้างอิง จัดทำวันที่ 26 พฤศจิกายน 2026 จากโค้ดรุ่น 2.16.12 และเอกสารใน repository
-รหัส Dxx/CPx/SHOW ใช้เป็นป้ายส่งงานตามภาพ ไม่ใช่หลักฐานว่าอาจารย์ตรวจผ่านแล้ว
-ทีม `T02` ยืนยันโดยผู้ใช้แล้ว เอกสารที่สร้างใหม่เป็น **ร่างเพื่อทบทวน** ไม่ใช่เอกสารอนุมัติ
+ทีม T02 อัปเดต 6 ธันวาคม 2569 ตามแม่แบบ ENGSE601 ตารางสมาชิกและหน้าที่หลักอยู่ที่ [README หัวข้อ 2](../README.md#2-ทีมและหน้าที่) เว็บโปรเจค: [ft-phatthana-rms.onrender.com](https://ft-phatthana-rms.onrender.com/)
 
-ปรับตามแม่แบบ ENGSE601 วันที่ 1 ธันวาคม 2569: [ขอบเขตชุดส่งงานและข้อจำกัด](vv/submission-baselines.md)
-SRS/SDD ฉบับ 1.0 ใช้ tags `srs-v1.0` และ `sdd-v1.0` สำหรับ baseline ก่อนการทบทวน
-CP1 มี [self-review](vv/cp1/self-review.md) และ [revision log](vv/cp1/revision-log.md)
-การตรวจไขว้ทีมในคาบและ UAT ยังต้องเก็บหลักฐานจริงตามแผน
+## 1. เอกสารข้อกำหนดและการออกแบบ
 
-| ตำแหน่ง | งาน | สถานะ |
+| เอกสาร | ไฟล์ | ฉบับ/สถานะ |
 |---|---|---|
-| `../.github/workflows/quality.yml` | D09 D15 | syntax/analyzer และ tests ทุก PR/push main |
-| `srs/` | D05 D07 CP1 | proposal ต้นฉบับ 57 หน้า และร่าง SRS |
-| `design/` | D08 | ร่าง SDD, OpenAPI บางส่วน และแผนภาพ |
-| `vv/00-vv-profile.md` | D02 | สมาชิกตาม proposal และบทบาท V&V ที่เสนอ |
-| `vv/01-case-analysis.pdf` | D03 | ใบงาน CrowdStrike ต้นฉบับ 3 หน้าที่ผู้ใช้แนบ |
-| `vv/d04-issue-tracker.md` | D04 | Issues, labels และลิงก์ใบงานที่ผู้ใช้เรียก D04 |
-| `vv/02-vv-strategy.md` | D06 | กลยุทธ์ตามความเสี่ยง |
-| `vv/cp1/` ถึง `vv/cp5/` | CP1–CP5 | checklist และผู้รับผิดชอบที่เสนอ รอสมาชิกยืนยัน |
-| `vv/test-cases/`, `vv/rtm.csv` | D10 D11 | 10 mappings ไปยัง tests เดิม และ 62 กรณีระดับข้อกำหนดพร้อม RTM รอทบทวน/รัน |
-| `vv/test-data-plan.md` | D12 | ข้อมูลจำลองและการแยก environment |
-| `../tests/integration/` | D13 | จุดเรียก API และ integration tests เดิม |
-| `vv/uat-plan.md` | D14 | ลิงก์แผน UAT เดิมและแบบบันทึก |
-| `vv/rca.md` | D16 | แบบวิเคราะห์ 3 รายการ รอ defect จริง |
-| `vv/showcase/slides.pdf` | SHOW | สไลด์ร่างจากหลักฐานใน repo |
+| SRS | [SRS-T02-v1.1.docx](srs/SRS-T02-v1.1.docx) | 1.1 วันที่ 6 ธ.ค. 2569 รอทบทวน |
+| RTM ปัจจุบัน | [rtm-srs-v1.1.md](vv/rtm-srs-v1.1.md) | ถอดจาก SRS 139 รายการ รอทบทวน/ทดสอบ |
+| การเทียบขอบเขตใหม่กับของเดิม | [srs-v1.1-alignment.md](vv/srs-v1.1-alignment.md) | QR ร้าน/ตรวจสลิปด้วยคนต่างจาก Omise ในโค้ดเดิม |
+| SDD | [SDD-T02.md](design/SDD-T02.md), [Word](design/SDD-T02.docx), [PDF](design/SDD-T02.pdf) | 1.0 อธิบายโค้ดเดิม ยังไม่ยืนยันความตรงกับ SRS 1.1 |
+| สถาปัตยกรรม/ER/API | [design/](design/) | แผนภาพและ OpenAPI บางส่วน |
+| คู่มือรูปเล่ม | [reference/](reference/) | เอกสารอ้างอิง |
 
-คู่มือโครงสร้างรูปเล่มและ mapping: `reference/README.md` และ `reference/thesis-handbook.pdf`
+ไม่มีไฟล์ proposal แยกใน branch ปัจจุบันหลังเจ้าของเปลี่ยนชุด SRS; ต้นทางปัจจุบันคือ Word ข้างต้น ประวัติชุดเดิมดูจาก [บันทึกการเทียบขอบเขต](vv/srs-v1.1-alignment.md)
 
-แหล่งข้อกำหนดหลัก: `srs/proposal.pdf` ฉบับสมบูรณ์ที่ผู้ใช้ระบุวันที่ 26 พฤศจิกายน 2026
-แหล่งข้อมูลการติดตั้งและประวัติ: `../README.md`, `REQUIREMENTS-ADDENDUM.md`,
-`UAT-PLAN.md`, `SECURITY-VERIFICATION.md`, `AUTOMATIC-OMISE.md` และ source API/Flutter
-ผลตรวจเก่าในเอกสารเหล่านี้เป็นประวัติ ต้องใช้ log รอบใหม่เมื่อต้องการอ้างผลปัจจุบัน
+## 2. ชุดงาน V&V ตามรายวิชา
 
-การส่งงานจริงของทีม T02: ยืนยันผู้รับผิดชอบ V&V ส่วนย่อย ทบทวน SRS/SDD
-ทบทวนและรันกรณีระดับข้อกำหนดที่เชื่อมใน RTM เก็บผล CI และทำ UAT/RCA จากข้อมูลจริงก่อนเปลี่ยนสถานะเป็นส่งตรวจ
+| งาน | ชิ้นงาน | สถานะ |
+|---|---|---|
+| D02 | [V&V Profile](vv/00-vv-profile.md) | 1.1 ปรับตาม SRS ปัจจุบัน |
+| D03 | [ใบงานกรณีศึกษา](vv/01-case-analysis.pdf) | ต้นฉบับที่มีใน repo |
+| D04 | [Issue tracker](vv/d04-issue-tracker.md) | แนวทาง labels และ defect form |
+| D05/D07 | [SRS](srs/), [RTM](vv/rtm-srs-v1.1.md) | รอทบทวน/ยืนยัน baseline |
+| D06 | [V&V Strategy](vv/02-vv-strategy.md) | 1.1 แผนทดสอบตามความเสี่ยง |
+| CP1 | [Inspection SRS](vv/cp1/) | มีโครงตามแม่แบบ รอผลตรวจจากทีมคู่ |
+| D08 | [เอกสารออกแบบ](design/) | ร่าง 1.0 รอปรับ SRS 1.1 |
+| D09/D15 | [Quality workflow](../.github/workflows/quality.yml) | มี syntax/analyzer และ tests; ยังต้องเก็บ PR review จริงสำหรับ D09 |
+| CP2 | [แผนการทดสอบหลัก](vv/cp2/) | รอจัดทำแผนเต็ม risk register/entry/exit/ประมาณการ |
+| D10/D11/CP3 | [กรณีทดสอบ](vv/test-cases/), [CP3](vv/cp3/) | กรณี 62 ข้อ/ผล automated เดิม ต้อง map รหัสใหม่ |
+| D12 | [แผนข้อมูลทดสอบ](vv/test-data-plan.md) | ข้อมูลสังเคราะห์ รอเทียบกรณีใหม่ |
+| D13 | [Integration tests](../tests/integration/) | จุดเรียกชุดทดสอบเดิม |
+| D14/CP4 | [แผน UAT](vv/uat-plan.md), [CP4](vv/cp4/) | รอทดสอบ integration/system/UAT/NFR ตาม SRS 1.1 |
+| D16/CP5 | [RCA](vv/rca.md), [CP5](vv/cp5/) | รอข้อบกพร่องและผลจริงเพื่อสรุป go/no-go |
+| SHOW | [Showcase](vv/showcase/) | ร่าง ต้องเติมผล/หลักฐานก่อนนำเสนอ |
+
+## 3. คู่มือและประวัติระบบ
+
+[OPERATIONS.md](OPERATIONS.md), [UAT-PLAN.md](UAT-PLAN.md), [SECURITY-VERIFICATION.md](SECURITY-VERIFICATION.md), [AUTOMATIC-OMISE.md](AUTOMATIC-OMISE.md) และ [REQUIREMENTS-ADDENDUM.md](REQUIREMENTS-ADDENDUM.md) อธิบาย implementation หรือผลเก่า ต้องอ่านร่วมกับสถานะเทียบ SRS ปัจจุบัน
+
+[rtm.csv](vv/rtm.csv), กรณี REQ-TC และ self-review เดิมยังเก็บไว้เพื่อย้อนตรวจ แต่ไม่ได้ยืนยัน coverage ของ SRS 1.1 สถานะร่าง/รอทดสอบไม่ใช่การส่งผ่านหรือการอนุมัติของผู้สอน
+
+แม่แบบและรายการส่งงาน: [ENGSE601](https://se-rmutl.github.io/engse601/deliverables.html)

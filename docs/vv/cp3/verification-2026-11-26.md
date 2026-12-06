@@ -1,5 +1,8 @@
 # ผลตรวจในเครื่องวันที่ 26 พฤศจิกายน 2026
 
+> ผลประวัติของโค้ด/ฐานเดิม ไม่ใช่ผลทดสอบตาม SRS 1.1 วันที่ 6 ธ.ค. ดู [สถานะเทียบขอบเขต](../srs-v1.1-alignment.md)
+
+
 ตรวจที่ `D:/F.T..phatthana/deploy-source` บน Windows ใน repo ft-phatthana-rms ฐาน `f64680b`
 source Flutter/tests มาจาก source checkout ฐาน `9c2b2de`
 พร้อมการเพิ่มเอกสาร workflow และ test runner ใน commit ที่มีรายงานฉบับนี้

@@ -9,8 +9,9 @@
 | สินค้า | SKU จำลอง stock 0/1/หลายชิ้น แยก box/shelf | boundary, ย้าย, ขายพร้อมกัน |
 | เงิน | เงินพอดี ขาด เกิน และคำขอ key ซ้ำ | ทอนเงิน atomicity และ idempotency |
 | เวลา | ก่อน/ตรง/หลัง 17:00 Bangkok, idle 30 นาที, อายุ 8 ชม. | รอบวันและ session |
-| หลักฐาน | JPEG PNG PDF สังเคราะห์ รวม spoofed และเกิน 5 MB | MIME, ขนาด, สิทธิ์ |
-| Gateway | HTTP stub, pending/success/failure/timeout/replay | ห้ามยืนยันเงินก่อน provider ยืนยัน |
+| หลักฐาน | ไฟล์สังเคราะห์ชนิด/ขนาดตาม SRS 1.1 รวมไฟล์ปลอม เกินขนาด สลิปซ้ำ และเปลี่ยน/ยกเลิกหลักฐาน | ตรวจตาม NFR-21, DR-01 และ FR-08 |
+| QR/สลิปปัจจุบัน | QR และบัญชีผู้รับจำลอง สลิปยอดตรง/ผิด/ซ้ำ สถานะรอหลักฐาน/รอตรวจ/ยืนยัน/ไม่ผ่าน | ตรวจยอดด้วยคนตามสิทธิ์ ยืนยันซ้ำไม่สร้างธุรกรรมซ้ำ |
+| Gateway ฐานเดิม | HTTP stub, pending/success/failure/timeout/replay | ใช้ regression implementation เดิม แยกจาก acceptance SRS 1.1 |
 
 Node API suites สร้าง cluster ชั่วคราวด้วย embedded-postgres ใช้ loopback และสุ่ม port
 Flutter ใช้ fakes ใน app/test/helpers ไม่เชื่อมฐานจริง

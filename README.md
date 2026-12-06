@@ -1,51 +1,116 @@
 # F.T. พัฒนา Cloud RMS
 
-ระบบเว็บบริหารการขายและสินค้าคงคลังร้าน F.T. พัฒนา ประกอบด้วย Node.js/Express,
-PostgreSQL และ Flutter Web รุ่น API 2.16.12 โดยใช้ข้อเสนอโครงงาน SE02 ฉบับสมบูรณ์เป็นฐานข้อกำหนด
+เว็บแอปพลิเคชันช่วยพนักงานและผู้จัดการร้าน F.T. พัฒนา จัดการการขาย สินค้าคงคลัง และการเงินร่วมกันบนคลาวด์
 
-| ตำแหน่ง | เนื้อหา |
-|---|---|
-| `*.mjs`, `scripts/`, `migrations/`, `views/` | source API และเครื่องมือฐานข้อมูล |
-| `app/` | source Flutter Web และ unit/widget tests |
-| `web/` | Flutter Web ที่ build ไว้สำหรับ Docker ปัจจุบัน |
-| `test/` | Node unit/API/integration tests |
-| `tests/` | จุดเรียกชุดทดสอบตามหมวดงาน V&V |
-| `docs/` | SRS, SDD, RTM และงาน V&V ตาม D02–D16, CP1–CP5, SHOW |
-| `.github/workflows/quality.yml` | syntax/analyzer และ tests ทุก PR/push main |
+## 1. ภาพรวมโครงงาน
 
-เริ่มอ่านเอกสารที่ [docs/README.md](docs/README.md)
-ต้นฉบับข้อเสนออยู่ที่ [proposal.docx](docs/srs/proposal.docx) และ [proposal.pdf](docs/srs/proposal.pdf)
-คู่มือรูปเล่มอยู่ที่ [thesis-handbook.pdf](docs/reference/thesis-handbook.pdf)
-คำแนะนำในเอกสารเป็นข้อกำหนดโครงงานและแนวทางจัดรูปเล่ม ไม่ใช่คำสั่งให้เปลี่ยนบัญชีหรือข้อมูลร้าน
-SRS/SDD และหลักฐานส่งงานใหม่ยังเป็นร่าง ทีม T02 ต้องยืนยันผู้ทบทวนและผลภาคสนามก่อนส่งจริง
+- รหัสทีม ENGSE601: **T02** โครงงาน ENGSE212 ภาคการศึกษาที่ 2/2569
+- ชื่อโครงงาน: การพัฒนาเว็บแอปพลิเคชันสำหรับบริหารการขายและสินค้าคงคลังบนคลาวด์แบบเรียลไทม์สำหรับร้าน F.T. พัฒนา
+- ระบบทำอะไร: จัดการสินค้าแยกกล่องและเชลฟ์ ขายและออกใบเสร็จ รับเข้า ย้าย ตรวจนับ เปลี่ยนและเคลมสินค้า พร้อมบันทึกรายจ่าย นับเงิน ส่งมอบเงิน และรายงานตามสิทธิ์ ข้อมูลธุรกรรมและสต็อกใช้ฐานข้อมูลร่วมกันและแจ้งการเปลี่ยนแปลงผ่าน WebSocket
+- ผู้ใช้หลัก: พนักงานและผู้จัดการร้าน ลูกค้าและผู้ขายเกี่ยวข้องกับธุรกรรมแต่ไม่ใช่บัญชีผู้ใช้ภายในตาม SRS v1.1
+- หน่วยงานที่ร่วมโครงงาน: ร้าน F.T. พัฒนา เป็นแหล่งความต้องการและกลุ่มผู้ใช้เป้าหมายสำหรับ UAT
+- สถานะ ณ 6 ธันวาคม 2569: API รุ่น `2.16.12` มี source และชุดทดสอบแล้ว กำลังเตรียมทบทวน SRS/CP1; หลักฐานไม่ได้กำหนดหมายเลข Sprint ผล inspection ข้ามทีมและ UAT ยังรอเก็บจริง
+- ระบบที่ deploy แล้ว: **[เปิดเว็บโปรเจค](https://ft-phatthana-rms.onrender.com/)** บน Render; หน้าเว็บตอบ HTTP 200 เมื่อ 6 ธันวาคม 2569 การเปิดหน้าเว็บได้ยังไม่ใช่ผลผ่าน UAT
+- ข้อกำหนดปัจจุบัน: **[SRS-T02-v1.1.docx](docs/srs/SRS-T02-v1.1.docx)** ฉบับ 1.1 วันที่ 6 ธันวาคม 2569
 
-## ตรวจสอบในเครื่อง
+**ส่วนที่ต้องปรับให้ตรงกัน:** SRS v1.1 กำหนด QR ของร้านและการตรวจสลิปด้วยคน แต่โค้ดปัจจุบันยังมี Omise adapter/webhook และรายงานค่าธรรมเนียม เอกสารออกแบบและกรณีทดสอบเดิมต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ ดู [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md)
 
-ใช้ Node.js 24 และ Flutter 3.47.7 ตามชุดที่ตรวจในเครื่อง
+## 2. ทีมและหน้าที่
+
+ตารางนี้เป็นตารางอ้างอิงหน้าที่หลักสำหรับเอกสาร V&V และจุดตรวจต่าง ๆ การทบทวน/ลงนามต้องบันทึกผู้ทำและผลจริงในแต่ละจุดตรวจ
+
+| สมาชิก | GitHub | บทบาทในโครงงาน | ฟีเจอร์หรือโมดูลที่รับผิดชอบ | งาน V&V ที่รับผิดชอบ |
+|---|---|---|---|---|
+| นายภาคิน กันทะวงค์ | [@pakinkantawong](https://github.com/pakinkantawong) | Backend และฐานข้อมูล | Node.js/Express, PostgreSQL, สิทธิ์, ธุรกรรมขาย/สต็อก/การเงิน และ deploy | Unit/API/integration tests, CI, RTM และตรวจ SRS–SDD–API |
+| นายธวัชชัย สุหงษา | [@Thawatchai67](https://github.com/Thawatchai67) | ความต้องการและ Frontend/UX | Flutter Web, หน้าจองานร้าน และคู่มือ | กรณีทดสอบจากผู้ใช้, system test, ประสาน UAT/SUS และบันทึก inspection |
+
+- อาจารย์ที่ปรึกษาโครงงาน: **อาจารย์นุรักษ์ ไชยศรี** ตาม SRS v1.1
+
+## 3. เทคโนโลยีและการรันระบบ
+
+- ภาษา/เฟรมเวิร์ก: JavaScript ES modules, Node.js 24, Express 5 และ Dart/Flutter Web
+- ฐานข้อมูล/การสื่อสาร: PostgreSQL, HTTPS API และ WebSocket
+- บริการภายนอกใน implementation เดิม: Render (Docker), Neon PostgreSQL และ Omise; ขอบเขต QR/สลิปปัจจุบันให้ยึด SRS v1.1
+- สิ่งที่ต้องติดตั้ง: Git, Node.js 24/npm, PostgreSQL สำหรับฐานทดสอบของตนเอง และ Flutter 3.47.7 เมื่อต้องแก้หรือทดสอบ frontend (เวอร์ชันตาม CI)
+
+ติดตั้งบนเครื่องตัวเอง:
 
 ```sh
+git clone https://github.com/pakinkantawong/ft-phatthana-rms.git
+cd ft-phatthana-rms
 npm ci
+```
+
+สร้างฐาน PostgreSQL ทดสอบชื่อ `ft_rms_dev` และไฟล์ `.env` ที่ root ตั้งค่าให้ตรงกับฐานของตนเอง:
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/ft_rms_dev
+REQUIRE_CLOUD=false
+JWT_SECRET=REPLACE_WITH_A_RANDOM_SECRET_OF_AT_LEAST_32_CHARACTERS
+HOST=127.0.0.1
+PORT=3200
+PLAIN_HTTP=true
+WEB_DIR=./web
+SEED_DEMO=true
+SEED_PASSWORD=
+```
+
+กรอก `SEED_PASSWORD` เป็นรหัส 6 หลักที่ไม่เรียงหรือซ้ำทั้งหมด เพื่อสร้างบัญชีเริ่มต้น `01` (manager) และ `02` (staff) ในฐานทดสอบใหม่ หลังสร้างบัญชีแล้วนำค่านี้ออกจาก `.env`
+
+```sh
+npm run migrate
+npm start
+```
+
+เปิด [http://127.0.0.1:3200](http://127.0.0.1:3200) เว็บใช้ build ใน `web/` ส่วน source อยู่ใน `app/` ตัวแปรคลาวด์ดู [.env.cloud.example](.env.cloud.example) และขั้นตอนสำรองข้อมูลดู [คู่มือปฏิบัติการ](docs/OPERATIONS.md)
+
+รันชุดทดสอบ:
+
+```sh
 npm run check
-node tests/run.mjs unit --coverage
-node tests/run.mjs integration --coverage
+npm run test:unit
+npm run test:integration
 cd app
 flutter pub get
 flutter analyze
 flutter test --coverage
 ```
 
-API tests สร้าง PostgreSQL ชั่วคราวของตนเอง ใช้สินค้าและการชำระเงินจำลอง
-ชุดทดสอบ 3,117 สินค้าใช้ข้อมูลสังเคราะห์ ไม่ต้องนำเข้าข้อมูลร้าน
-รายงาน coverage อยู่ใน `docs/vv/cp3/` และ CI artifacts; ไม่ถือเป็นผล UAT บนอุปกรณ์จริง
+API/integration tests ใช้ PostgreSQL ชั่วคราวและข้อมูลสังเคราะห์ ผล UAT บนอุปกรณ์จริงต้องเก็บแยกจาก automated tests รายงาน coverage อยู่ใน CI artifacts และ `docs/vv/cp3/`
 
-## ใช้และปรับรุ่นระบบ
+โครงสร้าง source: `*.mjs` คือ API, `migrations/` และ `views/` คือฐานข้อมูล, `app/` คือ Flutter, `web/` คือเว็บ build, `test/` คือ Node tests และ `tests/` คือจุดเรียกชุดทดสอบ V&V เมื่อแก้ Flutter ต้อง build และอัปเดต `web/` จาก `app/build/web/` พร้อมตรวจรุ่น API/client ก่อน deploy
 
-Docker ยังคงรัน API จากราก repository และเสิร์ฟเว็บจาก `web/`
-การเพิ่มเอกสารและ tests ไม่เปลี่ยน Docker image เพราะ `.dockerignore` ใช้ allowlist
-คำสั่ง `npm start` ต้องมี environment สำหรับฐานข้อมูลและ secret ตาม `.env.cloud.example`
-ห้าม commit `.env`, credentials, database dumps, signing keys หรือข้อมูลส่วนบุคคลจริง
+## 4. เอกสารของโครงงาน
 
-เมื่อแก้ Flutter ให้ build ใน `app/` แล้วตรวจรุ่น API/client ให้ตรงกันก่อนนำผลจาก `app/build/web/`
-ไปแทน `web/` การ push เข้า main อาจกระตุ้น Render ตามการตั้งค่าบริการที่มีอยู่
-การเปลี่ยนฐานข้อมูลต้องสำรองและซ้อมกู้คืนก่อน ตาม [คู่มือสำรอง](docs/OPERATIONS.md)
-Omise Live และ UAT ต้องตรวจสถานะกับเจ้าของระบบก่อนใช้งานจริง
+| เอกสาร | ไฟล์ใน repo | ฉบับหรือสถานะ |
+|---|---|---|
+| สารบัญเอกสาร | [docs/README.md](docs/README.md) | ปรับล่าสุด 6 ธ.ค. 2569 |
+| แบบเสนอโครงงาน SE02 | ไม่มีไฟล์ proposal แยกใน branch ปัจจุบัน; ชุดก่อนเปลี่ยน SRS อยู่ในประวัติ Git | ใช้ SRS v1.1 เป็นเอกสารข้อกำหนดปัจจุบัน |
+| SRS และ RTM ปัจจุบัน | [SRS-T02-v1.1.docx](docs/srs/SRS-T02-v1.1.docx), [RTM จาก SRS](docs/vv/rtm-srs-v1.1.md) | 1.1 วันที่ 6 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
+| สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
+| เอกสารออกแบบ | [docs/design/](docs/design/) | SDD 1.0 ของโค้ดเดิม; OpenAPI บางส่วน รอเทียบ SRS 1.1 |
+| V&V Profile | [00-vv-profile.md](docs/vv/00-vv-profile.md) | 1.1 วันที่ 6 ธ.ค. 2569 |
+| ใบงานกรณีศึกษา | [01-case-analysis.pdf](docs/vv/01-case-analysis.pdf) | D03 ใบงานที่มีอยู่ใน repo |
+| Issue tracker | [d04-issue-tracker.md](docs/vv/d04-issue-tracker.md) | D04 วิธีบันทึกข้อบกพร่อง |
+| V&V Strategy | [02-vv-strategy.md](docs/vv/02-vv-strategy.md) | 1.1 แผนตามขอบเขต SRS ปัจจุบัน |
+| CP1 ทบทวน SRS | [cp1/](docs/vv/cp1/) | โครงตามแม่แบบ; รอผลตรวจข้ามทีม |
+| CP2 แผนการทดสอบหลัก | [cp2/](docs/vv/cp2/) | ร่าง เตรียมแผนตามความเสี่ยง |
+| CP3 ออกแบบการทดสอบและ component tests | [cp3/](docs/vv/cp3/) | มีผลเก่า 26 พ.ย. 2569; รอเทียบ requirement ใหม่ |
+| CP4 ผล integration/system/UAT/NFR | [cp4/](docs/vv/cp4/) | รอหลักฐานอุปกรณ์และผู้ใช้จริง |
+| CP5 สรุป V&V | [cp5/](docs/vv/cp5/) | ร่าง รอผลเทียบ exit criteria |
+| กรณีทดสอบและ RTM เดิม | [test-cases/](docs/vv/test-cases/), [rtm.csv](docs/vv/rtm.csv) | 62 ข้อตามฐานเดิม ไม่ใช่ coverage ของ SRS 1.1 |
+| ข้อมูลทดสอบและแผน UAT | [test-data-plan.md](docs/vv/test-data-plan.md), [uat-plan.md](docs/vv/uat-plan.md) | แผน รอปรับตาม SRS 1.1 และรันทดสอบ |
+| RCA และ Showcase | [rca.md](docs/vv/rca.md), [showcase/](docs/vv/showcase/) | ร่าง ต้องเติม defect และผลจริง |
+| คู่มือและหลักฐานระบบเดิม | [OPERATIONS.md](docs/OPERATIONS.md), [UAT-PLAN.md](docs/UAT-PLAN.md), [SECURITY-VERIFICATION.md](docs/SECURITY-VERIFICATION.md), [AUTOMATIC-OMISE.md](docs/AUTOMATIC-OMISE.md) | เอกสาร implementation/ผลเก่า อ่านร่วมกับสถานะเทียบ SRS |
+| คู่มือรูปเล่ม | [thesis-handbook.pdf](docs/reference/thesis-handbook.pdf) | เอกสารอ้างอิง |
+
+## 5. การทำงานร่วมกันและการแจ้งข้อบกพร่อง
+
+- branch หลัก: `main` การปรับเอกสารครั้งนี้ push ตรงตามคำขอเจ้าของ repo; แนวทางงานถัดไปคือแยก branch และเปิด pull request ให้เพื่อนรีวิวอย่างน้อย 1 คนก่อน merge ยังไม่อ้างว่าตั้ง branch protection แล้ว
+- CI: [Quality and V&V](.github/workflows/quality.yml) รันทุก pull request และ push เข้า `main` ตรวจ syntax, Node unit/integration พร้อม coverage และ Flutter analyze/tests
+- งานที่ CI ไม่ผ่านต้องแก้ก่อนรวมโค้ด หาก test ไม่นิ่งให้เปิด issue พร้อมหลักฐาน
+- แจ้งข้อบกพร่องที่ [GitHub Issues](https://github.com/pakinkantawong/ft-phatthana-rms/issues/new/choose) โดยใช้ [แบบบันทึก defect](.github/ISSUE_TEMPLATE/defect.yml) ระบุ requirement, commit, ขั้นตอนทำซ้ำ, ผลคาดหวัง/ผลจริง และหลักฐาน ติดป้าย `type:defect` กับ `severity:critical`, `severity:major` หรือ `severity:minor` ตามผลกระทบ
+- รุ่นเอกสารใช้ Git tag เช่น `srs-v1.0`, `srs-v1.1` และ `sdd-v1.0` โดยตรวจเนื้อหาที่ tag อ้างถึงก่อนใช้เป็น baseline ชื่อไฟล์ 1.1 เพียงอย่างเดียวไม่ยืนยันว่าผ่านกิจกรรม CP1
+- เก็บค่าลับใน environment หรือ `.env` ที่ไม่ commit และใช้ข้อมูลทดสอบสังเคราะห์ใน repo/CI
+
+รูปแบบอ้างอิง [แม่แบบ README ENGSE601](https://se-rmutl.github.io/engse601/handouts/readme-template.md) และ [ข้อกำหนด REPO](https://se-rmutl.github.io/engse601/deliverables.html#item-REPO) ตรวจวันที่ 6 ธันวาคม 2569
