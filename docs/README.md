@@ -13,7 +13,7 @@
 | สถาปัตยกรรม/ER/API | [design/](design/) | แผนภาพและ OpenAPI บางส่วน |
 | คู่มือรูปเล่ม | [reference/](reference/) | เอกสารอ้างอิง |
 
-ไม่มีไฟล์ proposal แยกใน branch ปัจจุบันหลังเจ้าของเปลี่ยนชุด SRS; ต้นทางปัจจุบันคือ Word ข้างต้น ประวัติชุดเดิมดูจาก [บันทึกการเทียบขอบเขต](vv/srs-v1.1-alignment.md)
+D05 ใช้ [SE02 ฉบับสมบูรณ์ PDF](srs/proposal.pdf) และ [ต้นฉบับ Word](srs/proposal.docx) ที่เจ้าของส่งให้วันที่ 6 ธันวาคม 2569 ส่วน SRS 1.1 เป็นชุด D07 แยกต่างหาก ประวัติชุดเดิมดู [บันทึกการเทียบขอบเขต](vv/srs-v1.1-alignment.md)
 
 ## 2. ชุดงาน V&V ตามรายวิชา
 
@@ -22,7 +22,8 @@
 | D02 | [V&V Profile](vv/00-vv-profile.md) | 1.1 ปรับตาม SRS ปัจจุบัน |
 | D03 | [ใบงานกรณีศึกษา](vv/01-case-analysis.pdf) | ต้นฉบับที่มีใน repo |
 | D04 | [Issue tracker](vv/d04-issue-tracker.md) | แนวทาง labels และ defect form |
-| D05/D07 | [SRS](srs/), [RTM](vv/rtm-srs-v1.1.md) | รอทบทวน/ยืนยัน baseline |
+| D05 | [proposal.pdf](srs/proposal.pdf), [proposal.docx](srs/proposal.docx) | SE02 ฉบับสมบูรณ์จากเจ้าของ อัปเดต 6 ธ.ค. 2569 |
+| D07 | [SRS](srs/SRS-T02-v1.1.docx), [RTM](vv/rtm-srs-v1.1.md) | SRS 1.1 รอทบทวน/ยืนยัน baseline |
 | D06 | [V&V Strategy](vv/02-vv-strategy.md) | 1.1 แผนทดสอบตามความเสี่ยง |
 | CP1 | [Inspection SRS](vv/cp1/) | มีโครงตามแม่แบบ รอผลตรวจจากทีมคู่ |
 | D08 | [เอกสารออกแบบ](design/) | ร่าง 1.0 รอปรับ SRS 1.1 |

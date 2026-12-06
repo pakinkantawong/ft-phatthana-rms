@@ -29,7 +29,8 @@
 - จำนวนความต้องการ: FR 99 ข้อ, NFR 25 ข้อ และ DR/UI/SI 15 ข้อ รวม RTM 139 รายการ
 - RTM ปัจจุบัน: ตารางใน SRS และ [ฉบับ Markdown](rtm-srs-v1.1.md); CSV เดิม 62 แถวต้องทำ mapping ใหม่ ไม่ใช่ผล coverage ปัจจุบัน
 - สถาปัตยกรรม/ER/API: [docs/design/](../design/) เป็นชุด 1.0 อธิบายโค้ดเดิม OpenAPI มี health/login รอขยายและเทียบ SRS 1.1
-- คู่มือรูปเล่ม: [thesis-handbook.pdf](../reference/thesis-handbook.pdf); ไม่มี proposal แยกใน branch ปัจจุบัน
+- แบบเสนอโครงงาน D05: [proposal.pdf](../srs/proposal.pdf), [proposal.docx](../srs/proposal.docx) ใช้ SE02 ฉบับสมบูรณ์จากเจ้าของ อัปเดต 6 ธันวาคม 2569
+- คู่มือรูปเล่ม: [thesis-handbook.pdf](../reference/thesis-handbook.pdf)
 - ความต่างกับ implementation และหลักฐานเดิม: [srs-v1.1-alignment.md](srs-v1.1-alignment.md)
 
 ## 4. สถานะตอนนี้

@@ -85,7 +85,7 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 | เอกสาร | ไฟล์ใน repo | ฉบับหรือสถานะ |
 |---|---|---|
 | สารบัญเอกสาร | [docs/README.md](docs/README.md) | ปรับล่าสุด 6 ธ.ค. 2569 |
-| แบบเสนอโครงงาน SE02 | ไม่มีไฟล์ proposal แยกใน branch ปัจจุบัน; ชุดก่อนเปลี่ยน SRS อยู่ในประวัติ Git | ใช้ SRS v1.1 เป็นเอกสารข้อกำหนดปัจจุบัน |
+| D05 แบบเสนอโครงงาน SE02 | [proposal.pdf](docs/srs/proposal.pdf), [proposal.docx](docs/srs/proposal.docx) | ฉบับสมบูรณ์ล่าสุดที่เจ้าของส่งให้ 6 ธ.ค. 2569; ใช้ไฟล์ต้นฉบับโดยไม่แปลงหรือแก้เนื้อหา |
 | SRS และ RTM ปัจจุบัน | [SRS-T02-v1.1.docx](docs/srs/SRS-T02-v1.1.docx), [RTM จาก SRS](docs/vv/rtm-srs-v1.1.md) | 1.1 วันที่ 6 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
 | สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
 | เอกสารออกแบบ | [docs/design/](docs/design/) | SDD 1.0 ของโค้ดเดิม; OpenAPI บางส่วน รอเทียบ SRS 1.1 |

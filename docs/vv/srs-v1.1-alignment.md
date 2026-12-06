@@ -7,7 +7,8 @@
 - SRS ฉบับ 1.1 วันที่ 6 ธันวาคม 2569 ใช้ QR ของร้านและพนักงานตรวจเงินเข้าจริงด้วยคน ไม่มีบริการยืนยันธนาคารอัตโนมัติ
 - FR 99 ข้อใน 8 กลุ่ม, NFR 25 ข้อ และ DR/UI/SI อีก 15 ข้อ รวม RTM 139 รายการ ดู [RTM ที่ถอดจากต้นฉบับ](rtm-srs-v1.1.md)
 - รหัส FR แบบ `FR-xx.yy` ไม่เท่ากับรหัส FR แบบเดิมใน CSV แม้เลขช่วงต้นคล้ายกัน NFR-12/14/15 เปลี่ยนบริบทเป็นสลิป/หลักฐานด้วย
-- ไฟล์ proposal, SRS Markdown และ PDF ชุดก่อนถูกนำออกจาก branch ตามการเปลี่ยนชุด SRS; หากต้องตรวจประวัติให้ใช้ [commit ก่อนเปลี่ยนชุด](https://github.com/pakinkantawong/ft-phatthana-rms/tree/fe2e9031d3c78e78b1915313aa69e00fdd6bcc85/docs/srs) ไม่ใช้ลิงก์ไฟล์ที่ไม่มีอยู่บน main
+- D05 ใช้ [proposal.pdf](../srs/proposal.pdf) และ [proposal.docx](../srs/proposal.docx) จาก SE02 ฉบับสมบูรณ์ที่เจ้าของส่งให้วันที่ 6 ธันวาคม 2569 แทนชุดส่งเดิม โดยไม่แก้เนื้อหาต้นฉบับ; SRS 1.1 เป็นเอกสารข้อกำหนด D07 แยกต่างหาก
+- SRS Markdown/PDF ฐานเดิมดูได้ที่ [commit ก่อนเปลี่ยนชุด](https://github.com/pakinkantawong/ft-phatthana-rms/tree/fe2e9031d3c78e78b1915313aa69e00fdd6bcc85/docs/srs)
 
 ## 2. งานที่ต้องปรับให้ตรงกัน
 
