@@ -55,10 +55,12 @@ const records = [
   'payment_events',
   'gateway_payments',
   'gateway_simulator_orders',
+  'transfer_slips',
+  'transfer_payments',
+  'close_adjustments',
   'payment_attempts',
   'payment_records',
   'payment_allocations',
-  'evidence_files',
   'audit_logs',
   'claim_settlements',
   'supplier_claim_items',
@@ -96,7 +98,7 @@ export async function clearData(c, { products = false, keep = [], remove = [], z
   await c.query("SET LOCAL lock_timeout='10s'");
   // Stop every writer first: the API takes row locks under these tables.
   await c.query(
-    `LOCK TABLE ${['products', 'stock', ...records].map(t => `public."${t}"`).join(',')} IN ACCESS EXCLUSIVE MODE`,
+    `LOCK TABLE ${['products', 'stock', 'evidence_files', ...records].map(t => `public."${t}"`).join(',')} IN ACCESS EXCLUSIVE MODE`,
   );
   const report = await summary(c, { products, keep, remove });
   if (report.unknownKeep.length)
@@ -104,6 +106,9 @@ export async function clearData(c, { products = false, keep = [], remove = [], z
   if (report.unknownRemove.length)
     throw Error('Unknown product codes in --remove: ' + report.unknownRemove.join(', '));
   await c.query(`TRUNCATE ${records.map(t => `public."${t}"`).join(',')} RESTART IDENTITY`);
+  // Evidence photos go with the records that named them; the picture of the shop's QR in use, and
+  // of the ones before it, stay with the shop's settings (FR-08.01).
+  await c.query('DELETE FROM evidence_files WHERE id NOT IN (SELECT image_id FROM store_qrs)');
   // Nothing refers to products the owner removed in the app any more: drop their rows.
   for (const table of ['price_history', 'stock'])
     await c.query(

@@ -20,8 +20,7 @@
 !payments.mjs
 !suppliers.mjs
 !claims.mjs
-!gateway.mjs
-!omise.mjs
+!transfers.mjs
 !weekly.mjs
 !migrations/
 !migrations/*.sql
@@ -31,4 +30,3 @@
 !web/**
 
 !auth.mjs
-!omise-transfers.mjs

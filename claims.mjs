@@ -1,6 +1,6 @@
 // Claims sent to a supplier (SE02 v.3 FR-23, FR-24, FR-25; ERD 8). Anyone in the shop asks for a
-// claim starting from the damaged goods: each item names the receipt it came in on (the original
-// purchase bill; goods with no receipt cannot be claimed, owner 2026-10-23), and a photo of the
+// claim starting from the damaged goods, all of one receipt (the original purchase bill, SRS T02
+// ERD 8; goods with no receipt cannot be claimed, owner 2026-10-23), and a photo of the
 // damage may go with it; the manager approves it; the goods leave stock when somebody
 // confirms they were really sent back; and what the supplier gives for them (an amount taken off
 // a bill, or money returned) is recorded as it happens, until nothing is left and the claim closes.
@@ -157,6 +157,10 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
         // The receipts named are locked, in one order: two requests for the same goods wait for
         // each other.
         const named = [...new Set(b.items.map(i => i.receipt_id))].sort();
+        // One claim is for the goods of one purchase bill (SRS T02 ERD 8): goods of another bill go
+        // in a claim of their own.
+        if (named.length > 1)
+          throw new ApiError(400, 'หนึ่งคำขอเคลมอ้างบิลซื้อได้บิลเดียว ของจากบิลอื่นให้ส่งเคลมแยก');
         const receipts = new Map();
         for (const rid of named) {
           const g = (

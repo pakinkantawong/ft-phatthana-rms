@@ -12,7 +12,6 @@ import pg from 'pg';
 import { WebSocket } from 'ws';
 import { createApp, MIN_APP, clock, roundOf, closesAt } from '../app.mjs';
 import { migrate } from '../migrate.mjs';
-import { createOmise } from '../omise.mjs';
 import { reconcile } from '../scripts/reconcile.mjs';
 
 // Own loopback cluster, like api.test.mjs; never reads DATABASE_URL.
@@ -201,8 +200,7 @@ beforeEach(async () => {
   await pool.query(`TRUNCATE requests,movements,sale_items,sales,holdings,exchanges,sale_cancellations,sale_cancellation_items,
     refunds,manager_settlements,cash_movements,daily_closes,daily_close_items,stock_counts,stock_count_items,stock_adjustments,
     evidence_files,audit_logs,payment_attempts,payment_records,payment_allocations,
-    goods_receipt_items,goods_receipts,stock_transfer_items,stock_transfers,gateway_simulator_orders,weekly_summaries,bank_deposits RESTART IDENTITY CASCADE`);
-  await pool.query('UPDATE gateway_simulator_state SET offline=false');
+    goods_receipt_items,goods_receipts,stock_transfer_items,stock_transfers,transfer_slips,close_adjustments,transfer_payments,store_qrs,weekly_summaries,bank_deposits RESTART IDENTITY CASCADE`);
   await pool.query('UPDATE stock SET quantity=10');
   // No purchase price is known until a test receives goods at one.
   await pool.query(
@@ -1105,7 +1103,8 @@ test('received money survives a failed sale, funds one bill, and refunds only it
     paid_from: 'drawer',
     reason: 'Return unused money',
   };
-  assert.equal((await request('/api/refunds', { body: refund })).status, 403);
+  // Staff give money back only as cash from the drawer (SRS T02 FR-05): not from the manager's own.
+  assert.equal((await request('/api/refunds', { body: { ...refund, paid_from: 'manager' } })).status, 403);
   const race = await Promise.all([
     request('/api/refunds', { token: manager, body: refund }),
     request('/api/refunds', { token: manager, body: refund }),
@@ -2462,40 +2461,6 @@ test('a claim to a supplier: asked by anyone, approved by the manager, stock lea
   assert.equal(check.ok, true, JSON.stringify(check.checks.filter(k => k.bad)));
 });
 
-// ---- QR payments through the payment gateway (FR-34 .. FR-40). An app made the way production
-// makes it: no options, so the simulator stands in for the gateway and the clock is the tests'.
-async function shopApi(options = {}) {
-  const api = createApp(pool, randomBytes(48).toString('hex'), options);
-  const s = api.app.listen(0, '127.0.0.1');
-  await once(s, 'listening');
-  const at = `http://127.0.0.1:${s.address().port}`;
-  const call = async (route, { token, body, key = randomUUID() } = {}) => {
-    const r = await fetch(at + route, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': key,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(10000),
-    });
-    return { status: r.status, body: await r.json() };
-  };
-  const sign = async username =>
-    (await call('/api/auth/login', { body: { username, password: username === '52' ? '602214' : password } }))
-      .body.csrf_token;
-  const cashier = await sign('02'),
-    boss = await sign('01'),
-    other = await sign('52');
-  // What the tester makes the "bank" do, and what the shop answered it.
-  const bank = async (action, ref) =>
-    (await call('/api/gateway/simulator', { token: boss, body: { action, ...(ref ? { ref } : {}) } })).body;
-  const ask = (cart, token = cashier, extra = {}) =>
-    call('/api/gateway/payments', { token, body: { cart, ...extra } });
-  const see = async id => (await call(`/api/gateway/payments/${id}`, { token: cashier })).body;
-  return { at, call, cashier, boss, other, bank, ask, see, close: () => new Promise(r => s.close(r)) };
-}
 test('a claim needs the purchase receipt of its goods; a free piece has nothing to claim back; a photo may go with it', async () => {
   const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(64)]);
   const upload = async token =>
@@ -2548,402 +2513,207 @@ test('a claim needs the purchase receipt of its goods; a free piece has nothing 
   await request(`/api/claims/${made.body.id}/reject`, { token: manager, body: { reason: 'ทดสอบ' } });
 });
 
-const money = async () =>
+// ---- Money by transfer through the shop's own QR, checked by a person (SRS T02 F-08).
+const image = (seed = randomBytes(64)) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), seed]);
+async function uploadImage(token, bytes = image()) {
+  const r = await fetch(`${base}/api/evidence`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' },
+    body: bytes,
+  });
+  return (await r.json()).id;
+}
+async function setQr() {
+  const r = await request('/api/store-qr', {
+    token: manager,
+    body: { image_id: await uploadImage(manager), receiver_name: 'ร้าน เอฟ.ที. พัฒนา', account_text: 'xxx-x-x1234-x' },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.active;
+}
+const startTransfer = (body, token = staff) => request('/api/transfers', { token, body });
+const slip = async (t, extra = {}, token = staff) =>
+  request(`/api/transfers/${t.id}/slips`, {
+    token,
+    body: {
+      evidence_id: extra.evidence_id ?? (await uploadImage(token)),
+      amount: t.amount,
+      transferred_at: clock.now().toISOString(),
+      reference_no: '0123456789',
+      ...extra,
+    },
+  });
+const ALL = { receiver: true, amount: true, time: true, account: true };
+const review = (t, slipId, result = 'PASS', extra = {}, token = staff) =>
+  request(`/api/transfers/${t.id}/review`, { token, body: { slip_id: slipId, result, checks: ALL, ...extra } });
+const transferMoney = async () =>
   (
     await pool.query(
-      "SELECT count(*)::int n,coalesce(sum(amount),0)::int v FROM payment_records WHERE source='gateway'",
+      "SELECT count(*)::int n,coalesce(sum(amount),0)::int v FROM payment_records WHERE source='transfer'",
     )
   ).rows[0];
 
-test('a QR payment is money only when the gateway says so, signed, for our reference and our amount; the bill is then written once', async () => {
-  const shop = await shopApi();
-  try {
-    const { call, cashier, boss, bank, ask, see } = shop;
-    // The cashier's own word is no longer enough, at the till or as money received.
-    const tick = await call('/api/sales', {
-      token: cashier,
-      body: sale({ WW001: 1 }, { location: 'shelf', method: 'พร้อมเพย์', received: 18000, confirmed: true }),
-    });
-    assert.equal(tick.status, 400);
-    assert.match(tick.body.error, /Payment Gateway/);
-    assert.equal(
-      (
-        await call('/api/payments', {
-          token: boss,
-          body: { amount: 18000, method: 'พร้อมเพย์', note: 'โอนมาแล้ว' },
-        })
-      ).status,
-      404,
-    );
-    assert.deepEqual((await call('/api/state', { token: cashier })).body.gateway, {
-      provider: 'SIMULATOR',
-      simulated: true,
-      qr_minutes: 10,
-      follow: 0,
-    });
-    // Refused before anything is asked of the gateway: an unknown item, a changed price, a shelf
-    // that cannot give that many.
-    assert.equal((await ask({ NOPE: 1 })).status, 404);
-    assert.equal((await ask({ WW001: 1 }, cashier, { expectedPrices: { WW001: 17000 } })).status, 409);
-    assert.equal((await ask({ WW001: 11 })).status, 409);
-    assert.equal(await count('gateway_payments'), 0);
-    // ---- FR-34: the payment is asked for what the cart comes to: 2 x 180 baht.
-    // Pressed twice (the same request): one payment.
-    const key = randomUUID();
-    const made = await call('/api/gateway/payments', { token: cashier, key, body: { cart: { WW001: 2 } } });
-    const again = await call('/api/gateway/payments', { token: cashier, key, body: { cart: { WW001: 2 } } });
-    assert.deepEqual([made.status, again.status, again.body.id], [201, 201, made.body.id]);
-    assert.equal(await count('gateway_payments'), 1);
-    const p = made.body;
-    assert.deepEqual(
-      [p.status, p.amount, p.follow, p.sale, p.available],
-      ['PENDING', 36000, 'wait', null, 0],
-    );
-    assert.match(p.internal_ref, /^FTQ\d{6}-00001$/);
-    assert.match(p.qr_payload, /^FT-SIMULATOR\|SIM[0-9A-F]{12}\|360\.00\|THB$/);
-    assert.equal(Math.round((new Date(p.expires_at) - clock.now()) / 60000), 10);
-    assert.deepEqual(
-      p.intent.lines.map(l => [l.id, l.qty, l.price]),
-      [['WW001', 2, 18000]],
-    );
-    // FR-36: a QR on the screen is not money: no bill, no stock taken, nothing in the ledger.
-    assert.deepEqual([await count('sales'), await qty('WW001', 'shelf'), (await money()).n], [0, 10, 0]);
-    // FR-39: no second QR while this one's result is not known.
-    const second = await ask({ WW002: 1 });
-    assert.equal(second.status, 409);
-    assert.match(second.body.error, new RegExp(p.internal_ref));
-    // The simulator's controls are the manager's: a cashier cannot say that the money came in.
-    for (const body of [undefined, { action: 'pay', ref: p.internal_ref }])
-      assert.equal((await call('/api/gateway/simulator', { token: cashier, body })).status, 403);
-    assert.equal((await see(p.id)).status, 'PENDING');
-    // ---- FR-35 / NFR-12: who says so, and what do they say.
-    // Somebody pretending to be the gateway: refused, and nothing changes.
-    const forged = await bank('forge', p.internal_ref);
-    assert.deepEqual([forged.shop.status, forged.shop.body.reason], [401, 'signature']);
-    const raw = JSON.stringify({ event_id: 'x', type: 'payment.succeeded', internal_ref: p.internal_ref });
-    const outside = await fetch(`${shop.at}/gateway/webhook`, {
+test('a transfer is money only when a person has checked its slip; the bill is then written once', async () => {
+  // No QR set: the till is told to take cash or ask the manager.
+  const none = await startTransfer({ cart: { WW001: 1 } });
+  assert.equal(none.status, 409);
+  assert.match(none.body.error, /ตั้งค่า QR/);
+  // Only the manager sets the QR; staff and everyone signed in see it.
+  assert.equal(
+    (await request('/api/store-qr', { body: { image_id: await uploadImage(staff), receiver_name: 'x' } })).status,
+    403,
+  );
+  const qr = await setQr();
+  assert.equal((await request('/api/store-qr')).body.active.id, qr.id);
+  assert.equal((await fetch(`${base}/api/store-qr/image`, { headers: { Authorization: `Bearer ${staff}` } })).status, 200);
+  // A transfer for exactly what the cart comes to. Shown QR is not money and moves no stock.
+  const t0 = await startTransfer({ cart: { WW001: 2 } });
+  assert.equal(t0.status, 201, JSON.stringify(t0.body));
+  const t = t0.body;
+  assert.deepEqual([t.amount, t.status, t.follow, t.receiver_name], [36000, 'AWAITING_SLIP', 'slip', qr.receiver_name]);
+  assert.match(t.reference, /^TRF\d{6}-\d{5}$/);
+  assert.equal((await startTransfer({ cart: { WW002: 1 } })).status, 409, 'one open transfer per cashier');
+  assert.equal(await qty('WW001', 'shelf'), 10);
+  // A PDF is not a slip.
+  const pdf = await (
+    await fetch(`${base}/api/evidence`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Gateway-Signature': 'f'.repeat(64) },
-      body: raw,
-    });
-    assert.equal(outside.status, 401);
-    assert.equal((await fetch(`${shop.at}/gateway/webhook`, { method: 'POST' })).status, 401);
-    // The gateway itself, but for another amount: not confirmed, and the payment says why.
-    const wrong = await bank('wrong_amount', p.internal_ref);
-    assert.deepEqual([wrong.shop.status, wrong.shop.body.reason], [202, 'amount']);
-    let now = await see(p.id);
-    assert.equal(now.status, 'PENDING');
-    assert.match(now.problem, /ยอดไม่ตรง/);
-    assert.deepEqual([await count('sales'), (await money()).n], [0, 0]);
-    // ---- The customer pays. FR-13: the money, the bill and the shelf stock, together.
-    const paid = await bank('pay', p.internal_ref);
-    assert.deepEqual([paid.shop.status, paid.shop.body.result], [200, 'applied']);
-    now = await see(p.id);
-    assert.deepEqual(
-      [now.status, now.sale, now.follow, now.available, now.problem, now.sale_error],
-      ['SUCCEEDED', 'FT-00001', null, 0, null, null],
-    );
-    assert.deepEqual((await pool.query('SELECT method,total,received,status,actor_name FROM sales')).rows, [
-      { method: 'พร้อมเพย์', total: 36000, received: 36000, status: 'active', actor_name: 'พนักงาน' },
-    ]);
-    assert.equal(await qty('WW001', 'shelf'), 8);
-    assert.deepEqual(await money(), { n: 1, v: 36000 });
-    // ---- FR-37 / NFR-14: the same news again, as the same notification or a new one, and old
-    // news arriving late: nothing is written twice and a paid payment stays paid.
-    assert.equal((await bank('resend', p.internal_ref)).shop.body.result, 'duplicate');
-    assert.equal((await bank('renotify', p.internal_ref)).shop.body.result, 'already paid');
-    assert.equal((await bank('stale_fail', p.internal_ref)).shop.body.result, 'stale');
-    assert.equal((await see(p.id)).status, 'SUCCEEDED');
-    assert.deepEqual([await count('sales'), await qty('WW001', 'shelf')], [1, 8]);
-    assert.deepEqual(await money(), { n: 1, v: 36000 });
-    // Every answer is kept with whether it was believed.
-    assert.deepEqual(
-      (
-        await pool.query('SELECT source,event_type,verification,processing FROM payment_events ORDER BY id')
-      ).rows.map(e => `${e.source} ${e.event_type} ${e.verification} ${e.processing}`),
-      [
-        'webhook unverified BAD_SIGNATURE REJECTED',
-        'webhook unverified BAD_SIGNATURE REJECTED',
-        'webhook unverified BAD_SIGNATURE REJECTED',
-        'webhook PAID AMOUNT_MISMATCH REJECTED',
-        'webhook PAID VERIFIED APPLIED',
-        'webhook PAID VERIFIED DUPLICATE',
-        'webhook PAID VERIFIED ALREADY_PAID',
-        'webhook FAILED VERIFIED STALE',
-      ],
-    );
-    // The round's figures: a QR bill, no cash in the drawer; who acted is on record.
-    const day = (await call(`/api/days/${today()}`, { token: boss })).body;
-    assert.deepEqual([day.net_sales, day.expected_cash], [36000, 0]);
-    assert.deepEqual(
-      (
-        await pool.query(
-          "SELECT action,actor_type,reference FROM audit_logs WHERE action LIKE 'gateway.%' ORDER BY id",
-        )
-      ).rows,
-      [
-        { action: 'gateway.requested', actor_type: 'USER', reference: p.internal_ref },
-        { action: 'gateway.paid', actor_type: 'GATEWAY', reference: p.internal_ref },
-      ],
-    );
-    // NFR-13: nothing sent to the browser carries the gateway's secret.
-    assert.ok(!JSON.stringify(now).includes('secret'));
-    const check = (await call('/api/reconcile', { token: boss })).body;
-    assert.equal(check.ok, true, JSON.stringify(check.checks.filter(k => k.bad)));
-  } finally {
-    await shop.close();
-  }
+      headers: { Authorization: `Bearer ${staff}`, 'Content-Type': 'application/pdf' },
+      body: Buffer.from('%PDF-1.4\n%test\n%%EOF\n'),
+    })
+  ).json();
+  if (pdf.id) assert.equal((await slip(t, { evidence_id: pdf.id })).status, 400);
+  // First slip fails the check: a reason is needed, the transfer needs a new slip.
+  const first = (await slip(t)).body;
+  assert.deepEqual([first.status, first.follow, first.slips.length], ['TO_REVIEW', 'review', 1]);
+  assert.equal((await review(t, first.slips[0].id, 'FAIL')).status, 400);
+  const failed = (await review(t, first.slips[0].id, 'FAIL', { reason: 'ชื่อผู้รับไม่ตรง' })).body;
+  assert.deepEqual([failed.status, failed.slips[0].result], ['NEEDS_FIX', 'FAIL']);
+  assert.deepEqual(await transferMoney(), { n: 0, v: 0 });
+  // A slip for another amount cannot be confirmed, and every point must be checked.
+  const wrong = (await slip(t, { amount: 35000 })).body;
+  assert.equal((await review(t, wrong.slips[1].id)).status, 409);
+  const good = (await slip(t)).body;
+  assert.deepEqual(
+    good.slips.map(x => x.result),
+    ['FAIL', 'REPLACED', 'PENDING'],
+  );
+  const pending = good.slips[2].id;
+  assert.equal(
+    (await review(t, pending, 'PASS', { checks: { ...ALL, account: false } })).status,
+    400,
+  );
+  // Confirmed: the money, the bill and the shelf stock together, once.
+  const key = randomUUID();
+  const done = await request(`/api/transfers/${t.id}/review`, {
+    key,
+    body: { slip_id: pending, result: 'PASS', checks: ALL },
+  });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual(
+    [done.body.status, done.body.follow, done.body.sale_error, done.body.receipt.method, done.body.receipt.total],
+    ['CONFIRMED', null, null, 'พร้อมเพย์', 36000],
+  );
+  assert.equal(await qty('WW001', 'shelf'), 8);
+  // Asked again (same key, or anew): nothing changes.
+  assert.equal((await request(`/api/transfers/${t.id}/review`, { key, body: { slip_id: pending, result: 'PASS', checks: ALL } })).status, 200);
+  assert.equal((await review(t, pending)).body.status, 'CONFIRMED');
+  assert.equal((await request(`/api/transfers/${t.id}/cancel`, { body: { reason: 'x' } })).status, 409);
+  assert.deepEqual(await transferMoney(), { n: 1, v: 36000 });
+  assert.equal(await count('sales'), 1);
+  assert.equal(await qty('WW001', 'shelf'), 8);
+  // The same slip file cannot confirm a second transfer.
+  const reused = (await pool.query('SELECT evidence_id FROM transfer_slips WHERE id=$1', [pending])).rows[0].evidence_id;
+  const t2 = (await startTransfer({ cart: { WW002: 1 } })).body;
+  const s2 = (await slip(t2, { evidence_id: reused })).body;
+  const dup = await review(t2, s2.slips[0].id);
+  assert.equal(dup.status, 409);
+  assert.match(dup.body.error, /ใช้ยืนยันรายการ/);
+  // Given up by somebody else: refused; by its starter, with a reason.
+  assert.equal((await request(`/api/transfers/${t2.id}/cancel`, { token: staff2, body: { reason: 'x' } })).status, 403);
+  const gone = (await request(`/api/transfers/${t2.id}/cancel`, { body: { reason: 'ลูกค้าเปลี่ยนใจ' } })).body;
+  assert.deepEqual([gone.status, gone.slips[0].result], ['CANCELLED', 'REPLACED']);
+  // Transfers are not drawer cash; the report shows confirmed money with its slip.
+  const day = (await request(`/api/days/${today()}`, { token: manager })).body;
+  assert.equal(day.expected_cash, 0);
+  const report = (await request(`/api/reports/sales?from=${today()}&to=${today()}`, { token: manager })).body;
+  assert.equal(report.transfers.confirmed.length, 1);
+  assert.equal(report.transfers.confirmed[0].reference_no, '0123456789');
+  assert.equal(report.transfers.pending.count, 0);
+  const state = (await request('/api/state')).body;
+  assert.deepEqual([state.transfers.qr, state.transfers.follow], [true, 0]);
+  const audits = (
+    await pool.query("SELECT action FROM audit_logs WHERE action LIKE 'transfer.%' ORDER BY id")
+  ).rows.map(r => r.action);
+  for (const a of ['transfer.requested', 'transfer.slip_attached', 'transfer.slip_failed', 'transfer.confirmed', 'transfer.cancelled'])
+    assert.ok(audits.includes(a), a);
+  assert.equal((await request('/api/reconcile', { token: manager })).body.ok, true);
 });
 
-test('a result that did not arrive is asked for by the same reference; money that comes late or finds no goods is kept and followed up', async () => {
-  const shop = await shopApi();
-  try {
-    const { call, cashier, boss, other, bank, ask, see } = shop;
-    const follow = async () => (await call('/api/state', { token: cashier })).body.gateway.follow;
-    const check = async id =>
-      (await call(`/api/gateway/payments/${id}/check`, { token: cashier, body: {} })).body;
-    const cancel = id => call(`/api/gateway/payments/${id}/cancel`, { token: cashier, body: {} });
-    // ---- FR-38: the customer paid but the notification was lost. Asking the gateway finds it,
-    // and the bill is made then.
-    const a = (await ask({ WW002: 1 })).body;
-    await bank('pay_silently', a.internal_ref);
-    assert.equal((await see(a.id)).status, 'PENDING');
-    let r = await check(a.id);
-    assert.deepEqual([r.status, r.sale, r.answered, r.follow], ['SUCCEEDED', 'FT-00001', true, null]);
-    assert.equal(await qty('WW002', 'shelf'), 9);
-    // Asking again changes nothing.
-    r = await check(a.id);
-    assert.deepEqual([r.status, await count('sales'), (await money()).n], ['SUCCEEDED', 1, 1]);
-    // ---- NFR-11 / NFR-15: the gateway does not answer. The result is unknown, not "failed";
-    // the reference stays; the QR cannot be given up or replaced until the gateway is heard.
-    const b = (await ask({ WW003: 1 })).body;
-    await bank('offline');
-    r = await check(b.id);
-    assert.deepEqual(
-      [r.status, r.answered, r.follow, r.internal_ref],
-      ['UNKNOWN', false, 'check', b.internal_ref],
-    );
-    assert.equal(await follow(), 1);
-    const stuck = await cancel(b.id);
-    assert.equal(stuck.status, 409);
-    assert.match(stuck.body.error, /ยังติดต่อ Payment Gateway ไม่ได้/);
-    assert.equal((await ask({ WW004: 1 })).status, 409);
-    await bank('online');
-    r = await check(b.id);
-    assert.deepEqual([r.status, r.follow], ['PENDING', 'wait']);
-    // ---- FR-39: the customer changes their mind. The gateway is asked first; unpaid, so the QR
-    // is given up. Then the customer pays that old QR after all: the money is recorded, but no
-    // bill is made for it by itself.
-    const gone = await cancel(b.id);
-    assert.deepEqual([gone.status, gone.body.status], [200, 'CANCELLED']);
-    const late = await bank('pay', b.internal_ref);
-    assert.equal(late.shop.body.result, 'applied');
-    r = await see(b.id);
-    assert.deepEqual([r.status, r.sale, r.available, r.follow], ['SUCCEEDED', null, 18000, 'money']);
-    assert.match(r.sale_error, /ปิดไปแล้ว/);
-    assert.deepEqual([await count('sales'), await qty('WW003', 'shelf'), await follow()], [1, 10, 1]);
-    // It is on the list of things to follow up, for every cashier.
-    const list = (await call('/api/gateway/payments?follow=1', { token: other })).body.rows;
-    assert.deepEqual(
-      list.map(g => [g.internal_ref, g.follow]),
-      [[b.internal_ref, 'money']],
-    );
-    // FR-14: another cashier makes the bill from that money: nothing is taken a second time.
-    const bill = await call('/api/sales', {
-      token: other,
-      body: {
-        cart: { WW003: 1 },
-        location: 'shelf',
-        method: 'พร้อมเพย์',
-        received: 18000,
-        payment_record_id: r.payment_record_id,
-      },
-    });
-    assert.equal(bill.status, 201);
-    assert.deepEqual([(await see(b.id)).follow, await follow(), (await money()).n], [null, 0, 2]);
-    // A cancel that finds the customer has just paid settles the payment instead.
-    const c = (await ask({ WW004: 1 })).body;
-    await bank('pay_silently', c.internal_ref);
-    const settled = await cancel(c.id);
-    assert.deepEqual([settled.body.status, settled.body.sale], ['SUCCEEDED', 'FT-00003']);
-    // ---- A QR runs out. Until the gateway is asked its result is not known; the gateway then
-    // says it expired, and only now may a new QR be made.
-    const d = (await ask({ WW004: 1 })).body;
-    ahead += 11 * 60000;
-    r = await see(d.id);
-    assert.deepEqual([r.status, r.follow], ['UNKNOWN', 'check']);
-    assert.equal((await ask({ WW004: 1 })).status, 409);
-    r = await check(d.id);
-    assert.deepEqual([r.status, r.follow], ['EXPIRED', null]);
-    // ---- The gateway cannot be reached when the QR is asked for: the request keeps its
-    // reference with no QR and an unknown result; the gateway, heard again, never had it.
-    await bank('offline');
-    const e = (await ask({ WW004: 1 }, cashier, { replaces: d.id })).body;
-    assert.deepEqual([e.status, e.qr_payload, e.follow], ['UNKNOWN', null, 'check']);
-    assert.match(e.internal_ref, /^FTQ\d{6}-00005$/);
-    await bank('online');
-    assert.equal((await check(e.id)).status, 'FAILED');
-    // ---- FR-14 / FR-40: paid, but the goods were sold meanwhile. The money is recorded, no bill
-    // is made, and giving it back is a refund the manager records: nothing goes back by itself.
-    const f = (await ask({ WW005: 10 })).body;
-    assert.equal(
-      (
-        await call('/api/sales', {
-          token: other,
-          body: { cart: { WW005: 1 }, location: 'shelf', method: 'เงินสด', received: 18000 },
-        })
-      ).status,
-      201,
-    );
-    await bank('pay', f.internal_ref);
-    r = await see(f.id);
-    assert.deepEqual([r.status, r.sale, r.available, r.follow], ['SUCCEEDED', null, 180000, 'money']);
-    assert.match(r.sale_error, /WW005 มีสินค้าไม่พอ/);
-    assert.equal(await qty('WW005', 'shelf'), 9);
-    const refund = await call('/api/refunds', {
-      token: boss,
-      body: {
-        payment_record_id: r.payment_record_id,
-        amount: 180000,
-        method: 'พร้อมเพย์',
-        paid_from: 'manager',
-        reason: 'ของหมด คืนเงินลูกค้า',
-        evidence_id: null,
-      },
-    });
-    // A transfer back needs its slip as evidence, like every other refund by transfer.
-    assert.equal(refund.status, 400);
-    const cashBack = await call('/api/refunds', {
-      token: boss,
-      body: {
-        payment_record_id: r.payment_record_id,
-        amount: 180000,
-        method: 'เงินสด',
-        paid_from: 'manager',
-        reason: 'ของหมด คืนเงินลูกค้า',
-      },
-    });
-    assert.equal(cashBack.status, 201);
-    r = await see(f.id);
-    assert.deepEqual([r.status, r.available, r.follow, await follow()], ['SUCCEEDED', 0, null, 0]);
-    // Received through the gateway and given back are two records, each of its own.
-    assert.deepEqual((await pool.query('SELECT amount,method,paid_from FROM refunds')).rows, [
-      { amount: 180000, method: 'เงินสด', paid_from: 'manager' },
-    ]);
-    const records = (await call('/api/reconcile', { token: boss })).body;
-    assert.equal(records.ok, true, JSON.stringify(records.checks.filter(k => k.bad)));
-  } finally {
-    await shop.close();
-  }
+test('a transfer confirmed after its round closed is an adjustment of that round for the manager to approve; a bill that cannot be made leaves the money to follow up', async () => {
+  await setQr();
+  const t = (await startTransfer({ cart: { WW001: 1 } })).body;
+  const started = t.business_date;
+  // The goods sell out before the slip is checked, and the round closes.
+  await pool.query("UPDATE stock SET quantity=0 WHERE product_id='WW001' AND location='shelf'");
+  passClose();
+  const s = (await slip(t)).body;
+  const done = (await review(t, s.slips[0].id)).body;
+  assert.equal(done.status, 'CONFIRMED');
+  assert.equal(done.receipt, null);
+  assert.ok(done.sale_error);
+  assert.deepEqual([done.follow, done.available], ['money', 18000]);
+  assert.deepEqual([done.adjustment.business_date, done.adjustment.status], [started, 'PENDING']);
+  assert.equal((await request('/api/state', { token: manager })).body.transfers.adjustments, 1);
+  const list = (await request(`/api/close-adjustments?pending=1`, { token: manager })).body.rows;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].reference, t.reference);
+  assert.equal(
+    (await request(`/api/close-adjustments/${list[0].id}/approve`, { token: staff, body: {} })).status,
+    403,
+  );
+  const ok = (await request(`/api/close-adjustments/${list[0].id}/approve`, { token: manager, body: {} })).body;
+  assert.equal(ok.status, 'APPROVED');
+  assert.equal((await request('/api/state', { token: manager })).body.transfers.adjustments, 0);
+  // The money waits for a bill: anyone at the till makes it with that money.
+  await pool.query("UPDATE stock SET quantity=10 WHERE product_id='WW001' AND location='shelf'");
+  const bill = await request('/api/sales', {
+    token: staff2,
+    body: sale({ WW001: 1 }, { location: 'shelf', method: 'พร้อมเพย์', received: 18000, payment_record_id: done.payment_record_id }),
+  });
+  assert.equal(bill.status, 201, JSON.stringify(bill.body));
+  assert.equal((await request(`/api/transfers/${t.id}`)).body.follow, null);
 });
 
-test('the difference of an exchange is paid by QR: the exchange is finished the moment the gateway confirms the money, nothing changes while the QR is open, and money that comes late is kept and then used', async () => {
-  const shop = await shopApi();
-  try {
-    const { call, cashier, boss, other, bank, see } = shop;
-    await pool.query("UPDATE products SET price=25000 WHERE id='WW005'");
-    // A piece bought for 180 baht, approved for exchange, with a 250-baht piece kept aside.
-    const start = async () => {
-      const s = (
-        await call('/api/sales', { token: cashier, body: sale({ WW001: 1 }, { location: 'shelf' }) })
-      ).body;
-      const h = (await call(`/api/exchanges/source?doc=${s.id}`, { token: cashier })).body.rows[0];
-      const x = (
-        await call('/api/exchanges', { token: cashier, body: { sale_id: s.uuid, items: [piece(h)] } })
-      ).body;
-      await call(`/api/exchanges/${x.id}/approve`, { token: boss, body: {} });
-      await call(`/api/exchanges/${x.id}/items`, {
-        token: cashier,
-        body: { items: [{ id: 'WW005', quantity: 1 }] },
-      });
-      return x;
-    };
-    const qrFor = (x, difference, token = cashier) =>
-      call('/api/gateway/payments', { token, body: { exchange_id: x.id, difference } });
-    const look = async x => (await call(`/api/exchanges/${x.id}`, { token: cashier })).body;
-    const x = await start();
-    // The QR is for exactly the difference the cashier was shown.
-    assert.equal((await qrFor(x, 6000)).status, 409);
-    assert.equal(
-      (await call('/api/gateway/payments', { token: cashier, body: { exchange_id: x.id } })).status,
-      400,
-    );
-    const qr = await qrFor(x, 7000);
-    assert.equal(qr.status, 201);
-    assert.deepEqual(
-      [qr.body.amount, qr.body.status, qr.body.exchange, qr.body.exchange_status],
-      [7000, 'PENDING', x.document, 'approved'],
-    );
-    // While it is open the customer may be paying the amount shown: no second QR by anyone, and
-    // the exchange is not given up, changed or finished another way.
-    assert.equal((await qrFor(x, 7000, other)).status, 409);
-    for (const [route, body] of [
-      ['cancel', {}],
-      ['items', { items: [{ id: 'WW002', quantity: 1 }] }],
-      ['complete', { difference: 7000, cash: { received: 7000 } }],
-    ]) {
-      const r = await call(`/api/exchanges/${x.id}/${route}`, { token: cashier, body });
-      assert.equal(r.status, 409, route);
-      assert.match(r.body.error, /QR/, route);
-    }
-    assert.equal((await look(x)).qr_open.internal_ref, qr.body.internal_ref);
-    // The customer pays: the gateway's word finishes the exchange, goods and money together.
-    const paid = await bank('pay', qr.body.internal_ref);
-    assert.equal(paid.shop.body.result, 'applied');
-    const after = await see(qr.body.id);
-    assert.deepEqual(
-      [after.status, after.exchange_status, after.available, after.sale_error, after.follow],
-      ['SUCCEEDED', 'completed', 0, null, null],
-    );
-    const done = await look(x);
-    assert.deepEqual(
-      [done.status, done.difference, done.difference_method, done.qr_open, done.qr_money],
-      ['completed', 7000, 'พร้อมเพย์', null, null],
-    );
-    assert.deepEqual(
-      [await qty('WW001', 'shelf'), await qty('WW005', 'shelf'), await reserved('WW005')],
-      [10, 9, 0],
-    );
-    assert.equal((await bank('resend', qr.body.internal_ref)).shop.body.result, 'duplicate');
-    assert.equal(await qty('WW005', 'shelf'), 9);
-    // Money by QR is not in the drawer.
-    const day = (await call(`/api/days/${today()}`, { token: cashier })).body;
-    assert.deepEqual(
-      [day.exchanges.received_qr, day.exchanges.received_cash, day.expected_cash],
-      [7000, 0, 18000],
-    );
-    // ---- The customer gives up the QR, then pays it after all. The money is recorded but the
-    // exchange is not finished by itself; any cashier finishes it with that money.
-    const y = await start();
-    const second = (await qrFor(y, 7000)).body;
-    const gone = await call(`/api/gateway/payments/${second.id}/cancel`, { token: cashier, body: {} });
-    assert.equal(gone.body.status, 'CANCELLED');
-    await bank('pay', second.internal_ref);
-    const late = await see(second.id);
-    assert.deepEqual(
-      [late.status, late.exchange_status, late.available, late.follow],
-      ['SUCCEEDED', 'approved', 7000, 'money'],
-    );
-    assert.match(late.sale_error, /ยังไม่บันทึกการเปลี่ยนสินค้า/);
-    const waiting = await look(y);
-    assert.deepEqual(
-      [waiting.status, waiting.qr_open, waiting.qr_money.payment_record_id],
-      ['approved', null, late.payment_record_id],
-    );
-    const used = await call(`/api/exchanges/${y.id}/complete`, {
-      token: other,
-      body: { difference: 7000, payment_record_id: late.payment_record_id },
-    });
-    assert.deepEqual(
-      [used.status, used.body.status, used.body.difference_method],
-      [200, 'completed', 'พร้อมเพย์'],
-    );
-    assert.deepEqual([(await see(second.id)).follow, (await money()).n], [null, 2]);
-    const records = (await call('/api/reconcile', { token: boss })).body;
-    assert.equal(records.ok, true, JSON.stringify(records.checks.filter(k => k.bad)));
-  } finally {
-    await shop.close();
+test('the difference of an exchange is paid by transfer: the exchange is finished the moment the slip is confirmed, and nothing changes while the transfer is open', async () => {
+  await setQr();
+  await pool.query("UPDATE products SET price=25000 WHERE id='WW005'");
+  const s = (await request('/api/sales', { body: sale({ WW001: 1 }, { location: 'shelf' }) })).body;
+  const h = (await rightsOf(s.id)).rows[0];
+  const id = await approved(s, [piece(h)]);
+  await choose(id, [{ id: 'WW005', quantity: 1 }]);
+  assert.equal((await startTransfer({ exchange_id: id, difference: 6000 })).status, 409);
+  const t = (await startTransfer({ exchange_id: id, difference: 7000 })).body;
+  assert.deepEqual([t.amount, t.status, t.exchange_status], [7000, 'AWAITING_SLIP', 'approved']);
+  assert.equal((await startTransfer({ exchange_id: id, difference: 7000 }, staff2)).status, 409);
+  for (const [route, body] of [
+    ['cancel', {}],
+    ['items', { items: [{ id: 'WW002', quantity: 1 }] }],
+    ['complete', { difference: 7000, cash: { received: 7000 } }],
+  ]) {
+    const r = await request(`/api/exchanges/${id}/${route}`, { body });
+    assert.equal(r.status, 409, route);
+    assert.match(r.body.error, /รายการโอน/, route);
   }
+  const x = (await request(`/api/exchanges/${id}`)).body;
+  assert.equal(x.qr_open.internal_ref, t.reference);
+  const sl = (await slip(t)).body;
+  const done = (await review(t, sl.slips[0].id)).body;
+  assert.deepEqual([done.status, done.exchange_status, done.available, done.sale_error], ['CONFIRMED', 'completed', 0, null]);
+  const after = (await request(`/api/exchanges/${id}`)).body;
+  assert.deepEqual([after.status, after.difference, after.difference_method], ['completed', 7000, 'พร้อมเพย์']);
+  assert.equal(await reserved('WW005'), 0);
+  assert.equal((await request('/api/reconcile', { token: manager })).body.ok, true);
 });
 
 // ---- The week (FR-29, FR-30). The test clock is moved to a weekday and an hour in Bangkok.
@@ -3525,157 +3295,6 @@ test('top-ups respect the per-entry and drawer limits, including concurrent requ
   assert.equal((await request('/api/reconcile', { token: manager })).body.ok, true);
 });
 
-// Full checkout path with a mocked Omise API and a disposable PostgreSQL cluster.
-test('Omise webhook verifies with API and writes one bill; repeat events and gateway outages cannot double-sell', async () => {
-  let charge,
-    paid = false,
-    offline = false;
-  const gateway = createOmise({
-    secretKey: 'skey_test_fake',
-    remember: (ref, id) =>
-      pool.query('UPDATE gateway_payments SET provider_ref=$2 WHERE internal_ref=$1', [ref, id]),
-    fetchImpl: async (url, init) => {
-      if (offline) throw Error('offline');
-      if (init.method === 'POST') {
-        const body = new URLSearchParams(init.body);
-        charge = {
-          id: 'chrg_test_checkout',
-          livemode: false,
-          amount: Number(body.get('amount')),
-          currency: 'THB',
-          metadata: { internal_ref: body.get('metadata[internal_ref]') },
-          source: { type: 'promptpay', scannable_code: { raw_data: '000201010212TEST' } },
-          expires_at: body.get('expires_at'),
-          status: 'pending',
-          paid: false,
-        };
-        return new Response(JSON.stringify(charge));
-      }
-      if (url.includes('/events/'))
-        return new Response(
-          JSON.stringify({
-            id: 'evnt_test_checkout',
-            livemode: false,
-            key: 'charge.complete',
-            data: { id: charge.id },
-            created_at: new Date().toISOString(),
-          }),
-        );
-      return new Response(
-        JSON.stringify({
-          ...charge,
-          status: paid ? 'successful' : 'pending',
-          paid,
-          paid_at: paid ? new Date().toISOString() : null,
-        }),
-      );
-    },
-  });
-  const shop = await shopApi({ gateway });
-  try {
-    const created = await shop.ask({ WW001: 1 });
-    assert.equal(created.status, 201);
-    assert.equal(created.body.provider, 'OMISE');
-    assert.equal(created.body.qr_payload, '000201010212TEST');
-    const notify = () =>
-      shop.call('/gateway/webhook', {
-        body: { id: 'evnt_test_checkout', data: { status: 'successful', amount: 1 } },
-      });
-    assert.equal((await notify()).status, 200);
-    assert.equal((await money()).n, 0);
-    offline = true;
-    assert.equal((await notify()).status, 503);
-    assert.equal((await money()).n, 0);
-    offline = false;
-    paid = true;
-    assert.equal((await notify()).status, 200);
-    assert.equal((await notify()).body.result, 'duplicate');
-    const result = await shop.see(created.body.id);
-    assert.equal(result.status, 'SUCCEEDED');
-    assert.ok(result.receipt);
-    assert.equal((await money()).n, 1);
-    assert.equal(
-      (await pool.query("SELECT quantity FROM stock WHERE product_id='WW001' AND location='shelf'")).rows[0]
-        .quantity,
-      9,
-    );
-    assert.equal((await shop.call('/api/gateway/simulator', { token: shop.boss })).status, 404);
-  } finally {
-    await shop.close();
-  }
-});
-
-test('live Omise webhook rejects forged signatures and writes one bill from a signed, API-verified payment', async () => {
-  const key = Buffer.alloc(32, 7);
-  let c;
-  const gateway = createOmise({
-    mode: 'live',
-    secretKey: 'skey_live_fake',
-    webhookSecret: key.toString('base64'),
-    fetchImpl: async (url, init) => {
-      if (init.method === 'POST') {
-        const b = new URLSearchParams(init.body);
-        c = {
-          id: 'chrg_livecheckout',
-          livemode: true,
-          amount: Number(b.get('amount')),
-          currency: 'THB',
-          metadata: { internal_ref: b.get('metadata[internal_ref]') },
-          source: { type: 'promptpay', scannable_code: { raw_data: '000201010212TEST' } },
-          expires_at: b.get('expires_at'),
-          status: 'pending',
-          paid: false,
-        };
-        return new Response(JSON.stringify(c));
-      }
-      return new Response(
-        JSON.stringify(
-          url.includes('/events/')
-            ? {
-                id: 'evnt_livecheckout',
-                livemode: true,
-                key: 'charge.complete',
-                data: { id: c.id },
-                created_at: new Date().toISOString(),
-              }
-            : { ...c, status: 'successful', paid: true, paid_at: new Date().toISOString() },
-        ),
-      );
-    },
-  });
-  const shop = await shopApi({ gateway });
-  try {
-    const made = await shop.ask({ WW001: 1 });
-    assert.equal(made.status, 201);
-    const body = JSON.stringify({ id: 'evnt_livecheckout' }),
-      timestamp = String(Math.floor(Date.now() / 1000));
-    const send = async signature => {
-      const r = await fetch(shop.at + '/gateway/webhook', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Omise-Signature': signature,
-          'Omise-Signature-Timestamp': timestamp,
-        },
-        body,
-      });
-      return { status: r.status, body: await r.json() };
-    };
-    assert.equal((await send('0'.repeat(64))).status, 401);
-    assert.equal((await money()).n, 0);
-    const signature = createHmac('sha256', key)
-      .update(timestamp + '.' + body)
-      .digest('hex');
-    assert.equal((await send(signature)).body.result, 'applied');
-    assert.equal((await send(signature)).body.result, 'duplicate');
-    assert.equal((await money()).n, 1);
-    assert.ok((await shop.see(made.body.id)).receipt);
-    assert.equal((await shop.call('/api/state', { token: shop.cashier })).body.gateway.test_mode, undefined);
-  } finally {
-    await shop.close();
-  }
-});
-
 test('cash tender and customer change are deducted exactly once, including replay and next-round carry', async () => {
   await request('/api/cash', { body: { type: 'opening', amount: 100000 } });
   const key = randomUUID();
@@ -4020,4 +3639,42 @@ test('a receipt takes more than 100 lines in one document', async () => {
   });
   assert.equal(r.status, 201);
   assert.equal((await pool.query('SELECT count(*)::int n FROM goods_receipt_items')).rows[0].n, 120);
+});
+
+test('one claim names one purchase bill: goods from another bill are claimed apart', async () => {
+  const bill = async id =>
+    (
+      await request('/api/stock/receipts', {
+        body: { items: [{ id, location: 'box', quantity: 1, unit_cost: 7000 }] },
+      })
+    ).body.id;
+  const [a, b] = [await bill('WW005'), await bill('WW004')];
+  const line = (receipt_id, id = 'WW005') => ({ id, location: 'box', quantity: 1, receipt_id });
+  const mixed = await request('/api/claims', {
+    body: { reason: 'สีตก', items: [line(a), line(b, 'WW004')] },
+  });
+  assert.equal(mixed.status, 400);
+  assert.match(mixed.body.error, /บิลเดียว/);
+  assert.equal((await request('/api/claims', { body: { reason: 'สีตก', items: [line(a)] } })).status, 201);
+});
+
+test('everyone reads the privacy notice once; a new version from the manager is read again', async () => {
+  const first = (await request('/api/privacy')).body;
+  assert.equal(first.acknowledged, false);
+  assert.ok(first.body.length > 20);
+  assert.equal((await request('/api/privacy/ack', { body: { version: first.version + 1 } })).status, 409);
+  assert.equal((await request('/api/privacy/ack', { body: { version: first.version } })).status, 200);
+  assert.equal((await request('/api/privacy')).body.acknowledged, true);
+  assert.equal((await request('/api/privacy', { body: { body: 'ข้อความใหม่ที่ยาวพอสำหรับการทดสอบระบบ' } })).status, 403);
+  const made = await request('/api/privacy', {
+    token: manager,
+    body: { body: 'ข้อความใหม่ที่ยาวพอสำหรับการทดสอบระบบ' },
+  });
+  assert.equal(made.status, 201);
+  assert.equal((await request('/api/privacy', { token: manager })).body.acknowledged, true);
+  const again = (await request('/api/privacy')).body;
+  assert.deepEqual([again.version, again.acknowledged], [made.body.version, false]);
+  const seen = (await request('/api/privacy/history', { token: manager })).body;
+  assert.ok(seen.rows.length >= 2);
+  assert.ok((await pool.query("SELECT 1 FROM audit_logs WHERE action='privacy.updated'")).rowCount);
 });

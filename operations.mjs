@@ -1,4 +1,3 @@
-import {transferTotals} from './omise-transfers.mjs';
 // The shop's other jobs: cancelling a bill, refunds, the cash drawer, business days and the day
 // close, cancelling a goods receipt, stock counts, the activity record, the sales report and the
 // records check. (Exchanging goods is in exchanges.mjs.)
@@ -53,7 +52,6 @@ export function mountOperations({
   closesAt,
   roundOf,
   broadcast,
-  finance,
 }) {
   const audit = (c, req, action, reference, details = {}) =>
     c.query('INSERT INTO audit_logs(actor,action,reference,details) VALUES($1,$2,$3,$4)', [
@@ -266,11 +264,15 @@ export function mountOperations({
     );
   });
   // Refund of money received for a sale that was never saved (e.g. transfer received, then checkout failed).
-  app.post('/api/refunds', manager, async (req, res) => {
+  // Staff give it back in cash from the drawer; the manager also from their own money, which the shop
+  // then owes them (SRS T02 appendix C, FR-04.11).
+  app.post('/api/refunds', async (req, res) => {
     const b = refundBody
       .extend({ reason: text(300), payment_record_id: z.uuid() })
       .strict()
       .parse(req.body);
+    if (req.user.role !== 'manager' && (b.paid_from !== 'drawer' || b.method !== 'เงินสด'))
+      throw new ApiError(403, 'พนักงานคืนเงินได้เป็นเงินสดจากลิ้นชักเท่านั้น');
     res
       .status(201)
       .json(await mutate(req, async c => ({ number: await insertRefund(c, req, b, { reason: b.reason }) })));
@@ -1529,7 +1531,38 @@ export function mountOperations({
           [q.from, q.to],
         )
       ).rows[0];
-      const omiseTransfers=await transferTotals(c,q.from,q.to,finance);
+      // FR-07.02–FR-07.04: money by transfer that a person confirmed, in the round it was confirmed,
+      // with its sale and its slip; what still waits for a slip or a check, which is not money; and
+      // confirmations that came after their round had closed, apart.
+      const transfers = {
+        confirmed: (
+          await c.query(
+            `SELECT t.reference,t.amount,t.confirmed_at,cu.name AS confirmed_by,r.business_date::text AS business_date,
+            (SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') FROM sales s WHERE s.id=t.sale_id) AS sale,
+            (SELECT 'EX-'||lpad(e.number::text,5,'0') FROM exchanges e WHERE e.id=t.exchange_id) AS exchange,
+            x.transferred_at,x.reference_no,x.evidence_id
+            FROM transfer_payments t JOIN payment_records r ON r.id=t.payment_record_id JOIN users cu ON cu.id=t.confirmed_by
+            LEFT JOIN transfer_slips x ON x.transfer_id=t.id AND x.result='PASS'
+            WHERE r.business_date BETWEEN $1 AND $2 ORDER BY t.confirmed_at DESC LIMIT 200`,
+            [q.from, q.to],
+          )
+        ).rows,
+        pending: (
+          await c.query(
+            `SELECT count(*)::integer AS count,coalesce(sum(amount),0)::integer AS amount FROM transfer_payments
+            WHERE status IN ('AWAITING_SLIP','TO_REVIEW','NEEDS_FIX') AND business_date BETWEEN $1 AND $2`,
+            [q.from, q.to],
+          )
+        ).rows[0],
+        after_close: (
+          await c.query(
+            `SELECT 'CA-'||lpad(a.number::text,5,'0') AS number,a.business_date::text AS business_date,a.amount,a.status,
+            (SELECT t.reference FROM transfer_payments t WHERE t.id=a.source_id) AS reference
+            FROM close_adjustments a WHERE a.business_date BETWEEN $1 AND $2 ORDER BY a.number DESC LIMIT 200`,
+            [q.from, q.to],
+          )
+        ).rows,
+      };
       await c.query('COMMIT');
       const sum = k => days.reduce((a, r) => a + r[k], 0);
       res.json({
@@ -1549,7 +1582,7 @@ export function mountOperations({
           pieces_without_cost: cost.pieces_uncosted,
         },
         exchanges: { ...exchanges, ...swapped },
-        omise_transfers:omiseTransfers,
+        transfers,
       });
     } catch (e) {
       await c.query('ROLLBACK');

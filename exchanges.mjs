@@ -8,7 +8,7 @@
 //   2. decide    the manager approves or refuses (FR-16)
 //   3. choose    any goods of the shop, at today's price, kept aside on the shelf (FR-17)
 //   4. finish    the difference between what was first paid and today's price is paid (cash, or QR
-//                through the gateway) or given back (from the drawer, or by the manager) (FR-18,
+//                by a confirmed transfer) or given back (from the drawer, or by the manager) (FR-18,
 //                FR-19); the old goods return to the shelf and the new ones leave it together (FR-20)
 //   or cancel    before it is finished: what was kept aside is free again (FR-17)
 //
@@ -154,7 +154,7 @@ export function mountExchanges({
         await c.query(
           `SELECT e.id,e.number,e.status,e.requested_by FROM exchanges e JOIN sales s ON s.id=e.original_sale_id
           WHERE e.status=ANY($1) AND (s.created_at ${BKK})::date+$2::integer<$3::date
-          AND NOT EXISTS(SELECT 1 FROM gateway_payments g WHERE g.exchange_id=e.id AND g.status IN ('PENDING','UNKNOWN'))
+          AND NOT EXISTS(SELECT 1 FROM transfer_payments t WHERE t.exchange_id=e.id AND t.status IN ('AWAITING_SLIP','TO_REVIEW','NEEDS_FIX'))
           ORDER BY e.number FOR UPDATE OF e SKIP LOCKED`,
           [OPEN, EXCHANGE_DAYS, today],
         )
@@ -235,13 +235,13 @@ export function mountExchanges({
   async function view(c, id) {
     const e = (await c.query(`${SELECT} WHERE e.id=$1`, [id])).rows[0];
     if (!e) throw new ApiError(404, 'ไม่พบรายการเปลี่ยนสินค้า');
-    // A QR asked for this exchange's difference: one still open, or money that came in and has
-    // not been used (the QR had closed before the customer paid).
+    // A transfer asked for this exchange's difference: one still open, or confirmed money that has
+    // not been used (the exchange could not be finished when it was confirmed).
     const qr = (
       await c.query(
-        `SELECT g.id,g.internal_ref,g.status,g.amount,g.expires_at,g.payment_record_id,
-        coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=g.payment_record_id AND a.account='unallocated'),0)::integer AS available
-        FROM gateway_payments g WHERE g.exchange_id=$1 ORDER BY g.number DESC`,
+        `SELECT t.id,t.reference AS internal_ref,t.status,t.amount,t.payment_record_id,
+        coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=t.payment_record_id AND a.account='unallocated'),0)::integer AS available
+        FROM transfer_payments t WHERE t.exchange_id=$1 ORDER BY t.number DESC`,
         [id],
       )
     ).rows;
@@ -249,8 +249,8 @@ export function mountExchanges({
     return {
       ...e,
       last_day: sale ? shiftDay(sale.bought_on, EXCHANGE_DAYS) : null,
-      qr_open: qr.find(g => g.status === 'PENDING' || g.status === 'UNKNOWN') ?? null,
-      qr_money: qr.find(g => g.status === 'SUCCEEDED' && g.available > 0) ?? null,
+      qr_open: qr.find(g => ['AWAITING_SLIP', 'TO_REVIEW', 'NEEDS_FIX'].includes(g.status)) ?? null,
+      qr_money: qr.find(g => g.status === 'CONFIRMED' && g.available > 0) ?? null,
     };
   }
   app.get('/api/exchanges', async (req, res) => {
@@ -408,19 +408,19 @@ export function mountExchanges({
     );
   });
 
-  // While a QR for the difference is open, nothing about the exchange may change: the customer
-  // may be paying the amount shown.
+  // While a transfer for the difference is open, nothing about the exchange may change: the
+  // customer may be paying the amount shown.
   async function noOpenQr(c, id) {
     const g = (
       await c.query(
-        "SELECT internal_ref FROM gateway_payments WHERE exchange_id=$1 AND status IN ('PENDING','UNKNOWN') LIMIT 1",
+        "SELECT reference FROM transfer_payments WHERE exchange_id=$1 AND status IN ('AWAITING_SLIP','TO_REVIEW','NEEDS_FIX') LIMIT 1",
         [id],
       )
     ).rows[0];
     if (g)
       throw new ApiError(
         409,
-        `มีรายการชำระ QR ${g.internal_ref} ของการเปลี่ยนนี้ที่ยังไม่ทราบผล ตรวจผลหรือยกเลิก QR นั้นก่อน`,
+        `มีรายการโอน ${g.reference} ของการเปลี่ยนนี้ที่ยังไม่เสร็จ ตรวจสลิปหรือยกเลิกรายการโอนนั้นก่อน`,
       );
   }
   const release = (c, id) =>
@@ -559,7 +559,7 @@ export function mountExchanges({
 
   // ---- 4. Finish (FR-18, FR-19, FR-20). `expected` is the difference the cashier (or the
   // customer's QR) was shown: when the figures have moved since, nothing is done.
-  // Money: `cash` {received} or `paymentId` (money the gateway confirmed) when the customer pays;
+  // Money: `cash` {received} or `paymentId` (a confirmed transfer) when the customer pays;
   // `refund` {method, paid_from, evidence_id} when the shop gives back; neither when they are level.
   async function finish(
     c,
@@ -591,7 +591,7 @@ export function mountExchanges({
       if (refund || (cash === null) === (paymentId === null))
         throw new ApiError(
           400,
-          'ลูกค้าต้องจ่ายส่วนต่าง: ระบุว่ารับเงินสด หรือใช้เงินที่ Payment Gateway ยืนยันแล้ว',
+          'ลูกค้าต้องจ่ายส่วนต่าง: ระบุว่ารับเงินสด หรือใช้เงินโอนที่ตรวจยืนยันแล้ว',
         );
       if (cash) {
         if (cash.received < difference) throw new ApiError(400, 'เงินที่รับน้อยกว่าส่วนต่าง');
@@ -612,7 +612,8 @@ export function mountExchanges({
       } else {
         const p = (await c.query('SELECT * FROM payment_records WHERE id=$1 FOR UPDATE', [paymentId]))
           .rows[0];
-        if (!p || p.source !== 'gateway') throw new ApiError(404, 'ไม่พบเงินรับที่ Payment Gateway ยืนยัน');
+        if (!p || !['gateway', 'transfer'].includes(p.source))
+          throw new ApiError(404, 'ไม่พบเงินโอนที่ตรวจยืนยันแล้ว');
         const available = Number(
           (
             await c.query(
@@ -760,8 +761,8 @@ export function mountExchanges({
     );
   });
 
-  // ---- For the payment gateway (gateway.mjs): what a QR for an exchange is asked for, and
-  // finishing the exchange the moment its money is confirmed.
+  // ---- For transfers (transfers.mjs): what a transfer for an exchange is asked for, and finishing
+  // the exchange the moment its money is confirmed.
   exchange.quote = async (c, id) => {
     const x = await locked(c, id);
     if (x.status !== 'approved') throw new ApiError(409, 'รายการเปลี่ยนนี้ยังไม่ได้อนุมัติ หรือปิดไปแล้ว');

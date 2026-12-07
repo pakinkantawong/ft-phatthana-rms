@@ -2,11 +2,9 @@
 // and listens for the API and its live updates.
 import { createPool } from './database.mjs';
 import { createApp } from './app.mjs';
-import { configuredGateway } from './omise.mjs';
 const pool = createPool();
 await pool.query('SELECT 1');
-const { app, attachWebSocket, finance } = createApp(pool, process.env.JWT_SECRET, {
-  gateway: configuredGateway(pool),
+const { app, attachWebSocket } = createApp(pool, process.env.JWT_SECRET, {
   webDir: process.env.WEB_DIR || null,
   https: process.env.PLAIN_HTTP !== 'true',
 });
@@ -14,14 +12,12 @@ const server = app.listen(Number(process.env.PORT ?? 3200), process.env.HOST ?? 
   console.log('F.T. Phatthana Cloud RMS ready; PostgreSQL connection verified'),
 );
 const wss = attachWebSocket(server);
-finance.start();
 let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
   const timeout = setTimeout(() => process.exit(1), 10000);
   timeout.unref();
-  await finance.stop();
   wss.clients.forEach(socket => socket.terminate());
   wss.close();
   server.close(async () => {

@@ -85,7 +85,21 @@ SELECT 'WK-'||lpad(w.number::text,5,'0') AS "เลขที่ส่งมอ�
   CASE WHEN w.cancelled_at IS NOT NULL THEN 'ยกเลิกแล้ว' WHEN w.confirmed_at IS NOT NULL THEN 'ผู้จัดการยืนยันแล้ว' ELSE 'รอผู้จัดการยืนยัน' END AS "สถานะ"
 FROM weekly_summaries w JOIN users h ON h.id=w.handed_by LEFT JOIN users k ON k.id=w.confirmed_by ORDER BY w.week_start DESC, w.number DESC;
 
--- Payments asked of the payment gateway (QR), with where each stands.
+-- Transfers through the shop's QR (SRS T02 F-08), with the slip a person checked and the result.
+CREATE VIEW report."รายการโอนและสลิป" AS
+SELECT t.reference AS "เลขอ้างอิง", to_char(t.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาเริ่ม", u.name AS "ผู้เริ่ม",
+  (t.amount/100.0)::numeric(12,2) AS "ยอดที่ต้องโอน (บาท)",
+  CASE t.status WHEN 'AWAITING_SLIP' THEN 'รอหลักฐาน' WHEN 'TO_REVIEW' THEN 'รอตรวจ' WHEN 'NEEDS_FIX' THEN 'ต้องแก้ไข'
+    WHEN 'CONFIRMED' THEN 'ยืนยันแล้ว (ตรวจด้วยคน)' ELSE 'ยกเลิก' END AS "สถานะ",
+  to_char(x.transferred_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาโอนตามสลิป", x.reference_no AS "เลขอ้างอิงในสลิป",
+  to_char(t.confirmed_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลายืนยัน", cu.name AS "ผู้ยืนยัน",
+  (SELECT 'FT-'||lpad(s.number::text,5,'0') FROM sales s WHERE s.id=t.sale_id) AS "บิล",
+  (SELECT 'EX-'||lpad(e.number::text,5,'0') FROM exchanges e WHERE e.id=t.exchange_id) AS "การเปลี่ยนสินค้า",
+  (coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=t.payment_record_id AND a.account='unallocated'),0)/100.0)::numeric(12,2) AS "เงินที่ยังไม่ได้ออกบิลหรือคืน (บาท)"
+FROM transfer_payments t JOIN users u ON u.id=t.created_by LEFT JOIN users cu ON cu.id=t.confirmed_by
+LEFT JOIN transfer_slips x ON x.transfer_id=t.id AND x.result='PASS' ORDER BY t.number DESC;
+
+-- Payments asked of the payment gateway before 2.17.0 (history; no gateway is used since).
 CREATE VIEW report."ชำระผ่าน QR" AS
 SELECT g.internal_ref AS "เลขอ้างอิง", to_char(g.created_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD HH24:MI') AS "วันเวลาสร้าง", u.name AS "ผู้สร้าง",
   (g.amount/100.0)::numeric(12,2) AS "ยอดที่ต้องรับ (บาท)",
@@ -224,6 +238,7 @@ FROM payment_attempts a LEFT JOIN payment_records r ON r.attempt_id=a.id LEFT JO
 CREATE VIEW se02."PaymentRecord" AS
 SELECT r.id AS "ID", r.attempt_id AS "PaymentAttempt_ID", (SELECT g.id FROM gateway_payments g WHERE g.payment_record_id=r.id) AS "GatewayPayment_ID",
   CASE WHEN r.source='gateway' THEN 'GATEWAY_QR' WHEN r.method='เงินสด' THEN 'CASH' ELSE 'TRANSFER' END AS "Channel",
+  (SELECT t.id FROM transfer_payments t WHERE t.payment_record_id=r.id) AS "TransferPayment_ID",
   r.amount AS "Amount", r.evidence_id AS "EvidenceRef", r.created_at AS "ReceivedDateTime",
   coalesce(r.business_date,(r.created_at AT TIME ZONE 'Asia/Bangkok')::date) AS "BusinessDate" FROM payment_records r;
 CREATE VIEW se02."GatewayPayment" AS
@@ -231,6 +246,25 @@ SELECT id AS "ID", payment_record_id AS "PaymentRecord_ID", sale_id AS "Sale_ID"
   internal_ref AS "InternalRef", provider_ref AS "ProviderRef", amount AS "RequestedAmount", currency AS "Currency", qr_payload AS "QrPayload",
   status AS "Status", created_at AS "CreatedDateTime", expires_at AS "ExpiresDateTime", paid_at AS "PaidDateTime",
   last_checked_at AS "LastCheckedDateTime", closed_at AS "ClosedDateTime" FROM gateway_payments;
+-- SRS T02 F-08: the shop's QR, transfers, their slips, and adjustments of closed rounds.
+CREATE VIEW se02."StoreQr" AS
+SELECT id AS "ID", image_id AS "QrImageRef", receiver_name AS "ReceiverName", account_text AS "AccountText",
+  CASE WHEN active THEN 'ACTIVE' ELSE 'RETIRED' END AS "Status", created_by AS "SetBy", created_at AS "SetDateTime",
+  retired_by AS "RetiredBy", retired_at AS "RetiredDateTime" FROM store_qrs;
+CREATE VIEW se02."TransferPayment" AS
+SELECT id AS "ID", reference AS "Reference", store_qr_id AS "StoreQr_ID", amount AS "Amount", status AS "Status",
+  sale_id AS "Sale_ID", exchange_id AS "Exchange_ID", payment_record_id AS "PaymentRecord_ID", business_date AS "BusinessDate",
+  created_by AS "CreatedBy", created_at AS "CreatedDateTime", confirmed_by AS "ConfirmedBy", confirmed_at AS "ConfirmedDateTime",
+  cancelled_by AS "CancelledBy", cancelled_at AS "CancelledDateTime" FROM transfer_payments;
+CREATE VIEW se02."TransferSlip" AS
+SELECT id AS "ID", transfer_id AS "TransferPayment_ID", evidence_id AS "FileRef", sha256 AS "FileSHA256", amount AS "SlipAmount",
+  transferred_at AS "TransferredDateTime", nullif(reference_no,'') AS "SlipReference", uploaded_by AS "UploadedBy",
+  uploaded_at AS "UploadedDateTime", result AS "CheckResult", checked_by AS "CheckedBy", checked_at AS "CheckedDateTime",
+  reason AS "Reason" FROM transfer_slips;
+CREATE VIEW se02."CloseAdjustment" AS
+SELECT id AS "ID", business_date AS "DailyClose_BusinessDate", source_type AS "SourceType", source_id AS "Source_ID",
+  amount AS "Amount", method AS "Channel", status AS "Status", created_by AS "CreatedBy", created_at AS "CreatedDateTime",
+  decided_by AS "ApprovedBy", decided_at AS "ApprovedDateTime" FROM close_adjustments;
 CREATE VIEW se02."PaymentEvent" AS
 SELECT id AS "ID", gateway_payment_id AS "GatewayPayment_ID", provider_event_id AS "ProviderEventId", source||':'||event_type AS "EventType",
   received_at AS "ReceivedDateTime", verification AS "VerificationResult", processing AS "ProcessingStatus" FROM payment_events;

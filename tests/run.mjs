@@ -4,12 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
 const suites = {
-  unit: ['test/database-config.test.mjs', 'test/omise.test.mjs'],
-  integration: [
-    'test/api.test.mjs',
-    'test/operations.test.mjs',
-    'test/webhook-proxy.test.mjs',
-  ],
+  unit: ['test/database-config.test.mjs'],
+  integration: ['test/api.test.mjs', 'test/operations.test.mjs'],
 };
 const [suite, ...options] = process.argv.slice(2);
 if (!Object.hasOwn(suites, suite) || options.some(option => option !== '--coverage')) {

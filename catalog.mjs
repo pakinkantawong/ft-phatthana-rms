@@ -668,6 +668,66 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     for (const socket of sockets) if (socket.user?.id === result.id) socket.close(1008, 'Account updated');
     res.json(result);
   });
+  // Privacy notice (SRS T02 DR-04/DR-05): what data the shop keeps and why. Everyone reads the
+  // newest version and acknowledges it once; the manager may edit the text (TBD-03), and each edit
+  // is a new version everyone is asked to read again.
+  const privacyNow = async userId =>
+    (
+      await pool.query(
+        `SELECT p.version,p.body,p.created_at,u.privacy_version,u.privacy_ack_at
+        FROM privacy_notices p CROSS JOIN users u WHERE u.id=$1 ORDER BY p.version DESC LIMIT 1`,
+        [userId],
+      )
+    ).rows[0] ?? null;
+  app.get('/api/privacy', async (req, res) => {
+    const p = await privacyNow(req.user.id);
+    if (!p) return res.json({ version: null, body: '', acknowledged: true, ack_at: null });
+    res.json({
+      version: p.version,
+      body: p.body,
+      updated_at: p.created_at,
+      acknowledged: p.privacy_version === p.version,
+      ack_at: p.privacy_version === p.version ? p.privacy_ack_at : null,
+    });
+  });
+  app.post('/api/privacy/ack', async (req, res) => {
+    const b = z.object({ version: z.number().int().positive() }).strict().parse(req.body);
+    const p = await privacyNow(req.user.id);
+    if (!p || p.version !== b.version)
+      throw new ApiError(409, 'ข้อความแจ้งเรื่องข้อมูลส่วนบุคคลมีฉบับใหม่ กรุณาอ่านฉบับล่าสุดอีกครั้ง');
+    await pool.query('UPDATE users SET privacy_version=$1,privacy_ack_at=now() WHERE id=$2', [b.version, req.user.id]);
+    res.json({ ok: true, version: b.version });
+  });
+  app.get('/api/privacy/history', manager, async (req, res) =>
+    res.json({
+      rows: (
+        await pool.query(
+          'SELECT p.version,p.body,p.created_at,u.name AS created_by FROM privacy_notices p LEFT JOIN users u ON u.id=p.created_by ORDER BY p.version DESC LIMIT 50',
+        )
+      ).rows,
+      acks: (
+        await pool.query(
+          'SELECT name,role,privacy_version,privacy_ack_at FROM users WHERE active ORDER BY name',
+        )
+      ).rows,
+    }),
+  );
+  app.post('/api/privacy', manager, async (req, res) => {
+    const b = z.object({ body: z.string().trim().min(20).max(4000) }).strict().parse(req.body);
+    const row = await mutate(req, async c => {
+      const r = (
+        await c.query('INSERT INTO privacy_notices(body,created_by) VALUES($1,$2) RETURNING version,created_at', [
+          b.body,
+          req.user.id,
+        ])
+      ).rows[0];
+      // The manager who wrote it has read it.
+      await c.query('UPDATE users SET privacy_version=$1,privacy_ack_at=now() WHERE id=$2', [r.version, req.user.id]);
+      await audit(c, req, 'privacy.updated', String(r.version), { length: b.body.length });
+      return r;
+    });
+    res.status(201).json(row);
+  });
   app.get('/api/sales', async (req, res) => {
     const q = z
       .object({

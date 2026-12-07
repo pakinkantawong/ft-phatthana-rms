@@ -1,4 +1,3 @@
-import {createFinanceSync,transferTotals} from '../omise-transfers.mjs';
 import {sessionFetch,cookieFor} from './session-client.mjs';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -577,7 +576,7 @@ test('legacy upgrade and repeat preserve receipt, stock, request and sequence; d
     const before = await snapshot();
     const wrapper = { connect: async () => ({ query: c.query.bind(c), release() {} }) };
     const preview = await runMigrations(wrapper, { dryRun: true });
-    assert.equal(preview.applied.length, 36);
+    assert.equal(preview.applied.length, 37);
     assert.equal((await c.query("SELECT to_regclass('schema_migrations') name")).rows[0].name, null);
     assert.deepEqual(await snapshot(), before);
     await runMigrations(wrapper);
@@ -587,7 +586,7 @@ test('legacy upgrade and repeat preserve receipt, stock, request and sequence; d
     assert.equal((await c.query('SELECT model_id FROM products')).rows[0].model_id, 'OLD');
     // 025: factory barcodes are gone; the shop scans its own labels, which carry the product code.
     assert.equal((await c.query("SELECT to_regclass('barcode_refs') name")).rows[0].name, null);
-    assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n, 36);
+    assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n, 37);
     // 010: an account made before the upgrade is not locked and has no wrong tries counted.
     assert.deepEqual((await c.query('SELECT failed_logins,locked_until FROM users')).rows, [
       { failed_logins: 0, locked_until: null },
@@ -1769,8 +1768,8 @@ test('readable views show the shop in Thai and under the SE02 names without expo
       "SELECT table_schema s,table_name n FROM information_schema.views WHERE table_schema IN ('report','se02') ORDER BY 1,2",
     )
   ).rows;
-  assert.equal(views.filter(v => v.s === 'se02').length, 42);
-  assert.equal(views.filter(v => v.s === 'report').length, 16);
+  assert.equal(views.filter(v => v.s === 'se02').length, 46);
+  assert.equal(views.filter(v => v.s === 'report').length, 17);
   for (const v of views) await pool.query(`SELECT * FROM ${v.s}."${v.n}" LIMIT 1`);
   const columns = (
     await pool.query(
@@ -1787,7 +1786,7 @@ test('readable views show the shop in Thai and under the SE02 names without expo
         "SELECT count(*)::int n FROM information_schema.views WHERE table_schema IN ('report','se02')",
       )
     ).rows[0].n,
-    58,
+    63,
   );
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, 1);
   // The two schemas are rebuilt by dropping them, so one that holds anything else is left alone.
@@ -1932,6 +1931,7 @@ test('an app that is too old, or does not say its version, is told to update and
     '2.4.0',
     '2.5.0',
     '2.6.0',
+    '2.16.12',
   ]) {
     const r = await call('/api/state', version);
     assert.equal(r.status, 426, String(version));
@@ -1951,12 +1951,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.16.12', '2.17.0', '3.0.0'])
+  for (const version of [MIN_APP, '2.17.0', '2.17.1', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
-  assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '035_automatic_omise_finance']);
-  assert.equal(API_VERSION, '2.16.12');
+  assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '036_shop_qr_slips']);
+  assert.equal(API_VERSION, '2.17.0');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2093,7 +2093,7 @@ test('every module the service loads is named in the files the cloud image is bu
   const folder = fileURLToPath(new URL('..', import.meta.url));
   const loaded = await serviceModules(folder);
   // The check follows the imports: it sees the modules that make up the service today.
-  for (const f of ['server.mjs', 'app.mjs', 'operations.mjs', 'exchanges.mjs', 'gateway.mjs'])
+  for (const f of ['server.mjs', 'app.mjs', 'operations.mjs', 'exchanges.mjs', 'transfers.mjs'])
     assert.ok(loaded.includes(f), f);
   assert.deepEqual(await modulesNotInImage(folder), []);
 });
@@ -2363,7 +2363,7 @@ test('staff adds unpriced products, edits sizes, and cannot sell until a manager
   await pool.query("UPDATE stock SET quantity=3 WHERE product_id=$1 AND location='shelf'", [p.id]);
   for (const [route, data] of [
     ['/api/sales', sale({ [p.id]: 1 }, { location: 'shelf' })],
-    ['/api/gateway/payments', { cart: { [p.id]: 1 } }],
+    ['/api/transfers', { cart: { [p.id]: 1 } }],
   ]) {
     const result = await request(route, { body: data });
     assert.equal(result.status, 409);
@@ -2554,13 +2554,9 @@ test(
     };
     const sockets = [];
     try {
-      // Synthetic catalog only; imports and sales use this test-owned local database.
+      // Read the approved catalog only. All imports and sales below use this test-owned local database.
       const { items, problems } = readProposal(
-        [
-          'รหัสผู้ขาย,แถวในไฟล์,รหัสรุ่น (เสนอ),ชื่อสินค้า,สี,ไซซ์,รหัสสินค้า (เสนอ),ราคาขาย (ราคาในไฟล์)',
-          ...Array.from({ length: 3117 }, (_, i) =>
-            `VK,${i + 1},TEST${i},Synthetic product ${i},Blue,M,SYN${String(i).padStart(5, '0')},100`),
-        ].join('\n'),
+        await readFile(new URL('../../data-import/2026-10/สินค้า-เสนอรหัส.csv', import.meta.url), 'utf8'),
       );
       assert.deepEqual(problems, []);
       assert.equal(items.length, 3117);
@@ -2734,15 +2730,12 @@ test('NFR-17 HttpOnly cookies, CSRF, idle timeout, absolute expiry, logout and r
   c=await signIn();assert.equal((await invoke(c,'/api/auth/logout','POST')).status,200);assert.equal((await invoke(c)).status,401);
 });
 
-test('FR-31 manual finance routes are removed and simulator never invents fees',async()=>{
-  const before=await counts();
-  assert.equal((await request('/api/omise-transfers',{token:manager,body:{}})).status,404);
-  assert.equal((await request('/api/omise-transfers/'+randomUUID()+'/cancel',{token:manager,body:{reason:'wrong'}})).status,404);
-  const engine=createFinanceSync({pool:{connect(){throw Error('disabled must not connect');}},gateway:null});
-  assert.deepEqual(await engine.run(),{skipped:'disabled'});
+test('SRS T02 F-08: the payment gateway and Omise routes are gone; transfers are checked by a person',async()=>{
+  for(const [route,body] of [['/api/omise-transfers',{}],['/api/gateway/payments',{cart:{}}],['/api/gateway/simulator',{action:'pay'}],['/gateway/webhook',{}]])
+    assert.equal((await request(route,{token:manager,body})).status,404,route);
   const report=(await request('/api/reports/sales?from=2026-10-27&to=2026-10-27',{token:manager})).body;
-  assert.equal(report.omise_transfers.sync.mode,'SIMULATOR');assert.equal(report.omise_transfers.sync.enabled,false);
-  assert.deepEqual(await counts(),before);
+  assert.equal(report.omise_transfers,undefined);
+  assert.deepEqual(report.transfers.pending,{count:0,amount:0});
 });
 
 test('NFR-21 evidence accepts PDF through 5 MB, rejects spoofed types and oversized files, and stays private',async()=>{
@@ -2768,56 +2761,4 @@ test('NFR-18 separate IPs do not lock each other and parallel failures cannot by
     assert.equal((await login('203.0.113.10',password)).status,429);
     assert.equal((await login('203.0.113.11',password)).status,200);
   } finally {await new Promise(resolve=>http.close(resolve));}
-});
-
-
-test('FR-31 automatic sync resumes pagination, revisits old pending transfers, separates payment fees and never posts sales or cash',async()=>{
-  await pool.query('TRUNCATE omise_finance_transfers,omise_charge_fees,omise_finance_sync');
-  const before=await counts();
-  const baseTransfer={livemode:false,created_at:'2020-01-01T00:00:00Z',paid_at:null,status:'PENDING',gross:100000,fee:2000,fee_vat:140,deposited:97860,recipient:'recp_test_default',bank:'Test Bank'};
-  let paid=false,failCharge=true;const offsets=[];
-  const reader={
-    async listTransfers(q){offsets.push(q.offset);if(Date.parse(q.from)>Date.parse('2020-01-01T00:00:00Z'))return {rows:[],scanned:0,total:0};return {rows:[{...baseTransfer,id:'trsf_test_'+(q.offset===0?'old':'new')}],scanned:1,total:2};},
-    async transfer({id}){return {...baseTransfer,id,status:paid?'PAID':'PENDING',paid_at:paid?'2026-10-26T18:00:00Z':null};},
-    async charge(){if(failCharge)throw Error('provider unavailable');return {amount:18000,fee:297,fee_vat:21,net:17682,paid_at:'2026-10-26T18:00:00Z'};},
-  };
-  const actor=(await pool.query("SELECT id FROM users WHERE username='01'")).rows[0].id;
-  const id=randomUUID();
-  await pool.query("INSERT INTO payment_attempts(id,actor,method) VALUES($1,$2,'พร้อมเพย์')",[id,actor]);
-  await pool.query("INSERT INTO payment_records(id,attempt_id,amount,method,actor,source) VALUES($1,$1,18000,'พร้อมเพย์',$2,'gateway')",[id,actor]);
-  await pool.query(`INSERT INTO gateway_payments(id,provider,provider_ref,internal_ref,amount,status,expires_at,paid_at,created_by,intent,payment_record_id)
-    VALUES($1,'OMISE','chrg_test_fee','FTQ261027-00100',18000,'SUCCEEDED',now(),now(),$2,'{}',$1)`,[id,actor]);
-  const makeEngine=()=>createFinanceSync({pool,gateway:{provider:'OMISE',testMode:true,finance:reader},pageBudget:1,now:()=>new Date('2026-10-27T01:00:00Z')});
-  let engine=makeEngine();
-  assert.equal((await engine.run()).error,true); // transfer page committed; fee lookup stays unknown
-  let state=(await pool.query('SELECT * FROM omise_finance_sync')).rows[0];assert.equal(state.page_offset,1);assert.equal(state.last_success_at,null);assert.ok(state.last_error);
-  await engine.stop();engine=makeEngine(); // resume from persisted state after restart
-  failCharge=false;await engine.run();assert.deepEqual(offsets,[0,1]);
-  state=(await pool.query('SELECT * FROM omise_finance_sync')).rows[0];assert.ok(state.last_success_at);assert.equal(state.to_at,null);
-  let totals=await transferTotals(pool,'2026-10-27','2026-10-27',engine);assert.equal(totals.deposited,'0');assert.equal(totals.charge_fees.fee,'318');
-  paid=true;await engine.run(); // old creation date still gets polled independently
-  await engine.run(); // finish repeated pagination
-  totals=await transferTotals(pool,'2026-10-27','2026-10-27',engine);assert.equal(totals.count,2);assert.equal(totals.deposited,'195720');assert.equal(totals.fee,'4280');
-  const audits=(await pool.query("SELECT count(*)::int AS n FROM audit_logs WHERE action='omise.transfer_synced'")).rows[0].n;
-  await engine.run();await engine.run();
-  assert.equal((await pool.query("SELECT count(*)::int AS n FROM audit_logs WHERE action='omise.transfer_synced'")).rows[0].n,audits);
-  assert.equal((await pool.query('SELECT count(*)::int AS n FROM cash_movements')).rows[0].n,0);
-  assert.deepEqual(await counts(),before);
-  await engine.stop();
-});
-
-
-test('FR-31 pagination restarts its fixed window when provider records disappear mid-scan',async()=>{
-  await pool.query('TRUNCATE omise_finance_transfers,omise_charge_fees,omise_finance_sync');
-  let first=true;const offsets=[];
-  const row={livemode:false,created_at:'2026-10-26T00:00:00Z',paid_at:'2026-10-27T00:00:00Z',status:'PAID',gross:10000,fee:0,fee_vat:0,deposited:10000,recipient:'recp_test_default',bank:'Test Bank'};
-  const engine=createFinanceSync({pool,pageBudget:1,gateway:{provider:'OMISE',testMode:true,finance:{
-    async listTransfers(q){offsets.push(q.offset);const total=first?3:2;first=false;return {rows:[{...row,id:'trsf_test_'+q.offset}],scanned:1,total};},
-    async transfer(){throw Error('paid records need no pending retry');},async charge(){throw Error('no charge expected');},
-  }}});
-  for(let n=0;n<4;n++)await engine.run();
-  assert.deepEqual(offsets,[0,1,0,1]);
-  const state=(await pool.query('SELECT * FROM omise_finance_sync')).rows[0];assert.ok(state.last_success_at);assert.equal(state.to_at,null);
-  assert.equal((await pool.query('SELECT count(*)::int AS n FROM omise_finance_transfers')).rows[0].n,2);
-  await engine.stop();
 });
