@@ -6,7 +6,7 @@
 
 | เอกสาร | ไฟล์ | ฉบับ/สถานะ |
 |---|---|---|
-| SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.0 วันที่ 7 ธ.ค. 2569 ชุด first-reviewed ล่าสุดจากเจ้าของ |
+| SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.0 วันที่ 7 ธ.ค. 2569 ชุด v1.0-verified ที่เจ้าของเลือก |
 | RTM ปัจจุบัน | [rtm-current.md](vv/rtm-current.md) | ถอดจาก SRS 139 รายการ รอทบทวน/ทดสอบ |
 | การเทียบขอบเขตใหม่กับของเดิม | [srs-v1.1-alignment.md](vv/srs-v1.1-alignment.md) | QR ร้าน/ตรวจสลิปด้วยคนต่างจาก Omise ในโค้ดเดิม |
 | SDD | [SDD-T02.md](design/SDD-T02.md), [Word](design/SDD-T02.docx), [PDF](design/SDD-T02.pdf) | 1.0 อธิบายโค้ดเดิม ยังไม่ยืนยันความตรงกับ SRS 1.1 |
@@ -44,4 +44,4 @@ D05 ใช้ [SE02 ฉบับสมบูรณ์ PDF](srs/proposal.pdf) แ
 
 แม่แบบและรายการส่งงาน: [ENGSE601](https://se-rmutl.github.io/engse601/deliverables.html)
 
-เอกสารปัจจุบันเปลี่ยนเป็นชุด first-reviewed วันที่ 7 ธันวาคม ดู [บันทึก baseline](vv/srs-current-baseline.md) รายงานที่อ้าง SRS 1.1 วันที่ 6 ธันวาคมยังเป็นหลักฐานของรุ่นเดิม
+เอกสารปัจจุบันเป็นชุด v1.0-verified ฉบับวันที่ 7 ธันวาคม อัปโหลดวันที่ 8 ธันวาคม 2569 ดู [บันทึก baseline](vv/srs-current-baseline.md) รายงานที่อ้าง SRS 1.1 วันที่ 6 ธันวาคมยังเป็นหลักฐานของรุ่นเดิม
