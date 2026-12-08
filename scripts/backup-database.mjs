@@ -10,7 +10,7 @@
 //       Read-only: compares the live database with the fingerprint (after a migration).
 //
 // The dump is not encrypted: keep the backups folder private. Nothing here writes to the cloud.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { rootCertificates } from 'node:tls';
@@ -247,23 +247,34 @@ async function verify(directory, migrate) {
   try {
     await database.initialise();
     await database.start();
-    await run(
-      path.join(bin, 'pg_restore.exe'),
-      [
-        '--exit-on-error',
-        '--no-owner',
-        '--no-acl',
-        '--dbname=postgres',
-        path.join(directory, 'database.dump'),
-      ],
-      {
-        PGHOST: '127.0.0.1',
-        PGPORT: String(port),
-        PGUSER: 'restore',
-        PGPASSWORD: password,
-        PGSSLMODE: 'disable',
-      },
-    );
+    // Neon marks the columns of tables made on it with a setting of its own (pg_attver), which
+    // plain PostgreSQL refuses. The dump is turned into SQL, those settings alone are left out,
+    // and the rest is run as it is; the dump itself is not changed.
+    const script = path.join(directory, `restore-${port}.sql`);
+    await run(path.join(bin, 'pg_restore.exe'), [
+      '--no-owner',
+      '--no-acl',
+      '--file=' + script,
+      path.join(directory, 'database.dump'),
+    ]);
+    const sql = await readFile(script, 'utf8');
+    const neonOnly = /^ALTER TABLE ONLY [^\n]+ ALTER COLUMN [^\n]+ SET \(pg_attver=\d+\);\r?\n/gm;
+    await writeFile(script, sql.replace(neonOnly, ''));
+    try {
+      await run(
+        path.join(bin, 'psql.exe'),
+        ['--no-psqlrc', '--quiet', '--set=ON_ERROR_STOP=1', '--single-transaction', '--dbname=postgres', '--file=' + script],
+        {
+          PGHOST: '127.0.0.1',
+          PGPORT: String(port),
+          PGUSER: 'restore',
+          PGPASSWORD: password,
+          PGSSLMODE: 'disable',
+        },
+      );
+    } finally {
+      await rm(script, { force: true });
+    }
     pool = new pg.Pool({ host: '127.0.0.1', port, user: 'restore', password, database: 'postgres' });
     const restored = differences(manifest.tables, await fingerprint(pool, manifest.tables));
     if (restored.length)

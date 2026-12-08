@@ -49,7 +49,7 @@ export function mountTransfers({
   const now = () => clock.now();
   const SELECT = `SELECT t.id,t.reference,t.amount,t.status,t.intent,t.exchange_id,t.business_date::text AS business_date,
     t.created_at,u.name AS created_by,t.created_by AS created_by_id,t.confirmed_at,cu.name AS confirmed_by,
-    t.cancelled_at,t.cancel_reason,t.payment_record_id,t.sale_id,t.sale_error,
+    t.cancelled_at,t.cancel_reason,t.payment_record_id,t.sale_id,t.sale_error,t.store_qr_id,
     q.receiver_name,q.account_text,
     (SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') FROM sales s WHERE s.id=t.sale_id) AS sale,
     (SELECT 'EX-'||lpad(e.number::text,5,'0') FROM exchanges e WHERE e.id=t.exchange_id) AS exchange,
@@ -128,10 +128,14 @@ export function mountTransfers({
     ).rows[0] ?? null;
   app.get('/api/store-qr', async (req, res) => res.json({ active: await activeQr(pool) }));
   // Everyone at the till shows this picture to customers, so it is not limited to its uploader.
+  // A transfer shows the QR it was started with (?id=), even if the manager has set a new one
+  // since: the customer pays the account named on that transfer.
   app.get('/api/store-qr/image', async (req, res) => {
+    const q = z.object({ id: z.uuid().optional() }).strict().parse(req.query);
     const row = (
       await pool.query(
-        'SELECT f.mime,f.bytes FROM store_qrs q JOIN evidence_files f ON f.id=q.image_id WHERE q.active',
+        'SELECT f.mime,f.bytes FROM store_qrs q JOIN evidence_files f ON f.id=q.image_id WHERE ($1::uuid IS NULL AND q.active) OR q.id=$1',
+        [q.id ?? null],
       )
     ).rows[0];
     if (!row) throw new ApiError(404, 'ร้านยังไม่ได้ตั้งค่า QR');
@@ -264,8 +268,28 @@ export function mountTransfers({
       .object({ follow: z.enum(['1', '0']).default('0') })
       .strict()
       .parse(req.query);
-    const rows = (await pool.query(`${SELECT} ORDER BY t.number DESC LIMIT 200`)).rows.map(shape);
-    res.json({ rows: q.follow === '1' ? rows.filter(t => t.follow) : rows });
+    // What is left to do is chosen before the limit, so an old one still waiting is not cut off.
+    const rows = (
+      await pool.query(
+        `${SELECT} WHERE $1='0' OR t.status=ANY($2) OR (t.status='CONFIRMED' AND coalesce((SELECT sum(a.amount)
+        FROM payment_allocations a WHERE a.payment_id=t.payment_record_id AND a.account='unallocated'),0)>0)
+        ORDER BY t.number DESC LIMIT 200`,
+        [q.follow, OPEN],
+      )
+    ).rows.map(shape);
+    res.json({ rows });
+  });
+  // The slip's picture, for whoever checks it: the person checking is often not the one who
+  // attached it, so it is not limited to its uploader like other evidence (FR-08.05).
+  app.get('/api/transfers/:id/slips/:slip/image', async (req, res) => {
+    const row = (
+      await pool.query(
+        'SELECT f.mime,f.bytes FROM transfer_slips x JOIN evidence_files f ON f.id=x.evidence_id WHERE x.id=$1 AND x.transfer_id=$2',
+        [z.uuid().parse(req.params.slip), z.uuid().parse(req.params.id)],
+      )
+    ).rows[0];
+    if (!row) throw new ApiError(404, 'ไม่พบรูปสลิป');
+    res.set('Cache-Control', 'private, no-store').type(row.mime).send(row.bytes);
   });
   app.get('/api/transfers/:id', async (req, res) => res.json(await view(pool, z.uuid().parse(req.params.id))));
 
@@ -440,6 +464,9 @@ export function mountTransfers({
         }
         if (!Object.values(b.checks).every(Boolean))
           throw new ApiError(400, 'ตรวจให้ครบทุกข้อก่อนยืนยัน: ชื่อผู้รับ ยอดเงิน วันเวลา และยอดเข้าบัญชีร้าน');
+        // Two confirmations of the same file at once are taken one after the other, so the second
+        // finds the first and is refused in words rather than by the database.
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('slip:'||$1,0))", [slip.sha256]);
         if (slip.amount !== t.amount)
           throw new ApiError(409, `ยอดในสลิป ${(slip.amount / 100).toFixed(2)} บาท ไม่ตรงยอดที่ต้องโอน ยืนยันไม่ได้`);
         const used = (

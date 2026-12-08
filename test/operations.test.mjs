@@ -2586,6 +2586,18 @@ test('a transfer is money only when a person has checked its slip; the bill is t
   // First slip fails the check: a reason is needed, the transfer needs a new slip.
   const first = (await slip(t)).body;
   assert.deepEqual([first.status, first.follow, first.slips.length], ['TO_REVIEW', 'review', 1]);
+  // Whoever checks it sees the slip, though somebody else attached it.
+  const get = (path, token = staff2) => fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal((await get(`/api/evidence/${first.slips[0].evidence_id}`)).status, 404);
+  const pic = await get(`/api/transfers/${t.id}/slips/${first.slips[0].id}/image`);
+  assert.equal(pic.status, 200);
+  assert.equal(pic.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await get(`/api/transfers/${randomUUID()}/slips/${first.slips[0].id}/image`)).status, 404);
+  // The list of what is left to do finds it.
+  assert.deepEqual(
+    (await request('/api/transfers?follow=1')).body.rows.map(x => x.id),
+    [t.id],
+  );
   assert.equal((await review(t, first.slips[0].id, 'FAIL')).status, 400);
   const failed = (await review(t, first.slips[0].id, 'FAIL', { reason: 'ชื่อผู้รับไม่ตรง' })).body;
   assert.deepEqual([failed.status, failed.slips[0].result], ['NEEDS_FIX', 'FAIL']);
@@ -2622,6 +2634,15 @@ test('a transfer is money only when a person has checked its slip; the bill is t
   assert.deepEqual(await transferMoney(), { n: 1, v: 36000 });
   assert.equal(await count('sales'), 1);
   assert.equal(await qty('WW001', 'shelf'), 8);
+  assert.deepEqual((await request('/api/transfers?follow=1')).body.rows, []);
+  assert.equal((await request('/api/transfers')).body.rows.length, 1);
+  // A new QR set later: this transfer still shows the QR it was paid to.
+  const before = await (await get(`/api/store-qr/image?id=${t.store_qr_id}`)).arrayBuffer();
+  await setQr();
+  assert.notEqual((await request('/api/store-qr')).body.active.id, t.store_qr_id);
+  const old = await get(`/api/store-qr/image?id=${t.store_qr_id}`);
+  assert.equal(old.status, 200);
+  assert.deepEqual(Buffer.from(await old.arrayBuffer()), Buffer.from(before));
   // The same slip file cannot confirm a second transfer.
   const reused = (await pool.query('SELECT evidence_id FROM transfer_slips WHERE id=$1', [pending])).rows[0].evidence_id;
   const t2 = (await startTransfer({ cart: { WW002: 1 } })).body;

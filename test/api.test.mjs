@@ -1951,12 +1951,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.17.0', '2.17.1', '3.0.0'])
+  for (const version of [MIN_APP, '2.17.1', '2.17.2', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '036_shop_qr_slips']);
-  assert.equal(API_VERSION, '2.17.0');
+  assert.equal(API_VERSION, '2.17.1');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2760,5 +2760,18 @@ test('NFR-18 separate IPs do not lock each other and parallel failures cannot by
     assert.equal(replies.filter(r=>r.status===401).length,4);assert.equal(replies.filter(r=>r.status===429).length,1);
     assert.equal((await login('203.0.113.10',password)).status,429);
     assert.equal((await login('203.0.113.11',password)).status,200);
+  } finally {await new Promise(resolve=>http.close(resolve));}
+});
+
+test('one address may try to sign in only so often a minute, whatever names it tries; another address is not held up',async()=>{
+  const api=createApp(pool,randomBytes(48).toString('hex'),{https:false});api.app.set('trust proxy',1);
+  const http=api.app.listen(0,'127.0.0.1');await once(http,'listening');
+  const login=(ip,name)=>globalThis.fetch('http://127.0.0.1:'+http.address().port+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json','X-App-Version':MIN_APP,'X-Forwarded-For':ip},body:JSON.stringify({username:name,password:'wrong'})});
+  try{
+    const replies=[];
+    for(let i=0;i<31;i++)replies.push((await login('203.0.113.20','nobody'+i)).status);
+    assert.equal(replies.filter(s=>s===401).length,30);
+    assert.equal(replies.at(-1),429);
+    assert.equal((await login('203.0.113.21','02')).status,401);
   } finally {await new Promise(resolve=>http.close(resolve));}
 });

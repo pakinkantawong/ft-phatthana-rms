@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
+import { rateLimit } from 'express-rate-limit';
 
 export const SESSION_COOKIE = 'ft_session';
 export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}) {
@@ -30,7 +31,11 @@ export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}
     if(!row)throw invalid();
     return row;
   }
-  app.post('/api/auth/login',async(req,res)=>{
+  // Each try checks a password hash, which is slow on purpose: one address may try only so often,
+  // whichever names it uses (the lock above is per name and address).
+  const loginLimit=rateLimit({windowMs:60000,limit:Number(process.env.LOGIN_LIMIT_PER_MINUTE??'30'),standardHeaders:true,legacyHeaders:false,
+    handler:(req,res)=>res.set('Cache-Control','no-store').status(429).json({error:locked})});
+  app.post('/api/auth/login',loginLimit,async(req,res)=>{
     if(!originOK(req))throw new ApiError(403,'ไม่อนุญาตคำขอข้ามเว็บไซต์');
     const b=z.object({username:z.string().min(1).max(80),password:z.string().min(1).max(128)}).parse(req.body);
     const username=cleanUsername(b.username);
