@@ -1951,12 +1951,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.17.1', '2.17.2', '3.0.0'])
+  for (const version of [MIN_APP, '2.17.2', '2.17.3', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '036_shop_qr_slips']);
-  assert.equal(API_VERSION, '2.17.1');
+  assert.equal(API_VERSION, '2.17.2');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {

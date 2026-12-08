@@ -75,6 +75,44 @@ class BackupSafetyTests(unittest.TestCase):
                 backup.verify_restore(Path('archive'), {'RESTORE_PASSWORD': 'secret'})
             self.assertEqual(call.call_count, 1)
 
+    def test_neon_only_column_settings_are_left_out_of_the_restore_alone(self):
+        sql = ('CREATE TABLE public.store_qrs (id uuid NOT NULL);\n'
+               'ALTER TABLE ONLY public.store_qrs ALTER COLUMN id SET (pg_attver=137594504);\r\n'
+               'ALTER TABLE ONLY public.store_qrs ALTER COLUMN id SET (n_distinct=5);\n'
+               'COPY public.notes (body) FROM stdin;\nSET (pg_attver=1);\n\\.\n')
+        self.assertEqual(backup.without_neon_settings(sql),
+                         'CREATE TABLE public.store_qrs (id uuid NOT NULL);\n'
+                         'ALTER TABLE ONLY public.store_qrs ALTER COLUMN id SET (n_distinct=5);\n'
+                         'COPY public.notes (body) FROM stdin;\nSET (pg_attver=1);\n\\.\n')
+
+    def test_restore_runs_the_cleaned_sql_on_the_isolated_server_and_removes_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'database.dump'
+            calls = []
+
+            def fake(exe, args, env):
+                calls.append((exe, list(args), env.get('PGHOST')))
+                if exe == 'pg_restore':
+                    Path(next(a[7:] for a in args if a.startswith('--file='))).write_text(
+                        'CREATE TABLE t (id int);\n'
+                        'ALTER TABLE ONLY public.t ALTER COLUMN id SET (pg_attver=7);\n', encoding='utf-8')
+                    return b''
+                if '-f' in args:
+                    script = Path(args[args.index('-f') + 1])
+                    self.assertEqual(script.read_text(encoding='utf-8'), 'CREATE TABLE t (id int);\n')
+                    return b''
+                if len(calls) == 1:
+                    return b'0\n'
+                return b'{"products":0,"stock":0,"sales":0,"sale_items":0,"migrations":37}'
+
+            with patch.object(backup, 'command', side_effect=fake):
+                result = backup.verify_restore(archive, {'RESTORE_PASSWORD': 'secret', 'PSQL': 'psql'})
+            self.assertEqual(result['counts']['migrations'], 37)
+            restore = next(c for c in calls if c[0] == 'pg_restore')
+            self.assertIsNone(restore[2], 'pg_restore only writes a file; it reaches no server')
+            self.assertTrue(any(c[0] == 'psql' and '-f' in c[1] and c[2] == 'restore' for c in calls))
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_subprocess_error_does_not_expose_secret(self):
         with patch.object(backup.subprocess, 'run', return_value=type('Result', (), {'returncode': 1, 'stderr': b'password=secret'})()):
             with self.assertRaisesRegex(RuntimeError, 'failed') as caught:

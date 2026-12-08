@@ -40,8 +40,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.17.1';
-export const MIN_APP = '2.17.1';
+export const API_VERSION = '2.17.2';
+export const MIN_APP = '2.17.2';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -449,13 +449,16 @@ export function createApp(
       ).rows[0];
       // Transfers somebody still has to look at (FR-08.11): a slip to attach, check or attach again,
       // or confirmed money with no bill yet; and whether the shop's QR is set (FR-08.17).
-      const follow = (
+      // `review` is the part of them with a slip waiting for its check, so a device can say so the
+      // moment one arrives.
+      const { n: follow, review } = (
         await c.query(
-          `SELECT count(*)::integer AS n FROM transfer_payments t WHERE t.status=ANY($1)
+          `SELECT count(*)::integer AS n,count(*) FILTER (WHERE t.status='TO_REVIEW')::integer AS review
+          FROM transfer_payments t WHERE t.status=ANY($1)
           OR (t.status='CONFIRMED' AND coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id=t.payment_record_id AND a.account='unallocated'),0)>0)`,
           [TRANSFER_OPEN],
         )
-      ).rows[0].n;
+      ).rows[0];
       const qrSet = (await c.query('SELECT 1 FROM store_qrs WHERE active')).rowCount > 0;
       const adjustments =
         req.user.role === 'manager'
@@ -482,7 +485,7 @@ export function createApp(
         exchanges,
         day,
         week,
-        transfers: { qr: qrSet, follow, adjustments },
+        transfers: { qr: qrSet, follow, review, adjustments },
         serverTime: new Date().toISOString(),
       });
     } catch (e) {

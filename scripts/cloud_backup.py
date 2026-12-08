@@ -76,6 +76,15 @@ def command(exe, args, env, *, timeout=600):
     return result.stdout
 
 
+# Neon gives the columns of tables made on it a setting of its own (pg_attver) that plain
+# PostgreSQL refuses. Only those lines are left out of the restore; the archive is not changed.
+NEON_ONLY = re.compile(r'^ALTER TABLE ONLY [^\n]+ ALTER COLUMN [^\n]+ SET \(pg_attver=\d+\);\r?\n', re.M)
+
+
+def without_neon_settings(sql):
+    return NEON_ONLY.sub('', sql)
+
+
 def verify_restore(archive, env):
     target = restore_env(env)
     psql = env.get('PSQL', 'psql')
@@ -85,8 +94,14 @@ def verify_restore(archive, env):
     if count != b'0':
         raise RuntimeError('Restore target is not empty; refusing to modify it')
     started = time.monotonic()
-    command(env.get('PG_RESTORE', 'pg_restore'),
-            ['--exit-on-error', '--no-owner', '--no-acl', '--dbname=postgres', str(archive)], target)
+    script = Path(archive).with_suffix('.sql')
+    try:
+        command(env.get('PG_RESTORE', 'pg_restore'),
+                ['--no-owner', '--no-acl', '--file=' + str(script), str(archive)], {})
+        script.write_text(without_neon_settings(script.read_text(encoding='utf-8')), encoding='utf-8')
+        command(psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-f', str(script)], target)
+    finally:
+        script.unlink(missing_ok=True)
     result = command(psql, ['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c',
         "SELECT json_build_object('products',(SELECT count(*) FROM products),'stock',(SELECT count(*) FROM stock),'sales',(SELECT count(*) FROM sales),'sale_items',(SELECT count(*) FROM sale_items),'migrations',(SELECT count(*) FROM schema_migrations))"], target)
     counts = json.loads(result)

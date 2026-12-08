@@ -2586,6 +2586,9 @@ test('a transfer is money only when a person has checked its slip; the bill is t
   // First slip fails the check: a reason is needed, the transfer needs a new slip.
   const first = (await slip(t)).body;
   assert.deepEqual([first.status, first.follow, first.slips.length], ['TO_REVIEW', 'review', 1]);
+  // Every device is told how many slips wait for their check.
+  const waiting = (await request('/api/state', { token: staff2 })).body.transfers;
+  assert.deepEqual([waiting.follow, waiting.review], [1, 1]);
   // Whoever checks it sees the slip, though somebody else attached it.
   const get = (path, token = staff2) => fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` } });
   assert.equal((await get(`/api/evidence/${first.slips[0].evidence_id}`)).status, 404);
@@ -2662,7 +2665,7 @@ test('a transfer is money only when a person has checked its slip; the bill is t
   assert.equal(report.transfers.confirmed[0].reference_no, '0123456789');
   assert.equal(report.transfers.pending.count, 0);
   const state = (await request('/api/state')).body;
-  assert.deepEqual([state.transfers.qr, state.transfers.follow], [true, 0]);
+  assert.deepEqual([state.transfers.qr, state.transfers.follow, state.transfers.review], [true, 0, 0]);
   const audits = (
     await pool.query("SELECT action FROM audit_logs WHERE action LIKE 'transfer.%' ORDER BY id")
   ).rows.map(r => r.action);
