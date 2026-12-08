@@ -134,11 +134,12 @@ export function mountTransfers({
     const q = z.object({ id: z.uuid().optional() }).strict().parse(req.query);
     const row = (
       await pool.query(
-        'SELECT f.mime,f.bytes FROM store_qrs q JOIN evidence_files f ON f.id=q.image_id WHERE ($1::uuid IS NULL AND q.active) OR q.id=$1',
+        'SELECT f.mime,f.bytes,f.erased_at FROM store_qrs q JOIN evidence_files f ON f.id=q.image_id WHERE ($1::uuid IS NULL AND q.active) OR q.id=$1',
         [q.id ?? null],
       )
     ).rows[0];
     if (!row) throw new ApiError(404, 'ร้านยังไม่ได้ตั้งค่า QR');
+    if (row.erased_at) throw new ApiError(410, 'รูปนี้ลบแล้วตามระยะเวลาเก็บข้อมูลของร้าน');
     res.set('Cache-Control', 'private, no-store').type(row.mime).send(row.bytes);
   });
   app.get('/api/store-qr/history', manager, async (req, res) =>
@@ -284,11 +285,12 @@ export function mountTransfers({
   app.get('/api/transfers/:id/slips/:slip/image', async (req, res) => {
     const row = (
       await pool.query(
-        'SELECT f.mime,f.bytes FROM transfer_slips x JOIN evidence_files f ON f.id=x.evidence_id WHERE x.id=$1 AND x.transfer_id=$2',
+        'SELECT f.mime,f.bytes,f.erased_at FROM transfer_slips x JOIN evidence_files f ON f.id=x.evidence_id WHERE x.id=$1 AND x.transfer_id=$2',
         [z.uuid().parse(req.params.slip), z.uuid().parse(req.params.id)],
       )
     ).rows[0];
     if (!row) throw new ApiError(404, 'ไม่พบรูปสลิป');
+    if (row.erased_at) throw new ApiError(410, 'รูปนี้ลบแล้วตามระยะเวลาเก็บข้อมูลของร้าน');
     res.set('Cache-Control', 'private, no-store').type(row.mime).send(row.bytes);
   });
   app.get('/api/transfers/:id', async (req, res) => res.json(await view(pool, z.uuid().parse(req.params.id))));

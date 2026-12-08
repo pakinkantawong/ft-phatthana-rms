@@ -99,7 +99,11 @@ export function mountOperations({
       const row = (
         await pool.query(
           `INSERT INTO evidence_files(id,sha256,mime,bytes,size,uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
-      ON CONFLICT(sha256,uploaded_by) DO UPDATE SET sha256=excluded.sha256 RETURNING id`,
+      ON CONFLICT(sha256,uploaded_by) DO UPDATE SET sha256=excluded.sha256,
+        -- The same file again after it was erased (DR-04): the picture comes back.
+        bytes=CASE WHEN evidence_files.erased_at IS NULL THEN evidence_files.bytes ELSE excluded.bytes END,
+        size=CASE WHEN evidence_files.erased_at IS NULL THEN evidence_files.size ELSE excluded.size END,
+        erased_at=NULL RETURNING id`,
           [randomUUID(), sha, mime, bytes, bytes.length, req.user.id],
         )
       ).rows[0];
@@ -108,12 +112,13 @@ export function mountOperations({
   );
   app.get('/api/evidence/:id', async (req, res) => {
     const row = (
-      await pool.query('SELECT mime,bytes,uploaded_by FROM evidence_files WHERE id=$1', [
+      await pool.query('SELECT mime,bytes,uploaded_by,erased_at FROM evidence_files WHERE id=$1', [
         z.uuid().parse(req.params.id),
       ])
     ).rows[0];
     if (!row || (row.uploaded_by !== req.user.id && req.user.role !== 'manager'))
       throw new ApiError(404, 'ไม่พบไฟล์หลักฐาน');
+    if (row.erased_at) throw new ApiError(410, 'รูปนี้ลบแล้วตามระยะเวลาเก็บข้อมูลของร้าน');
     res.set('Cache-Control', 'private, no-store').set('Content-Disposition', `attachment; filename="${req.params.id}.${row.mime==='application/pdf'?'pdf':row.mime==='image/png'?'png':'jpg'}"`).type(row.mime).send(row.bytes);
   });
 

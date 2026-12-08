@@ -58,6 +58,9 @@ export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}
           status=failed.attempts>=5?429:401;result={error:status===429?locked:wrong};
         }else {
           await c.query('DELETE FROM login_failures WHERE key_hash=$1',[key]);
+          // DR-04: sign-in data is kept 30 days; each sign-in clears what is older.
+          await c.query("DELETE FROM sessions WHERE expires_at<now()-interval '30 days'");
+          await c.query("DELETE FROM login_failures WHERE window_started_at<now()-interval '30 days'");
           const id=randomUUID(),csrf=randomBytes(32).toString('hex');
           await c.query("INSERT INTO sessions(id,user_id,expires_at,csrf_token) VALUES($1,$2,now()+interval '8 hours',$3)",[id,user.id,csrf]);
           sessionId=id;

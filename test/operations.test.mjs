@@ -13,6 +13,7 @@ import { WebSocket } from 'ws';
 import { createApp, MIN_APP, clock, roundOf, closesAt } from '../app.mjs';
 import { migrate } from '../migrate.mjs';
 import { reconcile } from '../scripts/reconcile.mjs';
+import { retention, MASK } from '../scripts/retention.mjs';
 
 // Own loopback cluster, like api.test.mjs; never reads DATABASE_URL.
 let directory, database, pool, server, base, staff, manager, staff2, wss;
@@ -3701,4 +3702,99 @@ test('everyone reads the privacy notice once; a new version from the manager is 
   const seen = (await request('/api/privacy/history', { token: manager })).body;
   assert.ok(seen.rows.length >= 2);
   assert.ok((await pool.query("SELECT 1 FROM audit_logs WHERE action='privacy.updated'")).rowCount);
+});
+
+// ---- DR-04: personal data past the shop's retention policy is erased or masked (last test:
+// its later runs erase every picture the tests above left).
+test('retention: counted first, then erased or masked by the policy, with one record of the run', async () => {
+  const day = 24 * 60 * 60 * 1000;
+  const later = days => new Date(Date.now() + days * day);
+  const qr = await setQr();
+  // A slip that failed, on a transfer then cancelled; and a slip that passed.
+  const bad = (await startTransfer({ cart: { WW001: 1 } })).body;
+  const badPicture = image();
+  const badSlip = (await slip(bad, { evidence_id: await uploadImage(staff, badPicture) })).body.slips.at(-1);
+  assert.equal((await review(bad, badSlip.id, 'FAIL', { reason: 'ชื่อผู้รับไม่ตรง' })).status, 200);
+  assert.equal((await request(`/api/transfers/${bad.id}/cancel`, { body: { reason: 'ลูกค้าจ่ายเงินสด' } })).status, 200);
+  const good = (await startTransfer({ cart: { WW001: 1 } })).body;
+  const goodSlip = (await slip(good)).body.slips.at(-1);
+  assert.equal((await review(good, goodSlip.id)).status, 200);
+  const owner = (await pool.query("SELECT id FROM users WHERE role='manager' LIMIT 1")).rows[0].id;
+  // Someone who left six years ago, an old session, and a supplier not used for seven years.
+  const left = randomUUID();
+  await pool.query("INSERT INTO users(id,username,name,password_hash,role,active) VALUES($1,'9901','สมหญิง ลาออก','x','staff',false)", [left]);
+  await pool.query(
+    `INSERT INTO audit_logs(actor,action,reference,details,created_at)
+     VALUES($1,'user.updated',$2,'{"name":"สมหญิง ลาออก","active":false}',now()-interval '6 years')`,
+    [owner, left],
+  );
+  await pool.query("INSERT INTO sessions(id,user_id,expires_at) VALUES($1,$2,now()-interval '40 days')", [randomUUID(), left]);
+  const quiet = randomUUID();
+  await pool.query(
+    `INSERT INTO suppliers(id,code,name,contact_name,phone,address,active,created_by,created_at)
+     VALUES($1,'OLD99','ผู้ขายเก่า','คุณติดต่อ','0812345678','เชียงใหม่',false,$2,now()-interval '7 years')`,
+    [quiet, owner],
+  );
+  const erased = async id => (await pool.query('SELECT erased_at FROM evidence_files WHERE id=$1', [id])).rows[0].erased_at;
+  const picture = (t, s) =>
+    fetch(`${base}/api/transfers/${t.id}/slips/${s.id}/image`, { headers: { Authorization: `Bearer ${staff}` } });
+
+  // Counting changes nothing.
+  const counted = await retention(pool, { at: later(400) });
+  assert.equal(counted.applied, false);
+  assert.ok(counted.due.failed_slips >= 1 && counted.due.former_staff >= 1 && counted.due.supplier_contacts >= 1);
+  assert.equal(await erased(badSlip.evidence_id), null);
+
+  // After a year: the failed slip goes; the one that was money stays (5 years).
+  await retention(pool, { apply: true, at: later(400) });
+  // Run "a year ahead", it also cleared today's sign-ins as older than 30 days: sign in again.
+  staff = await login('02');
+  manager = await login('01');
+  assert.notEqual(await erased(badSlip.evidence_id), null);
+  assert.equal(await erased(goodSlip.evidence_id), null);
+  const gone = await picture(bad, badSlip);
+  assert.equal(gone.status, 410);
+  assert.match((await gone.json()).error, /ระยะเวลาเก็บข้อมูล/);
+  assert.equal((await picture(good, goodSlip)).status, 200);
+  // Its hash still stops the same file being used to confirm another transfer.
+  assert.ok((await pool.query('SELECT 1 FROM transfer_slips WHERE id=$1 AND sha256 IS NOT NULL', [badSlip.id])).rowCount);
+  assert.equal((await pool.query('SELECT name FROM users WHERE id=$1', [left])).rows[0].name, MASK);
+  const history = (await pool.query("SELECT details FROM audit_logs WHERE reference=$1 AND action='user.updated'", [left])).rows;
+  assert.ok(history.every(h => h.details.name === MASK));
+  assert.deepEqual(
+    (await pool.query('SELECT contact_name,phone,address,name FROM suppliers WHERE id=$1', [quiet])).rows[0],
+    { contact_name: '', phone: '', address: '', name: 'ผู้ขายเก่า' },
+  );
+  assert.equal((await pool.query('SELECT 1 FROM sessions WHERE user_id=$1', [left])).rowCount, 0);
+  const run = (await pool.query("SELECT actor,actor_type,details FROM audit_logs WHERE action='privacy.retention' ORDER BY id DESC LIMIT 1")).rows[0];
+  assert.deepEqual([run.actor, run.actor_type], [null, 'SYSTEM']);
+  assert.ok(run.details.failed_slips >= 1);
+  // A second run finds nothing more of the same.
+  assert.equal((await retention(pool, { at: later(400) })).due.failed_slips, 0);
+
+  // After the 5 years: the confirmed slip goes too, never the shop's active QR; bills stay.
+  const bills = (await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n;
+  await retention(pool, { apply: true, at: later(7 * 366) });
+  staff = await login('02');
+  manager = await login('01');
+  assert.notEqual(await erased(goodSlip.evidence_id), null);
+  assert.equal(await erased(qr.image_id), null);
+  assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, bills);
+  assert.ok((await reconcile(pool)).ok);
+
+  // The same picture sent again comes back whole.
+  assert.equal(await uploadImage(staff, badPicture), badSlip.evidence_id);
+  assert.equal(await erased(badSlip.evidence_id), null);
+  assert.equal((await picture(bad, badSlip)).status, 200);
+
+  // Sign-in data older than 30 days goes at the next sign-in, without a run.
+  const stale = randomUUID();
+  await pool.query("INSERT INTO sessions(id,user_id,expires_at) VALUES($1,$2,now()-interval '31 days')", [stale, owner]);
+  await pool.query(
+    "INSERT INTO login_failures(key_hash,user_id,attempts,window_started_at) VALUES('old-try',$1,1,now()-interval '31 days')",
+    [owner],
+  );
+  manager = await login('01');
+  assert.equal((await pool.query('SELECT 1 FROM sessions WHERE id=$1', [stale])).rowCount, 0);
+  assert.equal((await pool.query("SELECT 1 FROM login_failures WHERE key_hash='old-try'")).rowCount, 0);
 });

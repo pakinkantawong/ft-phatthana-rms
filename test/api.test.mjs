@@ -576,7 +576,7 @@ test('legacy upgrade and repeat preserve receipt, stock, request and sequence; d
     const before = await snapshot();
     const wrapper = { connect: async () => ({ query: c.query.bind(c), release() {} }) };
     const preview = await runMigrations(wrapper, { dryRun: true });
-    assert.equal(preview.applied.length, 37);
+    assert.equal(preview.applied.length, 38);
     assert.equal((await c.query("SELECT to_regclass('schema_migrations') name")).rows[0].name, null);
     assert.deepEqual(await snapshot(), before);
     await runMigrations(wrapper);
@@ -586,7 +586,7 @@ test('legacy upgrade and repeat preserve receipt, stock, request and sequence; d
     assert.equal((await c.query('SELECT model_id FROM products')).rows[0].model_id, 'OLD');
     // 025: factory barcodes are gone; the shop scans its own labels, which carry the product code.
     assert.equal((await c.query("SELECT to_regclass('barcode_refs') name")).rows[0].name, null);
-    assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n, 37);
+    assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n, 38);
     // 010: an account made before the upgrade is not locked and has no wrong tries counted.
     assert.deepEqual((await c.query('SELECT failed_logins,locked_until FROM users')).rows, [
       { failed_logins: 0, locked_until: null },
@@ -1951,12 +1951,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.17.3', '2.17.4', '3.0.0'])
+  for (const version of [MIN_APP, '2.17.4', '2.17.5', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
-  assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '036_shop_qr_slips']);
-  assert.equal(API_VERSION, '2.17.3');
+  assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '037_privacy_retention']);
+  assert.equal(API_VERSION, '2.17.4');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
