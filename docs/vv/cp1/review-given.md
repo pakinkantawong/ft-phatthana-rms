@@ -12,7 +12,7 @@
 - วันที่ตรวจ: 8 ธันวาคม 2569; ปรับถ้อยคำตามแนวทาง inspection วันที่ 9 ธันวาคม 2569
 - เวลาเตรียมตัว: 20 นาที
 - เวลาประชุมรวมผล: 20 นาที
-- issue ที่ส่งผลให้ทีมเจ้าของ: ยังไม่ได้เปิด; เตรียมข้อความไว้ใน [issue-draft-T03.md](issue-draft-T03.md)
+- issue ที่ส่งผลให้ทีมเจ้าของ: [T03 #1](https://github.com/JessadaInta/Predictive-Maintenance/issues/1)
 - คู่มือตรวจ: [ENGSE601 ครั้งที่ 3](https://se-rmutl.github.io/engse601/handouts/session-03-inspection.html?have=T02,T03,T04,T05,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18)
 
 ## 2. ผู้ร่วมตรวจและบทบาท
