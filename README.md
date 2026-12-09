@@ -21,8 +21,8 @@
 
 | สมาชิก | GitHub | บทบาทในโครงงาน | ฟีเจอร์หรือโมดูลที่รับผิดชอบ | งาน V&V ที่รับผิดชอบ |
 |---|---|---|---|---|
-| นายภาคิน กันทะวงค์ | [@pakinkantawong](https://github.com/pakinkantawong) | Backend และฐานข้อมูล | Node.js/Express, PostgreSQL, สิทธิ์, ธุรกรรมขาย/สต็อก/การเงิน และ deploy | Unit/API/integration tests, CI, RTM และตรวจ SRS–SDD–API |
-| นายธวัชชัย สุหงษา | [@Thawatchai67](https://github.com/Thawatchai67) | ความต้องการและ Frontend/UX | Flutter Web, หน้าจองานร้าน และคู่มือ | กรณีทดสอบจากผู้ใช้, system test, ประสาน UAT/SUS และบันทึก inspection |
+| นายภาคิน กันทะวงค์ | [@pakinkantawong](https://github.com/pakinkantawong) | Backend และฐานข้อมูล | Node.js/Express, PostgreSQL, สิทธิ์, ธุรกรรมขาย/สต็อก/การเงิน และ deploy | Unit/API/integration tests, CI, RTM และตรวจ SRS–SDD–API; ผู้บันทึก CP1 |
+| นายธวัชชัย สุหงษา | [@Thawatchai67](https://github.com/Thawatchai67) | ความต้องการและ Frontend/UX | Flutter Web, หน้าจองานร้าน และคู่มือ | กรณีทดสอบจากผู้ใช้, system test, ประสาน UAT/SUS และผู้ตรวจ SRS ใน CP1 |
 
 - อาจารย์ที่ปรึกษาโครงงาน: **อาจารย์นุรักษ์ ไชยศรี** ตาม SRS v1.1
 
@@ -93,7 +93,7 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 | ใบงานกรณีศึกษา | [01-case-analysis.pdf](docs/vv/01-case-analysis.pdf) | D03 ใบงานที่มีอยู่ใน repo |
 | Issue tracker | [d04-issue-tracker.md](docs/vv/d04-issue-tracker.md) | D04 วิธีบันทึกข้อบกพร่อง |
 | V&V Strategy | [02-vv-strategy.md](docs/vv/02-vv-strategy.md) | 1.1 แผนตามขอบเขต SRS ปัจจุบัน |
-| CP1 ทบทวน SRS | [cp1/](docs/vv/cp1/) | โครงตามแม่แบบ; รอผลตรวจข้ามทีม |
+| CP1 ทบทวน SRS | [cp1/](docs/vv/cp1/) | ร่าง 9 ธ.ค. 2569: ส่งผลให้ T03 แล้ว; รับ 14 ข้อจาก T01 และเปิด issue แยกรายข้อแล้ว; SRS 1.1 ยังอยู่ระหว่างจัดทำ |
 | CP2 แผนการทดสอบหลัก | [cp2/](docs/vv/cp2/) | [Master Test Plan 1.0](docs/vv/cp2/master-test-plan.md) พร้อม risk/criteria/PERT |
 | CP3 ออกแบบการทดสอบและ component tests | [cp3/](docs/vv/cp3/) | [TDS](docs/vv/cp3/test-design-specification.md), [ผล CI 6 ธ.ค.](docs/vv/cp3/verification-2026-12-06.md); cases ใหม่ยัง NOT RUN |
 | CP4 ผล integration/system/UAT/NFR | [cp4/](docs/vv/cp4/) | [Execution report](docs/vv/cp4/test-execution-report.md); ผลอุปกรณ์/UAT ไม่รวมในรอบนี้ |
