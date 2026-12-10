@@ -1,6 +1,6 @@
 # ผลตรวจ SRS กลุ่ม T03 ฉบับ 1.0
 
-ผลตรวจโดย AI (Codex) วันที่ 8 ธันวาคม 2569 เพื่อให้ทีมยืนยันทีละข้อ ไม่ใช่หลักฐานการตรวจโดยคนในคาบหรือข้อสรุปจากการประชุม inspection และยังไม่ได้ส่ง GitHub issue หรือ push repo
+ผลตรวจโดย AI (Codex) วันที่ 8 ธันวาคม 2569 เพื่อให้ทีมยืนยันทีละข้อ ไม่ใช่หลักฐานการตรวจโดยคนในคาบหรือข้อสรุปจากการประชุม inspection โดยส่งผลแล้วที่ [T03 issue #1](https://github.com/JessadaInta/Predictive-Maintenance/issues/1) และเก็บรายงานใน repo T02
 
 ตรวจตาม [คู่มือ ENGSE601 ครั้งที่ 3 ฉบับ 1.3](https://se-rmutl.github.io/engse601/handouts/session-03-inspection.html?have=T02,T03,T04,T05,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18) ใช้ Q1–Q15 และ critical/major/minor โดยขยายขอบเขตตามคำขอเป็นทั้งฉบับ
 

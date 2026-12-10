@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-10",
+  "base_commit": "96880c9ffbe90cc0dc831b4e7ee13c9843ba3edf",
+  "code_state": "local working tree; not deployed",
+  "test_command": "node --test --test-reporter=spec test/operations.test.mjs",
+  "tests": 55,
+  "passed": 55,
+  "failed": 0,
+  "skipped": 0,
+  "duration_ms": 42011.4195,
+  "data": "synthetic, loopback PostgreSQL; no shop database writes",
+  "online_observation": "Login screen, API/app version 2.17.4; authenticated UI not tested",
+  "open": [
+    "shop policy approval",
+    "role-based UI test",
+    "full NFR profiles",
+    "encrypted cloud backup recovery",
+    "T01 re-review"
+  ],
+  "sha256": {
+    "backend/scripts/retention.mjs": "14cb5b76a2a87c40478e3b1e4b42737f4943dce56d4ea1b44cac37977d0772bf",
+    "backend/test/operations.test.mjs": "edf7e9dde731178a3c79fb4ad57293bc5fd8f75302a770bc36a812b12b981033"
+  }
+}

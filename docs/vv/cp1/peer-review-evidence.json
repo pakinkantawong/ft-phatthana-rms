@@ -1,0 +1,15 @@
+{
+  "review_url": "https://github.com/Chanasorn179/aunqa-p1p2/blob/main/docs/vv/cp1/review-given.md",
+  "review_blob_sha": "7f9f5f1d33c3c885d690659a23f2d2e16bd91be0",
+  "received_date": "2026-12-08",
+  "user_confirmations": [
+    "All staff can check shop bank receipts",
+    "Manager accepted latest purchase cost across lots",
+    "Manager funding separated from sales income"
+  ],
+  "open_review_items": [
+    "G-07",
+    "G-08"
+  ],
+  "acceptance": "Await T01 reinspection; UAT not performed"
+}

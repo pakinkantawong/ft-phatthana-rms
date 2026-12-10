@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-10",
+  "document_version": "1.1",
+  "pages": 81,
+  "requirements": 142,
+  "preserved_baseline": 139,
+  "added": [
+    "FR-02.10",
+    "FR-02.11",
+    "FR-08.18"
+  ],
+  "rtm_rows": 142,
+  "planned_test_rows": 142,
+  "checks": "PASS",
+  "visual_review": "Reviewed all 81 rendered pages; no blank pages, clipped tables, broken glyphs or Word field errors observed. Existing large spaces before some diagrams/sections retained.",
+  "files": [
+    {
+      "path": "docs/srs/SRS-T02.docx",
+      "sha256": "d3c408cbd0087bae514970cc643c37a4bd0be25cab3ab10722af64ff43a6166b",
+      "bytes": 6341219
+    },
+    {
+      "path": "docs/srs/SRS-T02.pdf",
+      "sha256": "498558f80fb374d4b2c642696271965e953da976debff58d73078bcc61a0e766",
+      "bytes": 2317995
+    },
+    {
+      "path": "docs/srs/RTM-T02.csv",
+      "sha256": "931f17d9841c8977d49096930a3a13399936ba97c5afb6e524f4864718d7be7d",
+      "bytes": 26173
+    },
+    {
+      "path": "docs/srs/test-cases-planned.csv",
+      "sha256": "00c066f38835ad724cbb7f9e624ae3f5e7db610e6002b68df1e4f4bd56f3aa3a",
+      "bytes": 98449
+    },
+    {
+      "path": "docs/vv/cp1/Change-Report-T02-v1.1.docx",
+      "sha256": "6a347256c5752f06d01f7b35570b594c5fb59f144920ff9afe1d64223d1ca04b",
+      "bytes": 41673
+    },
+    {
+      "path": "docs/vv/cp1/Change-Report-T02-v1.1.pdf",
+      "sha256": "e1664d14bcd601ed3311a7ba771df6cee687b039e4f687a52c919188d00dda3e",
+      "bytes": 307024
+    }
+  ]
+}

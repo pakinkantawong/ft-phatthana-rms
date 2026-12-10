@@ -1,0 +1,8 @@
+Read-only online observation, 2026-12-10 (Asia/Bangkok)
+User clarified: deployed app is not yet in shop use, but product data belongs to the real shop.
+Existing authenticated manager session was available. No credentials entered or guessed.
+Viewed: sales landing screen, stock list, manager work menu, privacy text screen.
+Stock list displayed 1016 models / 3124 variants. This is an observation, not a load-test result.
+Privacy screen still identifies its text as draft pending TBD-03 and retention duration awaiting shop decision.
+Returned from privacy screen without saving. No products, bills, money, stock or policy records changed.
+Staff UI review and full online UAT remain incomplete. Local tests do not certify deployed code.

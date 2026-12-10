@@ -86,14 +86,14 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 |---|---|---|
 | สารบัญเอกสาร | [docs/README.md](docs/README.md) | ปรับล่าสุด 6 ธ.ค. 2569 |
 | D05 แบบเสนอโครงงาน SE02 | [proposal.pdf](docs/srs/proposal.pdf), [proposal.docx](docs/srs/proposal.docx) | ฉบับสมบูรณ์ล่าสุดที่เจ้าของส่งให้ 6 ธ.ค. 2569; ใช้ไฟล์ต้นฉบับโดยไม่แปลงหรือแก้เนื้อหา |
-| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM จาก SRS](docs/vv/rtm-current.md) | 1.0 วันที่ 7 ธ.ค. 2569; 99 FR, 25 NFR และ 15 DR/UI/SI; รอทบทวน |
+| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM หลัก](docs/srs/RTM-T02.csv) | 1.1 วันที่ 10 ธ.ค. 2569; 102 FR, 25 NFR และ 15 DR/UI/SI; [tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1) |
 | สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
 | เอกสารออกแบบ | [docs/design/](docs/design/) | SDD 1.0 ของโค้ดเดิม; OpenAPI บางส่วน รอเทียบ SRS 1.1 |
 | V&V Profile | [00-vv-profile.md](docs/vv/00-vv-profile.md) | 1.1 วันที่ 6 ธ.ค. 2569 |
 | ใบงานกรณีศึกษา | [01-case-analysis.pdf](docs/vv/01-case-analysis.pdf) | D03 ใบงานที่มีอยู่ใน repo |
 | Issue tracker | [d04-issue-tracker.md](docs/vv/d04-issue-tracker.md) | D04 วิธีบันทึกข้อบกพร่อง |
 | V&V Strategy | [02-vv-strategy.md](docs/vv/02-vv-strategy.md) | 1.1 แผนตามขอบเขต SRS ปัจจุบัน |
-| CP1 ทบทวน SRS | [cp1/](docs/vv/cp1/) | ร่าง 9 ธ.ค. 2569: ส่งผลให้ T03 แล้ว; รับ 14 ข้อจาก T01 และเปิด issue แยกรายข้อแล้ว; SRS 1.1 ยังอยู่ระหว่างจัดทำ |
+| CP1 ทบทวน SRS | [cp1/](docs/vv/cp1/) | ชุดส่ง 10 ธ.ค. 2569: ส่งผล T03 แล้ว; รับ 14 ข้อ แก้ 12 และติดตามนโยบาย 2; มีผล AI รอบสองและ SRS 1.1 |
 | CP2 แผนการทดสอบหลัก | [cp2/](docs/vv/cp2/) | [Master Test Plan 1.0](docs/vv/cp2/master-test-plan.md) พร้อม risk/criteria/PERT |
 | CP3 ออกแบบการทดสอบและ component tests | [cp3/](docs/vv/cp3/) | [TDS](docs/vv/cp3/test-design-specification.md), [ผล CI 6 ธ.ค.](docs/vv/cp3/verification-2026-12-06.md); cases ใหม่ยัง NOT RUN |
 | CP4 ผล integration/system/UAT/NFR | [cp4/](docs/vv/cp4/) | [Execution report](docs/vv/cp4/test-execution-report.md); ผลอุปกรณ์/UAT ไม่รวมในรอบนี้ |

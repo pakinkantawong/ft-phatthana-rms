@@ -1,0 +1,60 @@
+<mxfile host="app.diagrams.net" agent="Claude" version="24.0.0">
+  <diagram id="c1-context" name="C1 Context">
+    <mxGraphModel dx="1000" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="980" pageHeight="720" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Row 1 -->
+        <mxCell id="bank" value="&lt;b style=&quot;font-size:24px&quot;&gt;บัญชีธนาคารของร้าน /&lt;br&gt;แอปธนาคาร&lt;/b&gt;&lt;br&gt;[ระบบภายนอก]&lt;br&gt;&lt;br&gt;รับเงินโอนจาก QR ของร้าน&lt;br&gt;ไม่มี API เชื่อมกับระบบ" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fontFamily=TH Sarabun New;fontSize=21;fillColor=#F5F5F5;strokeColor=#10253F;strokeWidth=2;dashed=1;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="240" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="staff" value="&lt;b style=&quot;font-size:24px&quot;&gt;พนักงาน&lt;/b&gt;&lt;br&gt;[บุคคล · 4 คน]&lt;br&gt;&lt;br&gt;ขาย รับและย้ายสินค้า&lt;br&gt;ตรวจนับ เปลี่ยน/เคลม&lt;br&gt;แนบและตรวจสลิป" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fontFamily=TH Sarabun New;fontSize=21;fillColor=#FFFFFF;strokeColor=#10253F;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="370" y="20" width="240" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="manager" value="&lt;b style=&quot;font-size:24px&quot;&gt;ผู้จัดการ&lt;/b&gt;&lt;br&gt;[บุคคล · 1 คน]&lt;br&gt;&lt;br&gt;ทำงานของพนักงานได้&lt;br&gt;อนุมัติ ตั้งค่า QR และราคา&lt;br&gt;ดูรายงาน จ่ายผู้ขาย" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fontFamily=TH Sarabun New;fontSize=21;fillColor=#FFFFFF;strokeColor=#10253F;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="720" y="20" width="240" height="230" as="geometry" />
+        </mxCell>
+
+        <!-- Row 2 -->
+        <mxCell id="customer" value="&lt;b style=&quot;font-size:24px&quot;&gt;ลูกค้า&lt;/b&gt;&lt;br&gt;[บุคคลภายนอก]&lt;br&gt;&lt;br&gt;ซื้อสินค้า ชำระเงินสด&lt;br&gt;หรือโอนผ่าน QR ของร้าน&lt;br&gt;ไม่มีบัญชีในระบบ" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fontFamily=TH Sarabun New;fontSize=21;fillColor=#FFFFFF;strokeColor=#10253F;strokeWidth=2;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="400" width="240" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="system" value="&lt;b style=&quot;font-size:26px&quot;&gt;F.T. พัฒนา Cloud RMS&lt;/b&gt;&lt;br&gt;[ระบบซอฟต์แวร์]&lt;br&gt;&lt;br&gt;ขายหน้าร้าน สต็อกกล่อง/เชลฟ์&lt;br&gt;เปลี่ยน/เคลม ตรวจสลิปด้วยคน&lt;br&gt;ปิดรอบ 17:00 น. รายงาน" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fontFamily=TH Sarabun New;fontSize=21;fillColor=#DCE4EE;strokeColor=#10253F;strokeWidth=3;" vertex="1" parent="1">
+          <mxGeometry x="370" y="400" width="240" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="supplier" value="&lt;b style=&quot;font-size:24px&quot;&gt;ผู้ขาย (Supplier)&lt;/b&gt;&lt;br&gt;[องค์กรภายนอก]&lt;br&gt;&lt;br&gt;ส่งสินค้า รับสินค้าเคลม&lt;br&gt;แจ้งผลหักบิล/คืนเงิน&lt;br&gt;ไม่มีบัญชีในระบบ" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fontFamily=TH Sarabun New;fontSize=21;fillColor=#FFFFFF;strokeColor=#10253F;strokeWidth=2;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="720" y="400" width="240" height="230" as="geometry" />
+        </mxCell>
+
+        <!-- Relationships -->
+        <mxCell id="e1" value="โอนเงิน&lt;br&gt;ผ่าน QR" style="endArrow=block;endFill=1;html=1;dashed=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="customer" target="bank">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="ตรวจยอด&lt;br&gt;ด้วยตนเอง" style="endArrow=block;endFill=1;html=1;dashed=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="staff" target="bank">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="ซื้อ/ขอเปลี่ยน&lt;br&gt;รับใบเสร็จ" style="endArrow=block;endFill=1;startArrow=block;startFill=1;html=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="customer" target="staff">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="เปิดใบเสร็จ&lt;br&gt;ผ่านลิงก์" style="endArrow=block;endFill=1;html=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="customer" target="system">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="ใช้งานผ่าน&lt;br&gt;เบราว์เซอร์" style="endArrow=block;endFill=1;html=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="staff" target="system">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" value="อนุมัติ ตั้งค่า&lt;br&gt;ดูรายงาน" style="endArrow=block;endFill=1;html=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;exitX=0;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="manager" target="system">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" value="ส่งสินค้า ผลเคลม&lt;br&gt;ชำระเงิน ส่งเคลม" style="endArrow=block;endFill=1;startArrow=block;startFill=1;html=1;dashed=1;strokeColor=#10253F;strokeWidth=2;fontFamily=TH Sarabun New;fontSize=20;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="supplier" target="manager">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend" value="เส้นทึบ = ทำผ่าน F.T. พัฒนา Cloud RMS · เส้นประ = เกิดขึ้นนอกระบบ ไม่มีการเชื่อมต่อ" style="text;html=1;align=center;verticalAlign=middle;fontFamily=TH Sarabun New;fontSize=20;fontColor=#333333;" vertex="1" parent="1">
+          <mxGeometry x="20" y="650" width="940" height="40" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

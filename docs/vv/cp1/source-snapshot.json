@@ -1,0 +1,49 @@
+{
+  "version": "1.1",
+  "date": "2026-12-10",
+  "source": "SE-labbook/v1.1",
+  "before_edit_files": [
+    {
+      "file": "docs/srs/SRS-T02.docx",
+      "sha256": "773bc323c4b87c72575548bf650242a686177faa3c67a24434e0578865adb7d1"
+    },
+    {
+      "file": "docs/srs/SRS-T02.pdf",
+      "sha256": "f0c89dd9d02dfa8a72823b93cdaf970cc3bdbad402cc156360bd8108efcd50f1"
+    },
+    {
+      "file": "docs/srs/RTM-T02.csv",
+      "sha256": "931f17d9841c8977d49096930a3a13399936ba97c5afb6e524f4864718d7be7d"
+    },
+    {
+      "file": "docs/srs/test-cases-planned.csv",
+      "sha256": "00c066f38835ad724cbb7f9e624ae3f5e7db610e6002b68df1e4f4bd56f3aa3a"
+    },
+    {
+      "file": "docs/srs/README.md",
+      "sha256": "1bd2f904df2417d954585b6a2dbeadc19631fe32f126dbb9bc61834b33dab394"
+    },
+    {
+      "file": "docs/vv/cp1/README.md",
+      "sha256": "b0442a47676bad5044ddc933bcba60d0e0cd6f3c2346e728e8a946c4cbf9aa1a"
+    },
+    {
+      "file": "docs/vv/cp1/review-received.md",
+      "sha256": "b118c6e1ba37df8c6c7c82477473c9b6505af456693c82af43f970e2eb1bf450"
+    },
+    {
+      "file": "docs/vv/cp1/Change-Report-T02-v1.1.docx",
+      "sha256": "6a347256c5752f06d01f7b35570b594c5fb59f144920ff9afe1d64223d1ca04b"
+    },
+    {
+      "file": "docs/vv/cp1/Change-Report-T02-v1.1.pdf",
+      "sha256": "e1664d14bcd601ed3311a7ba771df6cee687b039e4f687a52c919188d00dda3e"
+    }
+  ],
+  "changes": [
+    "Added actual GitHub issue references to the existing 1.1 history",
+    "Added 12 December follow-up for unresolved shop policy; no approval claimed",
+    "Aligned CP1 Markdown with the latest 142 requirements; retained previous human/AI provenance"
+  ],
+  "code_deployed": false
+}
