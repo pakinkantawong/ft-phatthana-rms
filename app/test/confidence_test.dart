@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart' hide Fake;
 import 'package:ft_rms/main.dart';
 import 'package:ft_rms/store.dart';
+import 'package:ft_rms/ui/app.dart' show withHonorific;
 import 'package:ft_rms/ui/theme.dart' show Pieces;
 import 'package:ft_rms/ui/checkout.dart';
 import 'package:ft_rms/ui/inventory.dart';
@@ -162,6 +163,11 @@ void main() {
       t.widget<Text>(find.byKey(const Key('signed-in'))).data,
       'คุณสมศรี · พนักงาน',
     );
+  });
+
+  test('a name saved with คุณ is not given it twice', () {
+    expect(withHonorific('สมศรี'), 'คุณสมศรี');
+    expect(withHonorific('คุณสมศรี'), 'คุณสมศรี');
   });
 
   testWidgets('an unanswered sale is checked on the payment page itself', (
