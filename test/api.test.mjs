@@ -2529,6 +2529,26 @@ test('owner shop account setup is atomic, preserves existing passwords and histo
   for (const secret of ['729415', '638152', '835720', 'password_hash']) assert.ok(!logs.includes(secret));
 });
 
+// The preview tool's product table with `count` made-up lines: three sizes per model, spread over
+// known suppliers, codes that cannot clash with other tests (SYN models), prices of 100–590 baht.
+function syntheticProposal(count) {
+  const head =
+    'ผู้ขาย,รหัสผู้ขาย,แถวในไฟล์,ชื่อในไฟล์,รหัสรุ่น (เสนอ),ชื่อสินค้า,สี,รหัสสี,ไซซ์,รหัสสินค้า (เสนอ),ราคาขาย (ราคาในไฟล์),ทุนต่อชิ้น (ไม่มีในไฟล์),จำนวนในไฟล์ของแถวนี้,แถวนี้แตกเป็นกี่ไซซ์,ต้องตรวจ';
+  const suppliers = [['V.K', 'VK'], ['ลีก้า', 'LG'], ['BCS', 'BC'], ['NPB', 'NP'], ['CSB', 'CS']];
+  const sizes = ['S', 'M', 'L'];
+  const lines = [];
+  for (let i = 0; i < count; i++) {
+    const n = Math.floor(i / sizes.length);
+    const [sheet, code] = suppliers[n % suppliers.length];
+    const model = `SYN${String(n).padStart(4, '0')}`;
+    const size = sizes[i % sizes.length];
+    lines.push(
+      `${sheet},${code},${n + 2},${model},${model},เสื้อทดสอบ ${n},ขาว,WH,${size},${code}-${model}-WH-${size},${100 + (n % 50) * 10},,,,`,
+    );
+  }
+  return '﻿' + [head, ...lines].join('\r\n') + '\r\n';
+}
+
 test(
   'five signed-in users load the shop catalog and refresh stock together, and cannot oversell the last three pieces',
   { timeout: 60000 },
@@ -2554,10 +2574,10 @@ test(
     };
     const sockets = [];
     try {
-      // Read the approved catalog only. All imports and sales below use this test-owned local database.
-      const { items, problems } = readProposal(
-        await readFile(new URL('../../data-import/2026-10/สินค้า-เสนอรหัส.csv', import.meta.url), 'utf8'),
-      );
+      // A synthetic catalog the size of the shop's (3117 lines), in the preview tool's table format,
+      // so the run needs no file from outside the repository. All imports and sales below use this
+      // test-owned local database.
+      const { items, problems } = readProposal(syntheticProposal(3117));
       assert.deepEqual(problems, []);
       assert.equal(items.length, 3117);
       const deletedStock = (
