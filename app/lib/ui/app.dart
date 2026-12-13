@@ -235,7 +235,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     // Who is signed in, where the shop's second name used to
                     // be: one line less above the products.
                     Text(
-                      'คุณ${s.user?['name'] ?? ''} · ${s.role}',
+                      '${withHonorific('${s.user?['name'] ?? ''}')} · ${s.role}',
                       key: const Key('signed-in'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -978,3 +978,6 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 }
+
+/// Adds คุณ once: the shop saves some names with it already.
+String withHonorific(String name) => name.startsWith('คุณ') ? name : 'คุณ$name';
