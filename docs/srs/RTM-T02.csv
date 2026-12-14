@@ -108,23 +108,23 @@ NFR-04,BR-08,"UC-01, UC-08, UC-10, UC-21",SDD 1.1 6.1; DEP-01,เมทริก
 NFR-05,"BR-05, BR-06, BR-07",UC-01–UC-24,SDD 1.1 6.1; 4.3; ADR-05,ตารางสิทธิ์ SRS ภาคผนวก ค; โมดูลยืนยันตัวตน; เส้นทางเปิดรูปหลักฐาน; ใบเสร็จสาธารณะ,T,TC-N05,test-cases-planned.csv; Test case=TC-N05,ตกลง
 NFR-06,"BR-01, BR-08, BR-13","UC-01, UC-08, UC-10, UC-21",SDD 1.1 3.4; DEP-01,HTTPS/WSS: deployment และการตรวจ Network ตามโปรไฟล์ทดสอบ,T/I,TC-N06,test-cases-planned.csv; Test case=TC-N06,ตกลง
 NFR-07,"BR-03, BR-09","UC-06, UC-08, UC-10, UC-12",SDD 1.1 4.2; SD-01; SD-03; ADR-04,POST /api/sales; POST /api/stock/transfers; POST /api/counts/:id/approve,T,TC-N07,test-cases-planned.csv; Test case=TC-N07,ตกลง
-NFR-08,"BR-02, BR-05, BR-06, BR-09, BR-10, BR-11, BR-12, BR-13, BR-14","UC-08–UC-17, UC-21–UC-22",SDD 1.1 4.2; 5.2; SD-01–SD-04; ADR-03,ธุรกรรมรับ/ขาย/เปลี่ยน/เคลม/ปิดรอบ: ทดสอบ failpoint ก่อน commit และรับเงินแล้วออกบิลไม่สำเร็จ,T,TC-N08,test-cases-planned.csv; Test case=TC-N08,ตกลง
+NFR-08,"BR-02, BR-05, BR-06, BR-09, BR-10, BR-11, BR-12, BR-13, BR-14","UC-08–UC-17, UC-21–UC-22",–,–,T,–,–,ยกเลิก
 NFR-09,"BR-05, BR-06, BR-07, BR-09, BR-10, BR-11, BR-12, BR-14",UC-01–UC-23,SDD 1.1 4.2; 6.2,GET /api/activity; ชุดเหตุการณ์ AL-01–AL-10 ใน SRS ภาคผนวก ง,T/I,TC-N09,test-cases-planned.csv; Test case=TC-N09,ตกลง
 NFR-10,"BR-01, BR-05",UC-02–UC-23,SDD 1.1 3.4; DEP-01; ADR-05,"แผนสำรองและกู้คืน: backup workflow, ชุดข้อมูลทดสอบ, ผลเทียบหลัง restore; รอ TBD-05",T,TC-N10,test-cases-planned.csv; Test case=TC-N10,รอ TBD-05
-NFR-11,"BR-02, BR-06, BR-08, BR-14","UC-08, UC-10, UC-21–UC-22",SDD 1.1 4.2; SD-02; ADR-04,คีย์คำขอเดิม/ใหม่ของคำสั่งที่เปลี่ยนข้อมูล; การตรวจรายการโอน,T,TC-N11,test-cases-planned.csv; Test case=TC-N11,ตกลง
-NFR-12,BR-13,UC-21–UC-22,SDD 1.1 4.2; SD-02; ADR-01,POST /api/transfers/:id/review,T,TC-N12,test-cases-planned.csv; Test case=TC-N12,ตกลง
-NFR-13,BR-13,UC-01–UC-23,SDD 1.1 4.3; 6.2; ADR-05,โมดูลยืนยันตัวตน; รูปแบบ API response และบันทึกเหตุการณ์; ไม่เผย Session/secret,T/I,TC-N13,test-cases-planned.csv; Test case=TC-N13,ตกลง
-NFR-14,"BR-13, BR-14","UC-10, UC-21–UC-22",SDD 1.1 4.2; SD-02; ADR-03,POST /api/transfers/:id/review; POST /api/sales,T,TC-N14,test-cases-planned.csv; Test case=TC-N14,ตกลง
-NFR-15,BR-14,UC-21–UC-22,SDD 1.1 4.2; SD-02,POST /api/transfers/:id/slips; GET /api/transfers/:id,T,TC-N15,test-cases-planned.csv; Test case=TC-N15,ตกลง
+NFR-11,"BR-02, BR-06, BR-08, BR-14","UC-08, UC-10, UC-21–UC-22",–,–,T,–,–,ยกเลิก
+NFR-12,BR-13,UC-21–UC-22,–,–,T,–,–,ยกเลิก
+NFR-13,BR-13,UC-01–UC-23,–,–,T/I,–,–,ยกเลิก
+NFR-14,"BR-13, BR-14","UC-10, UC-21–UC-22",–,–,T,–,–,ยกเลิก
+NFR-15,BR-14,UC-21–UC-22,–,–,T,–,–,ยกเลิก
 NFR-16,BR-07,UC-01–UC-02,SDD 1.1 4.2; 4.3; 6.2,ค่าแฮชรหัสผ่านของผู้ใช้; การสร้าง/ตรวจด้วย Argon2,T/I,TC-N16,test-cases-planned.csv; Test case=TC-N16,ตกลง
-NFR-17,"BR-07, BR-08",UC-01–UC-23,SDD 1.1 4.2; 6.2,ตาราง Session; login/me/activity/logout และการตรวจ Session ของ API,T,TC-N17,test-cases-planned.csv; Test case=TC-N17,ตกลง
+NFR-17,"BR-07, BR-08",UC-01–UC-23,–,–,T,–,–,ยกเลิก
 NFR-18,BR-07,UC-01,SDD 1.1 6.2,POST /api/auth/login,T,TC-N18,test-cases-planned.csv; Test case=TC-N18,ตกลง
-NFR-19,"BR-01, BR-07, BR-09",UC-02–UC-23,SDD 1.1 6.2,ตัวตรวจข้อมูลของเส้นทางเปลี่ยนข้อมูลใน openapi.yaml; ค่าขอบและกรณีผิดชนิด,T,TC-N19,test-cases-planned.csv; Test case=TC-N19,ตกลง
-NFR-20,"BR-01, BR-07, BR-09",UC-02–UC-23,SDD 1.1 3.3; 4.2; 6.2,เส้นทางรับข้อมูลใน openapi.yaml; SQL แบบ parameterized ของโมดูลที่อ้างในแถว FR,T/I,TC-N20,test-cases-planned.csv; Test case=TC-N20,ตกลง
-NFR-21,"BR-05, BR-07, BR-11","UC-03, UC-09, UC-11, UC-13–UC-14, UC-17, UC-20–UC-22",SDD 1.1 4.3; 6.2; ADR-05,POST /api/evidence; POST /api/transfers/:id/slips; POST /api/store-qr; POST /api/models/:id/image,T,TC-N21,test-cases-planned.csv; Test case=TC-N21,ตกลง
-NFR-22,BR-02,"UC-10, UC-24",SDD 1.1 6.2; SD-01,GET /r/:token; POST /api/sales,T,TC-N22,test-cases-planned.csv; Test case=TC-N22,ตกลง
-NFR-23,BR-06,UC-18,SDD 1.1 6.2,GET /api/reports/sales,T,TC-N23,test-cases-planned.csv; Test case=TC-N23,ตกลง
-NFR-24,BR-08,"UC-08, UC-10, UC-12, UC-15, UC-18",SDD 1.1 6.1,แบบประเมินความพึงพอใจ 1–5 ตาม SRS NFR-24; แยกจาก SUS,T/A,TC-N24,test-cases-planned.csv; Test case=TC-N24,ตกลง
+NFR-19,"BR-01, BR-07, BR-09",UC-02–UC-23,–,–,T,–,–,ยกเลิก
+NFR-20,"BR-01, BR-07, BR-09",UC-02–UC-23,–,–,T/I,–,–,ยกเลิก
+NFR-21,"BR-05, BR-07, BR-11","UC-03, UC-09, UC-11, UC-13–UC-14, UC-17, UC-20–UC-22",–,–,T,–,–,ยกเลิก
+NFR-22,BR-02,"UC-10, UC-24",–,–,T,–,–,ยกเลิก
+NFR-23,BR-06,UC-18,–,–,T,–,–,ยกเลิก
+NFR-24,BR-08,"UC-08, UC-10, UC-12, UC-15, UC-18",–,–,T/A,–,–,ยกเลิก
 NFR-25,BR-08,"UC-01, UC-04, UC-08, UC-10, UC-18",SDD 1.1 3.4; DEP-01,การบันทึกผลตรวจทุก 1 นาทีตาม SRS โปรไฟล์ P-03 และ NFR-25,A,TC-N25,test-cases-planned.csv; Test case=TC-N25,ตกลง
 DR-01,BR-07,"UC-03, UC-09, UC-11, UC-13–UC-14, UC-17, UC-20–UC-22",SDD 1.1 4.3; ADR-05,GET /api/evidence/:id; GET /api/transfers/:id/slips/:slip/image; GET /api/store-qr/image,T,TC-DR-01,test-cases-planned.csv; Test case=TC-DR-01,ตกลง
 DR-02,BR-07,UC-01–UC-02,SDD 1.1 4.2; 4.3; 6.2,ค่าแฮชรหัสผ่านของผู้ใช้; ตาราง Session; ค่า response และ Log,I/T,TC-DR-02,test-cases-planned.csv; Test case=TC-DR-02,ตกลง

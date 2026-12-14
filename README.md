@@ -86,7 +86,7 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 |---|---|---|
 | สารบัญเอกสาร | [docs/README.md](docs/README.md) | ปรับล่าสุด 6 ธ.ค. 2569 |
 | D05 แบบเสนอโครงงาน SE02 | [proposal.pdf](docs/srs/proposal.pdf), [proposal.docx](docs/srs/proposal.docx) | ฉบับสมบูรณ์ล่าสุดที่เจ้าของส่งให้ 6 ธ.ค. 2569; ใช้ไฟล์ต้นฉบับโดยไม่แปลงหรือแก้เนื้อหา |
-| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM หลัก](docs/srs/RTM-T02.csv) | 1.1 วันที่ 10 ธ.ค. 2569; 102 FR, 25 NFR และ 15 DR/UI/SI; [tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1) |
+| SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM หลัก](docs/srs/RTM-T02.csv) | 1.2 วันที่ 14 ธ.ค. 2569; 102 FR, 12 NFR และ 15 DR/UI/SI; ชุดที่ส่ง CP1 อยู่ที่ [tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1) |
 | สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
 | เอกสารออกแบบ | [docs/design/](docs/design/) | SDD 1.0 ของโค้ดเดิม; OpenAPI บางส่วน รอเทียบ SRS 1.1 |
 | V&V Profile | [00-vv-profile.md](docs/vv/00-vv-profile.md) | 1.1 วันที่ 6 ธ.ค. 2569 |
