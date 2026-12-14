@@ -299,7 +299,9 @@ class _ClaimRequestPageState extends State<ClaimRequestPage> {
     if (scanned == null || !mounted) return;
     // Not one of the shop's labels: said as it is, not as a wrong entry.
     final p = s.scannedProduct(scanned);
-    if (p == null) return toast(context, 'ไม่พบสินค้าของป้ายนี้ สแกนป้ายของร้าน');
+    if (p == null) {
+      return toast(context, 'ไม่พบสินค้าของป้ายนี้ สแกนป้ายของร้าน');
+    }
     await addProduct('${p['id']}');
   }
 
@@ -331,9 +333,14 @@ class _ClaimRequestPageState extends State<ClaimRequestPage> {
     final p = found['product'] as Json;
     final receipts = (found['receipts'] as List).cast<Json>();
     final open = receipts.where((r) => (r['claimable'] as int) > 0).toList();
-    final receipt = open.firstOrNull;
-    final supplier = receipt?['supplier_id'];
-    final supplierName = receipt?['supplier_name'];
+    // SRS T02: one claim names one purchase bill. After the first item, only
+    // the bill of the first item is taken.
+    final bill = lines.isEmpty ? null : lines.first['receipt_id'];
+    final receipt = bill == null
+        ? open.firstOrNull
+        : open.where((r) => r['id'] == bill).firstOrNull;
+    final supplier = (receipt ?? open.firstOrNull)?['supplier_id'];
+    final supplierName = (receipt ?? open.firstOrNull)?['supplier_name'];
     String? problem;
     if ((p['shelf'] as int) <= 0 && (p['box'] as int) <= 0) {
       problem = '${skuLabel(p)} ไม่มีของในร้านแล้ว เคลมไม่ได้';
@@ -341,11 +348,15 @@ class _ClaimRequestPageState extends State<ClaimRequestPage> {
       // A claim needs the purchase receipt of the goods (owner, 2026-10-23).
       problem =
           '${skuLabel(p)} ยังไม่มีบิลซื้อ (ใบรับสินค้า) ในระบบ เคลมได้เฉพาะของที่มีบิลซื้อ';
-    } else if (receipt == null) {
+    } else if (open.isEmpty) {
       problem = '${skuLabel(p)} ส่งเคลมครบตามจำนวนในบิลซื้อแล้ว';
     } else if (company != null && company != '$supplier') {
       problem =
           '${skuLabel(p)} เป็นของ $supplierName ส่วนคำขอนี้เป็นของ ${lines.first['supplier_name']} ส่งเคลมแยกตามบริษัท';
+    } else if (receipt == null) {
+      problem =
+          '${skuLabel(p)} ไม่ได้มากับบิลซื้อ ${receiptOf(lines.first)?['number'] ?? ''} ของคำขอนี้ '
+          'หนึ่งคำขอเคลมอ้างบิลซื้อได้บิลเดียว ส่งเคลมแยก';
     } else if (lines.any((l) => l['id'] == id)) {
       problem = '${skuLabel(p)} อยู่ในรายการแล้ว เพิ่มจำนวนที่รายการเดิม';
     }
@@ -582,7 +593,8 @@ class _ClaimRequestPageState extends State<ClaimRequestPage> {
                     style: const TextStyle(fontSize: 16),
                   ),
                 ),
-                if ((l['receipts'] as List).length > 1)
+                // The bill is the claim's own: changed only while it has one item.
+                if ((l['receipts'] as List).length > 1 && lines.length == 1)
                   TextButton(
                     key: Key('claim-bill-change-$id'),
                     onPressed: saving ? null : () => chooseReceipt(l),
@@ -1150,11 +1162,7 @@ class _ClaimResultDialogState extends State<_ClaimResultDialog> {
               'เงินคืนเข้ามาทางไหน',
               style: TextStyle(fontSize: 15, color: muted),
             ),
-            for (final c in [
-              if (widget.manager) 'drawer',
-              'transfer',
-              'other',
-            ])
+            for (final c in [if (widget.manager) 'drawer', 'transfer', 'other'])
               RadioListTile<String>(
                 key: Key('result-$c'),
                 contentPadding: EdgeInsets.zero,

@@ -143,7 +143,8 @@ class ApprovalsPage extends StatelessWidget {
                               '${k['number']} · ${place(k['location'])}',
                             ),
                             subtitle: Text(
-                              '${k['created_name']} · ไม่ตรง ${(k['items'] as List).where((i) => i['counted'] != i['system']).length} รายการ',
+                              '${k['created_name']} · ไม่ตรง ${(k['items'] as List).where((i) => i['counted'] != i['system']).length} รายการ\n'
+                              '${countDiscrepancy(k['items'] as List)}',
                             ),
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () async {

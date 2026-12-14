@@ -1,62 +1,197 @@
-import 'dart:convert';
 // ┌─ คำอธิบายไฟล์ (ภาษาไทย) ────────────────────────────────────────
 // │ ■ ฟีเจอร์
-// │   ชำระด้วย QR ผ่าน Payment Gateway: หน้า QR และผล, รายการที่ต้องติดตาม, และปุ่มของตัวจำลอง
+// │   รับโอนผ่าน QR ของร้าน (SRS T02 F-08): หน้ารายการโอน แนบสลิป ตรวจสลิป
+// │   รายการโอนที่ต้องทำต่อ และหน้าตั้งค่า QR ของร้าน (ผู้จัดการ)
 // │ ■ ใครใช้
-// │   หน้า QR และรายการติดตาม: พนักงานและผู้จัดการ | ตัวจำลอง Gateway: ผู้จัดการเท่านั้น
+// │   หน้ารายการโอนและรายการที่ต้องทำต่อ: พนักงานและผู้จัดการ | ตั้งค่า QR: ผู้จัดการเท่านั้น
 // │ ■ ขั้นตอนหลัก
-// │   แสดง QR → รอผล (นับเวลาถอยหลัง) → Gateway ยืนยัน → ระบบออกบิลเอง → หน้านี้ส่งบิลกลับ
-// │   QR บนจอไม่ใช่เงินที่ได้รับ หน้านี้เพียงแสดงสถานะและถาม Gateway ซ้ำเมื่อสั่ง
+// │   แสดง QR ของร้าน → ลูกค้าโอน → แนบสลิป (ยอด วันเวลา เลขอ้างอิง) → คนตรวจ 4 ข้อ
+// │   → ยืนยันรับเงิน → ระบบออกบิลและตัดสต็อกเอง | สลิปไม่ผ่าน → ระบุเหตุผล → แนบสลิปใหม่
+// │   QR บนจอและสลิปที่แนบยังไม่ใช่เงินที่ได้รับ จนกว่าคนตรวจยืนยัน
 // └────────────────────────────────────────────────────────────
 
-// Paying by QR through the payment gateway: the QR and its result, the list
-// of payments somebody still has to look at, and the simulator's controls.
+// Money by transfer through the shop's own QR (SRS T02 F-08): one transfer,
+// its slips and their check; the transfers somebody still has to finish; and
+// the manager's page for the shop's QR.
 //
-// A QR on the screen is not money received. The bill is written by the system
-// itself, when the gateway has confirmed the money; this page only shows where
-// the payment stands and asks the gateway again when told to.
+// No bank is asked. A QR on the screen or a slip attached is not money: the
+// money is counted when a person has checked the slip and confirmed it, and
+// the system then writes the bill (or finishes the exchange) itself.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'package:flutter/services.dart';
 
 import '../store.dart';
 import 'operations.dart';
 import 'payments.dart';
 import 'theme.dart';
 
-// ▸ qrLiveUpdates = ให้หน้า QR ถามสถานะเองและนับเวลาหรือไม่ (ชุดทดสอบปิดไว้)
-/// Whether the QR page asks for the status by itself and counts the time
-/// down. Tests turn it off and press the buttons instead.
+// ▸ qrLiveUpdates = ให้หน้ารายการโอนถามสถานะเองเป็นระยะหรือไม่ (ชุดทดสอบปิดไว้)
+/// Whether the transfer page asks for its status by itself, so that a slip
+/// confirmed on another device shows here. Tests turn it off.
 bool qrLiveUpdates = true;
 
-// ▸ แปลงสถานะการชำระ QR เป็นคำของร้าน
-/// Where a QR payment stands, in the shop's words.
+// ▸ สถานะที่ยังไม่จบ
+const transferOpen = ['AWAITING_SLIP', 'TO_REVIEW', 'NEEDS_FIX'];
+
+// ▸ แปลงสถานะรายการโอนเป็นคำของร้าน
+/// Where a transfer stands, in the shop's words.
 String qrStatusLabel(Object? status) => switch ('$status') {
-  'PENDING' => 'รอลูกค้าชำระ',
-  'SUCCEEDED' => 'ชำระสำเร็จ',
-  'FAILED' => 'ชำระไม่สำเร็จ',
-  'EXPIRED' => 'QR หมดอายุ',
-  'CANCELLED' => 'ยกเลิก QR แล้ว',
-  _ => 'ยังไม่ทราบผล',
+  'AWAITING_SLIP' => 'รอหลักฐาน',
+  'TO_REVIEW' => 'รอตรวจ',
+  'NEEDS_FIX' => 'ต้องแก้ไข',
+  'CONFIRMED' => 'ยืนยันแล้ว',
+  'CANCELLED' => 'ยกเลิก',
+  _ => '$status',
 };
 
-// ▸ สิ่งที่ยังต้องทำกับรายการชำระนี้ (null = ไม่มี)
-/// What somebody still has to do about a payment, or null.
+// ▸ สิ่งที่ยังต้องทำกับรายการโอนนี้ (null = ไม่มี)
+/// What somebody still has to do about a transfer, or null.
 String? qrFollowLabel(Json p) => switch ('${p['follow']}') {
-  'wait' => 'ลูกค้ากำลังชำระ',
-  'check' => 'ต้องตรวจสถานะกับ Payment Gateway',
-  'money' => 'เงินเข้าแล้ว ยังไม่มีบิล',
+  'slip' => 'รอแนบสลิป',
+  'review' => 'มีสลิปรอตรวจ',
+  'fix' => 'สลิปไม่ผ่าน ต้องแนบสลิปใหม่',
+  'money' => 'ยืนยันรับเงินแล้ว ยังไม่มีบิล',
   _ => null,
 };
 
-// ▸ ━━ ส่วน: หน้า QR และผลการชำระ ━━
-// ▸ QrPaymentPage เป็น StatefulWidget เพราะสถานะของการชำระเปลี่ยนเองตามเวลา (ถามเซิร์ฟเวอร์ทุก 3 วินาที และนับเวลาถอยหลัง)
-/// The QR of one payment and its result.
+// ▸ ผลการตรวจสลิปเป็นคำของร้าน
+String slipResultLabel(Object? result) => switch ('$result') {
+  'PENDING' => 'รอตรวจ',
+  'PASS' => 'ผ่าน',
+  'FAIL' => 'ไม่ผ่าน',
+  'REPLACED' => 'แทนด้วยสลิปใหม่',
+  _ => '$result',
+};
+
+// ▸ รูป QR ของร้าน (โหลดจากเซิร์ฟเวอร์)
+/// The shop's QR picture, for the customer to scan.
+/// [qrId] is the QR a transfer was started with; without it, the one in use now.
+class StoreQrImage extends StatefulWidget {
+  const StoreQrImage({
+    super.key,
+    required this.store,
+    this.size = 260,
+    this.qrId,
+  });
+  final PosStore store;
+  final double size;
+  final String? qrId;
+  @override
+  State<StoreQrImage> createState() => _StoreQrImageState();
+}
+
+class _StoreQrImageState extends State<StoreQrImage> {
+  // Fetched once: the page redraws every few seconds while it waits for the slip.
+  late Future<List<int>> picture = widget.store.storeQrImage(widget.qrId);
+  double get size => widget.size;
+
+  @override
+  void didUpdateWidget(StoreQrImage old) {
+    super.didUpdateWidget(old);
+    if (old.qrId != widget.qrId) {
+      picture = widget.store.storeQrImage(widget.qrId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<int>>(
+    future: picture,
+    builder: (context, snap) {
+      if (snap.hasError) {
+        return const Text(
+          'โหลดรูป QR ไม่สำเร็จ ให้ลูกค้าโอนตามชื่อบัญชีด้านล่าง หรือรับเป็นเงินสด',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 16),
+        );
+      }
+      if (!snap.hasData) {
+        return SizedBox(
+          width: size,
+          height: size,
+          child: const Center(child: CircularProgressIndicator()),
+        );
+      }
+      return Image.memory(
+        Uint8List.fromList(snap.data!),
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Text('เปิดรูป QR ไม่ได้'),
+      );
+    },
+  );
+}
+
+// ▸ รูปสลิปหนึ่งใบ (แตะเพื่อดูใหญ่)
+class _SlipPicture extends StatefulWidget {
+  const _SlipPicture({
+    super.key,
+    required this.store,
+    required this.transferId,
+    required this.slipId,
+  });
+  final PosStore store;
+  final String transferId;
+  final String slipId;
+  @override
+  State<_SlipPicture> createState() => _SlipPictureState();
+}
+
+class _SlipPictureState extends State<_SlipPicture> {
+  // Fetched once per slip, not on every redraw.
+  late Future<List<int>> picture = widget.store.slipImage(
+    widget.transferId,
+    widget.slipId,
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<int>>(
+    future: picture,
+    builder: (context, snap) {
+      // The server's reason, such as a slip erased after its retention time.
+      if (snap.hasError) return Text('เปิดรูปสลิปไม่ได้: ${snap.error}');
+      if (!snap.hasData) {
+        return const SizedBox(
+          height: 120,
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      final bytes = Uint8List.fromList(snap.data!);
+      return InkWell(
+        onTap: () => showDialog<void>(
+          context: context,
+          builder: (_) =>
+              Dialog(child: InteractiveViewer(child: Image.memory(bytes))),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.memory(
+            bytes,
+            height: 220,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const Text('เปิดรูปสลิปไม่ได้'),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+// ▸ ━━ ส่วน: หน้ารายการโอนหนึ่งรายการ ━━
+/// One transfer: the shop's QR, the slip, and its check.
 ///
-/// Pops with `{'receipt': sale}` once the bill was written, `{'closed': true}`
-/// when the payment ended without money, `{'money': true}` when money came but
-/// no bill could be made, and nothing when it is left to be followed up.
+/// Pops with `{'receipt': sale}` once the bill was written, `{'exchange': true}`
+/// when the exchange was finished, `{'closed': true}` when it was cancelled,
+/// `{'money': true}` when money was confirmed but no bill could be made, and
+/// nothing when it is left to be finished later.
+// ▸ จำนวนหน้ารายการโอนที่เปิดอยู่ ใช้ไม่ให้แถบ "มีสลิปใหม่" บังปุ่มบนหน้าเหล่านี้
+/// Transfer pages open now: the new-slip notice stays away from them.
+abstract final class QrPages {
+  static int open = 0;
+}
+
 class QrPaymentPage extends StatefulWidget {
   const QrPaymentPage({
     super.key,
@@ -65,83 +200,91 @@ class QrPaymentPage extends StatefulWidget {
     this.live,
     this.now,
   });
-  // ▸ store = ตัวกลางเรียก API
   final PosStore store;
-  // ▸ payment = ข้อมูลการชำระที่ส่งมาตอนเปิดหน้า
   final Json payment;
 
-  // ▸ live = บังคับเปิด/ปิดการถามเอง (ไม่ระบุ = ใช้ qrLiveUpdates)
-  /// Asks for the status by itself every few seconds and counts the time
-  /// down; [qrLiveUpdates] when not said.
+  /// Asks for the status by itself every few seconds; [qrLiveUpdates] when
+  /// not said.
   final bool? live;
 
-  // ▸ now = นาฬิกาที่ชุดทดสอบกำหนดเองได้
   /// The clock; tests set it.
   final DateTime Function()? now;
-  // ▸ createState: บอก Flutter ว่าใช้คลาส State ตัวไหนคู่กับ widget นี้
   @override
   State<QrPaymentPage> createState() => _QrPaymentPageState();
 }
 
-// ▸ State ของหน้า QR ถือตัวจับเวลาสองตัวและข้อมูลการชำระล่าสุด
 class _QrPaymentPageState extends State<QrPaymentPage> {
-  // ▸ p = ข้อมูลการชำระล่าสุดจากเซิร์ฟเวอร์
   late Json p = widget.payment;
-  // ▸ poll = ตัวจับเวลาถามสถานะทุก 3 วินาที, tick = ตัวจับเวลานับถอยหลังทุก 1 วินาที
-  Timer? poll, tick;
-  // ▸ busy = กำลังส่งคำสั่ง, asked = ถาม Gateway ตอนหมดเวลาไปแล้วหรือยัง (ถามครั้งเดียว)
-  bool busy = false, asked = false;
-  // ▸ message = ข้อความแจ้งปัญหาบนหน้า
+  Timer? poll;
+  bool busy = false;
   String? message;
-  // ▸ ชื่อย่อของ widget.store
+  // ▸ ช่องกรอกของสลิปใหม่
+  String? evidenceId;
+  late final amount = TextEditingController(
+    text: _bahtText(p['amount'] as int? ?? 0),
+  );
+  final reference = TextEditingController();
+  late DateTime transferredAt = now;
+  // ▸ รายการตรวจ 4 ข้อ
+  final checks = <String, bool>{
+    'receiver': false,
+    'amount': false,
+    'time': false,
+    'account': false,
+  };
+  // ▸ เลขรุ่นของช่องแนบรูป เพิ่มเมื่อแนบสลิปแล้ว เพื่อล้างช่อง
+  int slipForm = 0;
+
   PosStore get s => widget.store;
-  // ▸ รหัส สถานะ เวลาปัจจุบัน และเวลาที่เหลือของรายการชำระ
   String get id => '${p['id']}';
   String get status => '${p['status']}';
   DateTime get now => (widget.now ?? DateTime.now)();
-  Duration get left => DateTime.parse('${p['expires_at']}').difference(now);
+  bool get forExchange => p['exchange_id'] != null;
+  List<Json> get slips =>
+      ((p['slips'] as List?) ?? const []).cast<Map>().map(Json.from).toList();
+  Json? get pendingSlip =>
+      slips.where((x) => x['result'] == 'PENDING').lastOrNull;
 
-  // ▸ initState: ทำครั้งเดียวตอน widget ถูกสร้าง ใช้ตั้งค่าเริ่มต้น
+  static String _bahtText(int satang) => satang % 100 == 0
+      ? '${satang ~/ 100}'
+      : (satang / 100).toStringAsFixed(2);
+
   @override
   void initState() {
     super.initState();
+    QrPages.open++;
     if (widget.live ?? qrLiveUpdates) {
-      poll = Timer.periodic(const Duration(seconds: 3), (_) => refresh());
-      tick = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted || status != 'PENDING') return;
-        // When the time runs out the gateway is asked, once, what became of it.
-        if (left.isNegative && !asked) {
-          asked = true;
-          check();
-        } else {
-          setState(() {});
-        }
-      });
+      poll = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => settled());
+    // A transfer opened from a list carries no slips: fetch it whole.
+    if (p['slips'] == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => refresh(force: true));
+    }
+    // Opened on one already confirmed (from the follow-up list): stay and show it.
+    leaveWhenDone = transferOpen.contains(status);
+    if (leaveWhenDone) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => settled());
+    }
   }
 
-  // ▸ dispose: ทำตอน widget ถูกปิด ใช้คืนทรัพยากร (ตัวควบคุม ตัวจับเวลา)
+  // ▸ ปิดหน้าเองเมื่อยืนยันแล้ว เฉพาะเมื่อเปิดมาตอนยังรอเงิน
+  bool leaveWhenDone = true;
+
   @override
   void dispose() {
+    QrPages.open--;
     poll?.cancel();
-    tick?.cancel();
+    amount.dispose();
+    reference.dispose();
     super.dispose();
   }
 
-  // ▸ QR นี้เป็นของส่วนต่างการเปลี่ยนสินค้าหรือไม่
-  /// This QR is for the difference of an exchange, not for a bill.
-  bool get forExchange => p['exchange_id'] != null;
-
-  // ▸ ถ้าออกบิลหรือบันทึกการเปลี่ยนแล้ว ปิดหน้าและส่งผลกลับ
-  // ▸ ↳ เรียกเมื่อ: ได้ข้อมูลรายการชำระใหม่ | ปิดหน้าทันทีเมื่อมีบิลหรือบันทึกการเปลี่ยนแล้ว
-  /// The bill was written (or the exchange recorded): hand it back at once.
+  // ▸ ออกบิลหรือบันทึกการเปลี่ยนแล้ว: ปิดหน้าและส่งผลกลับ
   void settled() {
-    if (!mounted || status != 'SUCCEEDED') return;
+    if (!mounted || !leaveWhenDone || status != 'CONFIRMED') return;
     final exchanged = forExchange && p['exchange_status'] == 'completed';
     if (p['receipt'] == null && !exchanged) return;
     poll?.cancel();
-    tick?.cancel();
     Navigator.pop(
       context,
       exchanged
@@ -150,10 +293,8 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
     );
   }
 
-  // ▸ ขอข้อมูลล่าสุดของรายการชำระจากเซิร์ฟเวอร์
-  Future<void> refresh() async {
-    final open = status == 'PENDING' || status == 'UNKNOWN';
-    if (busy || !mounted || !open) return;
+  Future<void> refresh({bool force = false}) async {
+    if (busy || !mounted || (!force && !transferOpen.contains(status))) return;
     try {
       final fresh = await s.qrPayment(id);
       if (!mounted) return;
@@ -164,85 +305,144 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
     }
   }
 
-  // ▸ ทำงานหนึ่งอย่างกับรายการชำระ แล้วอัปเดตจอด้วยผลที่ได้
-  // ▸ ↳ รับ: งานที่คืนข้อมูลรายการชำระ, silent = ข้อความที่แสดงแทนข้อผิดพลาดเมื่อไม่สำเร็จ
-  Future<void> run(Future<Json> Function() action, {String? silent}) async {
+  Future<bool> run(Future<Json> Function() action) async {
     setState(() {
       busy = true;
       message = null;
     });
+    var ok = false;
     try {
       final fresh = await action();
-      if (!mounted) return;
-      setState(() {
-        p = fresh;
-        if (fresh['answered'] == false) {
-          message = 'ยังติดต่อ Payment Gateway ไม่ได้ จึงยังไม่ทราบผล ลองตรวจอีกครั้ง';
-        }
-      });
-      settled();
-    } catch (e) {
-      if (mounted) setState(() => message = silent ?? '$e');
-    }
-    if (mounted) setState(() => busy = false);
-  }
-
-  // ▸ ถาม Gateway ว่าสถานะล่าสุดคืออะไร
-  Future<void> check() => run(() => s.qrCheck(id));
-
-  // ▸ ยกเลิก QR (ถามยืนยันก่อน)
-  // ▸ ↳ ระบบถาม Gateway ก่อนว่ายังไม่ได้จ่ายจริง จึงยกเลิกได้
-  Future<void> cancel() async {
-    final ok = await confirmAction(
-      context,
-      'ยกเลิก QR นี้ใช่ไหม',
-      forExchange
-          ? 'ระบบจะถาม Payment Gateway ก่อนว่าลูกค้ายังไม่ได้จ่าย ถ้าจ่ายแล้วจะบันทึกการเปลี่ยนสินค้าให้แทน'
-          : 'ระบบจะถาม Payment Gateway ก่อนว่าลูกค้ายังไม่ได้จ่าย ถ้าจ่ายแล้วจะออกบิลให้แทน',
-      action: 'ยกเลิก QR นี้',
-      back: 'ไม่ยกเลิก',
-    );
-    if (ok && mounted) await run(() => s.qrCancel(id));
-  }
-
-  // ▸ ตัวจำลองเท่านั้น: ทำเหมือนลูกค้าจ่ายแล้ว
-  /// Simulator only: the "customer" pays, and the page shows what follows.
-  Future<void> pretendPaid() async {
-    setState(() {
-      busy = true;
-      message = null;
-    });
-    try {
-      await s.simulate('pay', '${p['internal_ref']}');
-      final fresh = await s.qrPayment(id);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => p = fresh);
+      ok = true;
       settled();
     } catch (e) {
       if (mounted) setState(() => message = '$e');
     }
     if (mounted) setState(() => busy = false);
+    return ok;
   }
 
-  // ▸ เวลาที่เหลือเป็นข้อความ นาที:วินาที
-  String get clock {
-    final t = left.isNegative ? Duration.zero : left;
-    return '${two(t.inMinutes)}:${two(t.inSeconds % 60)}';
+  // ▸ ยอดที่พิมพ์ เป็นสตางค์ (null = อ่านไม่ได้)
+  int? get typedAmount {
+    final v = double.tryParse(amount.text.replaceAll(',', '').trim());
+    if (v == null || v <= 0) return null;
+    return (v * 100).round();
   }
 
-  // ▸ build: สร้างหน้าจอของ widget นี้ ถูกเรียกใหม่ทุกครั้งที่ค่าเปลี่ยน
+  Future<void> pickTime() async {
+    final day = await showDatePicker(
+      context: context,
+      initialDate: transferredAt,
+      firstDate: now.subtract(const Duration(days: 30)),
+      lastDate: now,
+      helpText: 'วันที่โอนตามสลิป',
+      cancelText: 'กลับไปก่อน',
+      confirmText: 'ใช้วันนี้',
+    );
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(transferredAt),
+      helpText: 'เวลาที่โอนตามสลิป',
+      cancelText: 'กลับไปก่อน',
+      confirmText: 'ใช้เวลานี้',
+    );
+    if (time == null || !mounted) return;
+    setState(
+      () => transferredAt = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        time.hour,
+        time.minute,
+      ),
+    );
+  }
+
+  Future<void> attach() async {
+    final value = typedAmount;
+    if (evidenceId == null) {
+      setState(() => message = 'แนบรูปสลิปก่อน');
+      return;
+    }
+    if (value == null) {
+      setState(() => message = 'พิมพ์ยอดเงินตามสลิป');
+      return;
+    }
+    final ok = await run(
+      () => s.attachSlip(id, {
+        'evidence_id': evidenceId,
+        'amount': value,
+        'transferred_at': transferredAt.toUtc().toIso8601String(),
+        'reference_no': reference.text.trim(),
+      }),
+    );
+    if (ok && mounted) {
+      setState(() {
+        evidenceId = null;
+        reference.clear();
+        slipForm++;
+        checks.updateAll((_, _) => false);
+      });
+    }
+  }
+
+  // ▸ ติ๊กครบ 4 ข้อแล้วกดปุ่มเดียวก็ยืนยันได้ ไม่ถามซ้ำ: การติ๊กคือการตั้งใจยืนยันแล้ว
+  /// Four ticks are the deliberate check: one press confirms, no second ask.
+  Future<void> pass(Json slip) async {
+    // A quick second press, before the button greys out, sends nothing more.
+    if (busy) return;
+    await run(
+      () => s.reviewSlip(id, {
+        'slip_id': slip['id'],
+        'result': 'PASS',
+        'checks': checks,
+      }),
+    );
+  }
+
+  Future<void> fail(Json slip) async {
+    final reason = await askReason(
+      context,
+      'สลิปไม่ผ่านเพราะอะไร',
+      action: 'บันทึกว่าไม่ผ่าน',
+    );
+    if (reason == null || !mounted) return;
+    await run(
+      () => s.reviewSlip(id, {
+        'slip_id': slip['id'],
+        'result': 'FAIL',
+        'checks': checks,
+        'reason': reason,
+      }),
+    );
+  }
+
+  Future<void> cancel() async {
+    final reason = await askReason(
+      context,
+      'ยกเลิกรายการโอนนี้ เพราะอะไร',
+      action: 'ยกเลิกรายการโอนนี้',
+    );
+    if (reason == null || !mounted) return;
+    await run(() => s.qrCancel(id, reason));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final open = status == 'PENDING' || status == 'UNKNOWN';
-    final amount = p['amount'] as int;
+    final open = transferOpen.contains(status);
+    final due = p['amount'] as int;
     final lines = (((p['intent'] as Map?)?['lines'] as List?) ?? const [])
         .cast<Map>();
-    // ▸ PopScope กันการย้อนกลับระหว่างกำลังส่งคำสั่ง ครอบ PageFrame
+    final waiting = pendingSlip;
+    final allChecked = checks.values.every((v) => v);
+    final askSlip = status == 'AWAITING_SLIP' || status == 'NEEDS_FIX';
     return PopScope(
       canPop: !busy,
-      // ▸ PageFrame = โครงหน้ามาตรฐาน; pendingStrip: false ปิดแถบ "รายการค้าง" ของโครงหน้า เพราะหน้านี้แสดงสถานะเอง
       child: PageFrame(
-        title: 'ชำระผ่าน QR',
+        title: 'รับโอนผ่าน QR',
         store: s,
         busy: busy,
         pendingStrip: false,
@@ -251,32 +451,50 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (open) ...[
-              FilledButton.icon(
-                key: const Key('qr-check'),
-                onPressed: busy ? null : check,
-                icon: const Icon(Icons.sync),
-                label: Text(busy ? 'กำลังตรวจ…' : 'ตรวจสถานะล่าสุด'),
-              ),
+              if (status == 'TO_REVIEW' && waiting != null) ...[
+                FilledButton.icon(
+                  key: const Key('qr-pass'),
+                  onPressed: busy || !allChecked ? null : () => pass(waiting),
+                  icon: const Icon(Icons.verified_outlined),
+                  label: Text(
+                    allChecked
+                        ? 'ยืนยันรับเงิน ${baht(p['amount'] as int)}'
+                        : 'ติ๊กตรวจให้ครบ 4 ข้อก่อนยืนยัน',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('qr-fail'),
+                  onPressed: busy ? null : () => fail(waiting),
+                  child: const Text('สลิปไม่ผ่าน (ระบุเหตุผล)'),
+                ),
+              ] else
+                FilledButton.icon(
+                  key: const Key('qr-attach'),
+                  onPressed: busy ? null : attach,
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('แนบสลิปนี้'),
+                ),
               const SizedBox(height: 8),
-              OutlinedButton(
+              TextButton(
                 key: const Key('qr-cancel'),
                 onPressed: busy ? null : cancel,
-                child: const Text('ยกเลิก QR นี้'),
+                child: const Text('ยกเลิกรายการโอนนี้'),
               ),
-            ] else if (status == 'SUCCEEDED' && forExchange) ...[
+            ] else if (status == 'CONFIRMED' && forExchange) ...[
               FilledButton(
                 key: const Key('qr-back'),
                 onPressed: () => Navigator.pop(context, {'money': true}),
                 child: const Text('กลับไปที่รายการเปลี่ยนสินค้า'),
               ),
-            ] else if (status == 'SUCCEEDED') ...[
+            ] else if (status == 'CONFIRMED') ...[
               FilledButton(
                 key: const Key('qr-money'),
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => PaymentsPage(store: s)),
                 ),
-                child: const Text('เปิดรายการเงิน QR ที่ยังไม่มีบิล'),
+                child: const Text('เปิดรายการเงินที่ยังไม่มีบิล'),
               ),
               const SizedBox(height: 8),
               OutlinedButton(
@@ -296,12 +514,12 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
           padding: const EdgeInsets.all(20),
           children: [
             const Text(
-              'ยอดที่ต้องชำระ',
+              'ยอดที่ต้องโอน',
               textAlign: TextAlign.center,
               style: TextStyle(color: muted, fontSize: 16),
             ),
             Text(
-              baht(amount),
+              baht(due),
               key: const Key('qr-amount'),
               textAlign: TextAlign.center,
               style: const TextStyle(
@@ -315,31 +533,31 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
               child: StatusTag(
                 qrStatusLabel(status),
                 key: const Key('qr-status'),
-                warning: status != 'SUCCEEDED',
+                warning: status != 'CONFIRMED',
               ),
             ),
-            if (s.gateway?['test_mode'] == true)
-              const InfoNote('Omise โหมดทดสอบ · ไม่รับเงินจริง'),
             const SizedBox(height: 14),
-            if (status == 'PENDING') ...[
-              if (p['qr_payload'] != null)
-                Center(
-                  child: Container(
-                    key: const Key('qr-image'),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(color: line),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    // ▸ QrImageView (แพ็กเกจ qr_flutter) วาดรูป QR จากข้อความ
-                    child: gatewayQrImage('${p['qr_payload']}'),
+            if (askSlip) ...[
+              Center(
+                child: Container(
+                  key: const Key('qr-image'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(color: line),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: StoreQrImage(
+                    store: s,
+                    qrId: p['store_qr_id'] as String?,
                   ),
                 ),
-              const SizedBox(height: 12),
+              ),
+              const SizedBox(height: 8),
               Text(
-                'ให้ลูกค้าสแกน QR นี้ · เหลือเวลา $clock นาที',
-                key: const Key('qr-time'),
+                'ชื่อผู้รับ: ${p['receiver_name'] ?? '-'}'
+                '${'${p['account_text'] ?? ''}'.isEmpty ? '' : ' · ${p['account_text']}'}',
+                key: const Key('qr-receiver'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 18,
@@ -349,26 +567,123 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
               const SizedBox(height: 8),
               InfoNote(
                 forExchange
-                    ? 'ยังไม่ถือว่ารับเงิน จนกว่า Payment Gateway จะยืนยัน '
+                    ? 'ให้ลูกค้าสแกนโอน แล้วแนบสลิป ยังไม่ถือว่ารับเงินจนกว่าจะตรวจสลิปและกดยืนยัน '
                           'เมื่อยืนยันแล้วระบบจะบันทึกการเปลี่ยนสินค้า ${p['exchange'] ?? ''} ให้เอง'
-                    : 'ยังไม่ถือว่ารับเงิน จนกว่า Payment Gateway จะยืนยัน '
+                    : 'ให้ลูกค้าสแกนโอน แล้วแนบสลิป ยังไม่ถือว่ารับเงินจนกว่าจะตรวจสลิปและกดยืนยัน '
                           'เมื่อยืนยันแล้วระบบจะออกบิลและตัดสต็อกให้เอง',
               ),
             ],
-            if (status == 'UNKNOWN')
+            if (status == 'NEEDS_FIX')
               Panel(
-                key: const Key('qr-unknown'),
+                key: const Key('qr-needs-fix'),
                 color: warningTint,
                 child: Text(
-                  p['qr_payload'] == null
-                      ? 'ยังสร้าง QR กับ Payment Gateway ไม่สำเร็จ และยังไม่ทราบผลของรายการนี้ '
-                            'กด “ตรวจสถานะล่าสุด” อีกครั้ง หรือรับเป็นเงินสดแทน'
-                      : 'ยังไม่รู้ว่าลูกค้าจ่ายแล้วหรือยัง อย่าเก็บเงินลูกค้าซ้ำ '
-                            'กด “ตรวจสถานะล่าสุด” เพื่อถาม Payment Gateway',
+                  'สลิปล่าสุดไม่ผ่าน: ${slips.where((x) => x['result'] == 'FAIL').lastOrNull?['reason'] ?? '-'} '
+                  'ขอสลิปที่ถูกต้องจากลูกค้าแล้วแนบใหม่',
                   style: const TextStyle(fontSize: 17),
                 ),
               ),
-            if (status == 'SUCCEEDED')
+            // ---- A new slip: the picture and what the person reads from it.
+            if (askSlip) ...[
+              const SectionLabel('แนบสลิปที่ลูกค้าโอน'),
+              EvidenceField(
+                key: ValueKey('slip-$slipForm'),
+                store: s,
+                imagesOnly: true,
+                label: 'แนบรูปสลิป (JPEG หรือ PNG)',
+                onChanged: (v) => setState(() => evidenceId = v),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('slip-amount'),
+                controller: amount,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                ],
+                decoration: const InputDecoration(
+                  labelText: 'ยอดเงินตามสลิป (บาท)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                key: const Key('slip-time'),
+                onPressed: busy ? null : pickTime,
+                icon: const Icon(Icons.schedule),
+                label: Text(
+                  'วันเวลาโอนตามสลิป: '
+                  '${dateLabel(transferredAt.toUtc().toIso8601String())} (กดเพื่อแก้)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('slip-reference'),
+                controller: reference,
+                maxLength: 80,
+                decoration: const InputDecoration(
+                  labelText: 'เลขอ้างอิงในสลิป (ถ้ามี)',
+                ),
+              ),
+            ],
+            // ---- The check, by a person.
+            if (status == 'TO_REVIEW' && waiting != null) ...[
+              const SectionLabel('ตรวจสลิป'),
+              Panel(
+                key: const Key('qr-review'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SlipPicture(
+                      key: ValueKey(waiting['id']),
+                      store: s,
+                      transferId: id,
+                      slipId: '${waiting['id']}',
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'ยอดตามสลิป ${baht(waiting['amount'] as int)} · '
+                      'โอนเมื่อ ${dateLabel('${waiting['transferred_at']}')}'
+                      '${'${waiting['reference_no'] ?? ''}'.isEmpty ? '' : ' · อ้างอิง ${waiting['reference_no']}'}',
+                      style: const TextStyle(fontSize: 17),
+                    ),
+                    if (waiting['amount'] != due)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'ยอดในสลิปไม่ตรงกับยอดที่ต้องโอน ${baht(due)} ยืนยันไม่ได้ ให้กด “สลิปไม่ผ่าน”',
+                          key: const Key('qr-amount-mismatch'),
+                          style: const TextStyle(color: amber, fontSize: 16),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    for (final (k, label) in [
+                      (
+                        'receiver',
+                        'ชื่อผู้รับในสลิปตรงกับ ${p['receiver_name'] ?? 'ร้าน'}',
+                      ),
+                      ('amount', 'ยอดเงินในสลิปตรงกับ ${baht(due)}'),
+                      ('time', 'วันเวลาโอนตรงกับตอนที่ลูกค้าอยู่ที่ร้าน'),
+                      ('account', 'ดูในแอปธนาคารของร้านแล้ว เงินเข้าจริง'),
+                    ])
+                      CheckboxListTile(
+                        key: Key('check-$k'),
+                        contentPadding: EdgeInsets.zero,
+                        value: checks[k],
+                        onChanged: busy
+                            ? null
+                            : (v) => setState(() => checks[k] = v == true),
+                        title: Text(
+                          label,
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (status == 'CONFIRMED')
               Panel(
                 key: const Key('qr-no-bill'),
                 color: warningTint,
@@ -378,8 +693,8 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
                     Text(
                       (p['available'] as int? ?? 0) > 0
                           ? forExchange
-                                ? 'เงินเข้าแล้ว ${baht(p['available'] as int)} แต่ยังไม่ได้บันทึกการเปลี่ยนสินค้า'
-                                : 'เงินเข้าแล้ว ${baht(p['available'] as int)} แต่ยังไม่มีบิล'
+                                ? 'ยืนยันรับเงิน ${baht(p['available'] as int)} แล้ว แต่ยังไม่ได้บันทึกการเปลี่ยนสินค้า'
+                                : 'ยืนยันรับเงิน ${baht(p['available'] as int)} แล้ว แต่ยังไม่มีบิล'
                           : forExchange
                           ? 'บันทึกการเปลี่ยนสินค้า ${p['exchange'] ?? ''} แล้ว'
                           : p['sale'] == null
@@ -402,37 +717,33 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
                       const SizedBox(height: 6),
                       Text(
                         forExchange
-                            ? 'ไม่ต้องเก็บเงินลูกค้าอีก กลับไปที่รายการเปลี่ยนสินค้า แล้วกด '
-                                  '“ใช้เงิน QR ที่เข้าแล้ว” หรือให้ผู้จัดการบันทึกคืนเงิน '
-                                  '(ระบบไม่คืนเงินให้เอง)'
+                            ? 'ไม่ต้องเก็บเงินลูกค้าอีก กลับไปที่รายการเปลี่ยนสินค้า แล้วใช้เงินโอนที่ยืนยันแล้ว '
+                                  'หรือบันทึกคืนเงิน'
                             : 'ไม่ต้องเก็บเงินลูกค้าอีก ให้ออกบิลใหม่แล้วเลือก '
-                                  '“ใช้เงินที่รับและบันทึกไว้แล้ว” หรือให้ผู้จัดการบันทึกคืนเงิน '
-                                  '(ระบบไม่คืนเงินให้เอง)',
+                                  '“ใช้เงินที่รับและบันทึกไว้แล้ว” หรือบันทึกคืนเงิน',
                         style: const TextStyle(fontSize: 16),
                       ),
                     ],
+                    if (p['adjustment'] is Map)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'ยืนยันหลังปิดรอบ ${(p['adjustment'] as Map)['business_date']} แล้ว '
+                          'จึงเป็นรายการปรับปรุงรอบให้ผู้จัดการอนุมัติ',
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                      ),
                   ],
                 ),
               ),
-            if (status == 'FAILED' ||
-                status == 'EXPIRED' ||
-                status == 'CANCELLED')
+            if (status == 'CANCELLED')
               Panel(
                 key: const Key('qr-closed'),
                 child: Text(
-                  'ไม่มีการรับเงินจากรายการนี้ '
-                  '${status == 'EXPIRED' ? 'QR หมดเวลาแล้ว ' : ''}'
+                  'ยกเลิกรายการโอนนี้แล้ว ไม่มีการรับเงินจากรายการนี้'
+                  '${p['cancel_reason'] == null ? '' : ' (เหตุผล: ${p['cancel_reason']})'} '
                   'เลือกวิธีชำระใหม่ได้',
                   style: const TextStyle(fontSize: 17),
-                ),
-              ),
-            if (p['problem'] != null && status != 'SUCCEEDED')
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  '${p['problem']}',
-                  key: const Key('qr-problem'),
-                  style: const TextStyle(color: amber, fontSize: 16),
                 ),
               ),
             if (message != null)
@@ -446,7 +757,7 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
               ),
             const SizedBox(height: 14),
             Text(
-              'เลขอ้างอิง ${p['internal_ref']}'
+              'เลขอ้างอิง ${p['reference']}'
               '${p['created_by'] == null ? '' : ' · ${p['created_by']}'}'
               '${p['created_at'] == null ? '' : ' · ${dateLabel('${p['created_at']}')}'}',
               textAlign: TextAlign.center,
@@ -460,45 +771,16 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
                   style: const TextStyle(fontSize: 16),
                 ),
             ],
-            if (s.gatewaySimulated && status == 'PENDING') ...[
-              const SizedBox(height: 18),
-              Panel(
-                key: const Key('qr-simulator'),
-                color: brandTint,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'ตัวจำลอง Payment Gateway (ใช้ทดสอบ ไม่ใช่เงินจริง)',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      key: const Key('qr-pretend'),
-                      onPressed: busy ? null : pretendPaid,
-                      child: const Text('จำลองว่าลูกค้าสแกนจ่ายแล้ว'),
-                    ),
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      GatewaySimulatorPage(store: s),
-                                ),
-                              );
-                              if (mounted) await refresh();
-                            },
-                      child: const Text('กรณีทดสอบอื่น ๆ'),
-                    ),
-                  ],
+            if (slips.isNotEmpty) ...[
+              const SectionLabel('สลิปที่แนบ'),
+              for (final x in slips)
+                Text(
+                  '${slipResultLabel(x['result'])} · ${baht(x['amount'] as int)} · '
+                  'แนบโดย ${x['uploaded_by']}'
+                  '${x['checked_by'] == null ? '' : ' · ตรวจโดย ${x['checked_by']}'}'
+                  '${x['reason'] == null ? '' : ' · ${x['reason']}'}',
+                  style: const TextStyle(fontSize: 15),
                 ),
-              ),
             ],
           ],
         ),
@@ -507,29 +789,35 @@ class _QrPaymentPageState extends State<QrPaymentPage> {
   }
 }
 
-// ▸ ━━ ส่วน: หน้ารายการ QR ที่ต้องติดตาม ━━
-// ▸ QrFollowPage เป็น StatefulWidget เพราะเก็บตัวกรอง (เฉพาะที่ต้องติดตาม/ทั้งหมด) และเลขรุ่นสำหรับโหลดใหม่
-/// QR payments somebody still has to look at: a result not known yet, or
-/// money that came in but has no bill.
+// ▸ ━━ ส่วน: หน้ารายการโอนที่ต้องทำต่อ ━━
+/// Transfers somebody still has to finish: a slip to attach or check, or
+/// confirmed money with no bill.
 class QrFollowPage extends StatefulWidget {
   const QrFollowPage({super.key, required this.store});
   final PosStore store;
-  // ▸ createState: บอก Flutter ว่าใช้คลาส State ตัวไหนคู่กับ widget นี้
   @override
   State<QrFollowPage> createState() => _QrFollowPageState();
 }
 
 class _QrFollowPageState extends State<QrFollowPage> {
-  // ▸ followOnly = แสดงเฉพาะรายการที่ต้องติดตามหรือไม่
   bool followOnly = true;
-  // ▸ version = เลขรุ่น เพิ่มทุกครั้งที่ต้องการให้ Loader โหลดใหม่
   int version = 0;
-  // ▸ ชื่อย่อของ widget.store
+
+  @override
+  void initState() {
+    super.initState();
+    QrPages.open++;
+  }
+
+  @override
+  void dispose() {
+    QrPages.open--;
+    super.dispose();
+  }
+
   PosStore get s => widget.store;
-  // ▸ โหลดข้อมูลของหน้าใหม่ (เพิ่มเลขรุ่น)
   void reload() => setState(() => version++);
 
-  // ▸ เปิดหน้า QR ของรายการหนึ่ง แล้วโหลดรายการใหม่เมื่อกลับมา
   Future<void> open(Json p) async {
     await Navigator.push(
       context,
@@ -542,13 +830,11 @@ class _QrFollowPageState extends State<QrFollowPage> {
     reload();
   }
 
-  // ▸ build: สร้างหน้าจอของ widget นี้ ถูกเรียกใหม่ทุกครั้งที่ค่าเปลี่ยน
   @override
   Widget build(BuildContext context) => PageFrame(
-    title: 'ติดตามการชำระ QR',
+    title: 'ติดตามรายการโอน',
     store: s,
     actions: [
-      // Money a QR brought in after its sale could not be made: used for a bill, or given back.
       TextButton.icon(
         key: const Key('open-late-money'),
         onPressed: () => Navigator.push(
@@ -559,19 +845,18 @@ class _QrFollowPageState extends State<QrFollowPage> {
         label: const Text('เงินค้าง'),
       ),
     ],
-    bottom: s.gatewaySimulated
-        ? OutlinedButton(
-            key: const Key('open-simulator'),
+    bottom: s.manager
+        ? OutlinedButton.icon(
+            key: const Key('open-store-qr'),
             onPressed: () async {
               await Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => GatewaySimulatorPage(store: s),
-                ),
+                MaterialPageRoute(builder: (_) => StoreQrPage(store: s)),
               );
               if (mounted) reload();
             },
-            child: const Text('ตัวจำลอง Payment Gateway (ทดสอบ)'),
+            icon: const Icon(Icons.qr_code_2),
+            label: const Text('ตั้งค่า QR ของร้าน'),
           )
         : null,
     child: Column(
@@ -581,7 +866,7 @@ class _QrFollowPageState extends State<QrFollowPage> {
           child: SegmentedButton<bool>(
             key: const Key('qr-filter'),
             segments: const [
-              ButtonSegment(value: true, label: Text('ต้องติดตาม')),
+              ButtonSegment(value: true, label: Text('ต้องทำต่อ')),
               ButtonSegment(value: false, label: Text('ทั้งหมด')),
             ],
             selected: {followOnly},
@@ -602,9 +887,9 @@ class _QrFollowPageState extends State<QrFollowPage> {
                 if (list.isEmpty)
                   EmptyState(
                     followOnly
-                        ? 'ไม่มีรายการที่ต้องติดตาม'
-                        : 'ยังไม่มีการชำระผ่าน QR',
-                    'รายการที่ยังไม่ทราบผล หรือเงินเข้าแล้วแต่ยังไม่มีบิล จะแสดงที่นี่',
+                        ? 'ไม่มีรายการที่ต้องทำต่อ'
+                        : 'ยังไม่มีรายการโอน',
+                    'รายการที่รอแนบสลิป รอตรวจ หรือยืนยันแล้วแต่ยังไม่มีบิล จะแสดงที่นี่',
                     icon: Icons.qr_code_2,
                   ),
                 for (final p in list)
@@ -613,7 +898,7 @@ class _QrFollowPageState extends State<QrFollowPage> {
                     child: Panel(
                       padding: EdgeInsets.zero,
                       child: InkWell(
-                        key: Key('qr-${p['internal_ref']}'),
+                        key: Key('qr-${p['reference']}'),
                         onTap: () => open(p),
                         child: Padding(
                           padding: const EdgeInsets.all(16),
@@ -637,10 +922,11 @@ class _QrFollowPageState extends State<QrFollowPage> {
                                   ),
                                 ),
                               Pieces([
-                                '${p['internal_ref']}',
+                                '${p['reference']}',
                                 '${p['created_by']}',
                                 dateLabel('${p['created_at']}'),
                                 if (p['sale'] != null) 'บิล ${p['sale']}',
+                                if (p['exchange'] != null) '${p['exchange']}',
                               ]),
                             ],
                           ),
@@ -657,172 +943,145 @@ class _QrFollowPageState extends State<QrFollowPage> {
   );
 }
 
-// ▸ _simActions = คำสั่งที่บอกตัวจำลองได้ พร้อมคำอธิบาย
-/// What the simulated gateway is told to do, in plain words.
-const _simActions = [
-  ('pay', 'ลูกค้าจ่ายแล้ว (แจ้งผลมาที่ร้าน)'),
-  ('pay_silently', 'ลูกค้าจ่ายแล้ว แต่ผลแจ้งมาไม่ถึงร้าน'),
-  ('fail', 'จ่ายไม่สำเร็จ'),
-  ('resend', 'ส่งผลแจ้งเดิมซ้ำอีกครั้ง'),
-  ('renotify', 'แจ้งผลเดิมเป็นข้อความใหม่'),
-  ('forge', 'ผลแจ้งปลอม (ไม่ได้มาจาก Gateway)'),
-  ('wrong_amount', 'ผลแจ้งที่ยอดเงินไม่ตรง'),
-  ('stale_fail', 'ผลเก่าที่มาถึงช้า (แจ้งว่าไม่สำเร็จ)'),
-  ('expire', 'ทำให้ QR หมดอายุ'),
-];
-
-// ▸ แปลงคำตอบของการจำลองเป็นคำอธิบายภาษาไทย
-/// What the shop's system answered the simulated gateway, in plain words.
-String simAnswer(Json r) {
-  final shop = r['shop'];
-  if (shop is! Map) {
-    return switch ('${r['result']}') {
-      'paid, not told' =>
-        'ธนาคารรับเงินแล้ว แต่ไม่ได้แจ้งร้าน ให้ร้านกดตรวจสถานะเอง',
-      'expired' => 'QR หมดอายุแล้ว',
-      'offline' => 'Gateway ไม่ตอบแล้ว',
-      'online' => 'Gateway กลับมาตอบแล้ว',
-      'nothing was sent yet' => 'ยังไม่เคยส่งผลแจ้งของรายการนี้',
-      'nothing to tell yet' => 'รายการนี้ยังไม่มีผลให้แจ้ง',
-      'not found' => 'ไม่พบรายการนี้ในตัวจำลอง',
-      _ => 'ทำไม่ได้: รายการนี้ ${r['result']}',
-    };
-  }
-  final body = (shop['body'] as Map?) ?? const {};
-  return switch ('${body['result']}') {
-    'applied' => 'ร้านยืนยันผลแล้ว',
-    'duplicate' => 'ร้านตอบว่าเคยได้รับผลแจ้งนี้แล้ว ไม่บันทึกซ้ำ',
-    'already paid' => 'ร้านตอบว่ารับเงินรายการนี้ไปแล้ว ไม่บันทึกซ้ำ',
-    'stale' => 'ร้านไม่เปลี่ยนสถานะ: รายการนี้ชำระสำเร็จไปแล้ว',
-    'rejected' => switch ('${body['reason']}') {
-      'signature' => 'ร้านปฏิเสธ: ตรวจที่มาของผลแจ้งไม่ผ่าน',
-      'amount' => 'ร้านปฏิเสธ: ยอดเงินไม่ตรงกับรายการ',
-      'reference' => 'ร้านปฏิเสธ: ไม่รู้จักเลขอ้างอิงนี้',
-      _ => 'ร้านปฏิเสธผลแจ้งนี้',
-    },
-    _ => 'ร้านรับทราบ แต่ไม่มีอะไรเปลี่ยน',
-  };
-}
-
-// ▸ ━━ ส่วน: หน้าตัวจำลอง Gateway (ผู้จัดการ) ━━
-// ▸ GatewaySimulatorPage เป็น StatefulWidget เพราะเก็บคำตอบล่าสุดของร้านและสถานะกำลังทำงาน
-/// The simulator's controls: the tester plays the customer and the bank.
-class GatewaySimulatorPage extends StatefulWidget {
-  const GatewaySimulatorPage({super.key, required this.store});
+// ▸ ━━ ส่วน: ตั้งค่า QR ของร้าน (ผู้จัดการ) ━━
+/// The manager's page for the shop's QR: the one in use, a new one, and the
+/// ones used before. A new QR retires the old one; both stay in history.
+class StoreQrPage extends StatefulWidget {
+  const StoreQrPage({super.key, required this.store});
   final PosStore store;
-  // ▸ createState: บอก Flutter ว่าใช้คลาส State ตัวไหนคู่กับ widget นี้
   @override
-  State<GatewaySimulatorPage> createState() => _GatewaySimulatorPageState();
+  State<StoreQrPage> createState() => _StoreQrPageState();
 }
 
-class _GatewaySimulatorPageState extends State<GatewaySimulatorPage> {
-  int version = 0;
+class _StoreQrPageState extends State<StoreQrPage> {
+  final receiver = TextEditingController();
+  final account = TextEditingController();
+  String? imageId;
   bool busy = false;
-  // ▸ answer = คำตอบล่าสุดของระบบร้านต่อการจำลอง
-  String? answer;
-  // ▸ ชื่อย่อของ widget.store
+  int version = 0;
   PosStore get s => widget.store;
 
-  // ▸ สั่งตัวจำลองทำการกระทำหนึ่งอย่าง แล้วแสดงคำตอบ
-  Future<void> act(String action, [String? ref]) async {
-    setState(() => busy = true);
-    try {
-      final r = await s.simulate(action, ref);
-      if (mounted) setState(() => answer = simAnswer(r));
-    } catch (e) {
-      if (mounted) setState(() => answer = '$e');
-    }
-    if (mounted) {
-      setState(() {
-        busy = false;
-        version++;
-      });
-    }
+  @override
+  void dispose() {
+    receiver.dispose();
+    account.dispose();
+    super.dispose();
   }
 
-  // ▸ build: สร้างหน้าจอของ widget นี้ ถูกเรียกใหม่ทุกครั้งที่ค่าเปลี่ยน
+  Future<void> save() async {
+    if (imageId == null || receiver.text.trim().isEmpty) {
+      toast(context, 'แนบรูป QR และพิมพ์ชื่อผู้รับเงินก่อน');
+      return;
+    }
+    final ok = await confirmAction(
+      context,
+      'ใช้ QR ใหม่นี้ใช่ไหม',
+      'QR เดิมจะเลิกใช้ทันที แต่ยังเก็บไว้ในประวัติ รายการโอนที่เริ่มไปแล้วยังอ้าง QR เดิม',
+      action: 'ใช้ QR ใหม่',
+    );
+    if (!ok || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await s.setStoreQr({
+        'image_id': imageId,
+        'receiver_name': receiver.text.trim(),
+        'account_text': account.text.trim(),
+      });
+      if (!mounted) return;
+      toast(context, 'ตั้งค่า QR ของร้านแล้ว');
+      unawaited(s.refreshQuietly());
+      setState(() {
+        imageId = null;
+        receiver.clear();
+        account.clear();
+        version++;
+      });
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
   @override
   Widget build(BuildContext context) => PageFrame(
-    title: 'ตัวจำลอง Payment Gateway',
+    title: 'ตั้งค่า QR ของร้าน',
     store: s,
     busy: busy,
-    child: Loader<Json>(
+    bottom: FilledButton.icon(
+      key: const Key('store-qr-save'),
+      onPressed: busy ? null : save,
+      icon: const Icon(Icons.save_outlined),
+      label: const Text('ใช้ QR ใหม่นี้'),
+    ),
+    child: Loader<List<Json>>(
       key: ValueKey(version),
-      load: s.simulator,
-      builder: (context, d, _) {
-        final rows = (d['rows'] as List).cast<Json>();
-        final offline = d['offline'] == true;
+      watch: s,
+      load: s.storeQrHistory,
+      builder: (context, rows, _) {
+        final active = rows.where((r) => r['active'] == true).firstOrNull;
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            const InfoNote(
-              'ใช้ทดสอบเท่านั้น ไม่มีเงินจริง หน้านี้แทนลูกค้าและธนาคาร '
-              'เพื่อดูว่าระบบของร้านรับมือผลชำระแบบต่าง ๆ อย่างไร',
-            ),
-            if (answer != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Panel(
-                  key: const Key('sim-answer'),
-                  color: brandTint,
-                  child: Text(answer!, style: const TextStyle(fontSize: 17)),
-                ),
-              ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              key: const Key('sim-offline'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Gateway ไม่ตอบ (จำลองระบบล่ม)'),
-              subtitle: const Text('สร้าง QR และตรวจสถานะจะไม่ได้คำตอบ'),
-              value: offline,
-              onChanged: busy ? null : (v) => act(v ? 'offline' : 'online'),
-            ),
-            const SectionLabel('รายการที่ร้านขอชำระ'),
-            if (rows.isEmpty)
-              const Text(
-                'ยังไม่มีรายการ สร้าง QR จากหน้าชำระเงินก่อน',
-                style: TextStyle(color: muted, fontSize: 16),
-              ),
-            for (final o in rows)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Panel(
-                  padding: EdgeInsets.zero,
-                  child: ExpansionTile(
-                    key: Key('sim-${o['internal_ref']}'),
-                    title: Text(
-                      '${baht(o['amount'] as int)} · ${switch ('${o['status']}') {
-                        'PAID' => 'จ่ายแล้ว',
-                        'FAILED' => 'ไม่สำเร็จ',
-                        'EXPIRED' => 'หมดอายุ',
-                        _ => 'รอจ่าย',
-                      }}',
+            const SectionLabel('QR ที่ใช้อยู่'),
+            if (active == null)
+              const InfoNote(
+                'ยังไม่ได้ตั้งค่า QR ร้านจะรับโอนไม่ได้ จนกว่าจะตั้งค่า (รับเงินสดได้ตามปกติ)',
+              )
+            else
+              Panel(
+                child: Column(
+                  children: [
+                    StoreQrImage(store: s, size: 200),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${active['receiver_name']}'
+                      '${'${active['account_text'] ?? ''}'.isEmpty ? '' : ' · ${active['account_text']}'}',
                       style: const TextStyle(
-                        fontSize: 17,
+                        fontSize: 18,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    subtitle: Text('${o['internal_ref']}'),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    children: [
-                      for (final (action, label) in _simActions)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton(
-                              key: Key('sim-$action-${o['internal_ref']}'),
-                              onPressed: busy
-                                  ? null
-                                  : () => act(action, '${o['provider_ref']}'),
-                              child: Text(label),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                    Text(
+                      'ตั้งโดย ${active['created_by']} · ${dateLabel('${active['created_at']}')}',
+                      style: const TextStyle(color: muted, fontSize: 15),
+                    ),
+                  ],
                 ),
               ),
+            const SectionLabel('ตั้ง QR ใหม่'),
+            EvidenceField(
+              key: ValueKey('qr-image-$version'),
+              store: s,
+              imagesOnly: true,
+              label: 'แนบรูป QR ของร้าน (JPEG หรือ PNG)',
+              onChanged: (v) => setState(() => imageId = v),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('store-qr-receiver'),
+              controller: receiver,
+              maxLength: 120,
+              decoration: const InputDecoration(
+                labelText: 'ชื่อผู้รับเงินที่แสดงในสลิป',
+              ),
+            ),
+            TextField(
+              key: const Key('store-qr-account'),
+              controller: account,
+              maxLength: 120,
+              decoration: const InputDecoration(
+                labelText: 'ธนาคาร / เลขบัญชีบางส่วน (ถ้ามี)',
+              ),
+            ),
+            if (rows.any((r) => r['active'] != true)) ...[
+              const SectionLabel('QR ที่เคยใช้'),
+              for (final r in rows.where((r) => r['active'] != true))
+                Text(
+                  '${r['receiver_name']} · ตั้ง ${dateLabel('${r['created_at']}')}'
+                  '${r['retired_at'] == null ? '' : ' · เลิกใช้ ${dateLabel('${r['retired_at']}')}'}',
+                  style: const TextStyle(fontSize: 15),
+                ),
+            ],
           ],
         );
       },
@@ -830,20 +1089,117 @@ class _GatewaySimulatorPageState extends State<GatewaySimulatorPage> {
   );
 }
 
-// Omise can return a PNG; encode only raw payment data as a QR, never the image address.
-Widget gatewayQrImage(String payload) {
-  if (payload.startsWith('data:image/png;base64,')) {
+// ▸ ━━ ส่วน: รายการปรับปรุงรอบที่ปิดแล้ว (FR-06.07) ━━
+/// Money by transfer confirmed after its round had closed. The closed round is
+/// not rewritten: each one is an adjustment the manager approves.
+class CloseAdjustmentsPage extends StatefulWidget {
+  const CloseAdjustmentsPage({super.key, required this.store});
+  final PosStore store;
+  @override
+  State<CloseAdjustmentsPage> createState() => _CloseAdjustmentsPageState();
+}
+
+class _CloseAdjustmentsPageState extends State<CloseAdjustmentsPage> {
+  bool pendingOnly = true;
+  bool busy = false;
+  int version = 0;
+  PosStore get s => widget.store;
+
+  Future<void> approve(Json a) async {
+    final ok = await confirmAction(
+      context,
+      'อนุมัติรายการปรับปรุงรอบ ${a['number']} ใช่ไหม',
+      'เงินโอน ${baht(a['amount'] as int)} (${a['reference'] ?? '-'}) ยืนยันหลังปิดรอบ ${a['business_date']} '
+          'รอบเดิมไม่ถูกแก้ ยอดนี้นับในรอบที่ยืนยันรับเงิน',
+      action: 'อนุมัติ',
+    );
+    if (!ok || !mounted) return;
+    setState(() => busy = true);
     try {
-      return Image.memory(
-        base64Decode(payload.substring(22)),
-        width: 240,
-        height: 240,
-        errorBuilder: (_, _, _) =>
-            const Text('โหลดรูป QR ไม่สำเร็จ กรุณาตรวจสถานะก่อนรับเงิน'),
-      );
-    } catch (_) {
-      return const Text('โหลดรูป QR ไม่สำเร็จ กรุณาตรวจสถานะก่อนรับเงิน');
+      await s.approveCloseAdjustment('${a['id']}');
+      unawaited(s.refreshQuietly());
+      if (mounted) setState(() => version++);
+    } catch (e) {
+      if (mounted) toast(context, e);
     }
+    if (mounted) setState(() => busy = false);
   }
-  return QrImageView(data: payload, size: 240, backgroundColor: Colors.white);
+
+  @override
+  Widget build(BuildContext context) => PageFrame(
+    title: 'ปรับปรุงรอบที่ปิดแล้ว',
+    store: s,
+    busy: busy,
+    child: Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+          child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('รออนุมัติ')),
+              ButtonSegment(value: false, label: Text('ทั้งหมด')),
+            ],
+            selected: {pendingOnly},
+            onSelectionChanged: (v) => setState(() {
+              pendingOnly = v.first;
+              version++;
+            }),
+          ),
+        ),
+        Expanded(
+          child: Loader<List<Json>>(
+            key: ValueKey(version),
+            watch: s,
+            load: () => s.closeAdjustments(pending: pendingOnly),
+            builder: (context, rows, _) => ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                if (rows.isEmpty)
+                  const EmptyState(
+                    'ไม่มีรายการปรับปรุงรอบ',
+                    'เงินโอนที่ยืนยันหลังปิดรอบแล้วจะแสดงที่นี่ ให้ผู้จัดการอนุมัติ',
+                    icon: Icons.fact_check_outlined,
+                  ),
+                for (final a in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '${a['number']} · ${baht(a['amount'] as int)} · รอบ ${a['business_date']}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Pieces([
+                            'โอน ${a['reference'] ?? '-'}',
+                            'ยืนยันโดย ${a['created_by']}',
+                            dateLabel('${a['created_at']}'),
+                            a['status'] == 'APPROVED'
+                                ? 'อนุมัติแล้วโดย ${a['decided_by']}'
+                                : 'รออนุมัติ',
+                          ]),
+                          if (a['status'] == 'PENDING' && s.manager)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: FilledButton(
+                                key: Key('approve-${a['number']}'),
+                                onPressed: busy ? null : () => approve(a),
+                                child: const Text('อนุมัติ'),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

@@ -40,7 +40,7 @@ bool priceReady(Json p) => p['price'] != null && p['price_confirmed'] != false;
 // ▸ appVersion = รุ่นของแอป ส่งไปกับทุกคำขอ เซิร์ฟเวอร์ปฏิเสธแอปที่เก่าเกิน
 /// This app's version, sent with every request: the server refuses an app
 /// too old for it. Kept equal to `version:` in pubspec.yaml (a test checks).
-const appVersion = '2.16.12';
+const appVersion = '2.17.4';
 
 // ▸ usernameRule = กติกาของรหัสพนักงาน: ตัวเลข 2–6 หลัก
 /// People sign in with their employee number and a 6-digit password, both
@@ -584,7 +584,10 @@ class PosStore extends ChangeNotifier {
     try {
       final response = await api.get('/api/state', options: _options());
       if (requestToken != _csrfToken) return;
+      final before = data['transfers'] == null ? null : qrReview;
       data = Map<String, dynamic>.from(response.data);
+      // A new slip to check, seen on this refresh: the screen says so at once.
+      if (before != null && qrReview > before) slipArrivals.value++;
       online = true;
       syncedAt = DateTime.now();
       notice = null;
@@ -931,52 +934,131 @@ class PosStore extends ChangeNotifier {
   Future<Json> cancelSupplierPayment(String id, String reason) =>
       _mutate('/api/suppliers/payments/$id/cancel', {'reason': reason});
 
-  // ▸ ━━ ส่วน: ชำระด้วย QR ผ่าน Payment Gateway ━━
-  // ▸ ข้อมูล Payment Gateway จากเซิร์ฟเวอร์
-  // ---- Paying by QR through the payment gateway. The bill is written by the
-  // server when the gateway confirms the money; the pages only ask where a
-  // payment stands.
-  Json? get gateway => data['gateway'] as Json?;
+  // ▸ ━━ ส่วน: รับโอนผ่าน QR ของร้าน และตรวจสลิป (SRS T02 F-08) ━━
+  // ---- Money by transfer through the shop's own QR, checked by a person.
+  // The bill is written by the server when a slip is confirmed; a QR shown or
+  // a slip attached is not money.
+  Json? get transfers => data['transfers'] as Json?;
 
-  // ▸ ใช้ตัวจำลอง Gateway และผู้ใช้เป็นผู้จัดการหรือไม่ (จึงเห็นปุ่มจำลอง)
-  /// The simulator stands in for the gateway: its test controls are shown.
-  /// Saying that money came in is the manager's, so only they see them.
-  bool get gatewaySimulated => gateway?['simulated'] == true && manager;
+  // ▸ ร้านตั้งค่า QR สำหรับรับโอนแล้วหรือยัง
+  bool get storeQrSet => transfers?['qr'] == true;
 
-  // ▸ จำนวน QR ที่ยังต้องติดตาม
-  /// QR payments somebody still has to look at.
-  int get qrFollow => (gateway?['follow'] as int?) ?? 0;
+  // ▸ เซิร์ฟเวอร์บอกชัดว่ายังไม่ได้ตั้ง QR (ไม่นับตอนที่ยังไม่รู้)
+  /// The server says plainly that no shop QR is set (unknown is not "missing").
+  bool get storeQrMissing => transfers != null && !storeQrSet;
 
-  // ▸ ขอสร้าง QR สำหรับยอดของตะกร้า
-  // ▸ ↳ รับ: cart, expectedPrices, replaces (QR เดิมที่ถูกแทน) | ส่ง POST /api/gateway/payments
-  /// Asks the gateway for a QR for what [cart] comes to.
+  // ▸ จำนวนรายการโอนที่ยังต้องทำต่อ (แนบสลิป ตรวจสลิป หรือเงินที่ยังไม่มีบิล)
+  int get qrFollow => (transfers?['follow'] as int?) ?? 0;
+
+  // ▸ จำนวนรายการปรับปรุงรอบที่รอผู้จัดการอนุมัติ
+  int get closeAdjustmentsPending => (transfers?['adjustments'] as int?) ?? 0;
+
+  // ▸ จำนวนรายการโอนที่มีสลิปรอตรวจ
+  int get qrReview => (transfers?['review'] as int?) ?? 0;
+
+  // ▸ เพิ่มทีละหนึ่งทุกครั้งที่เห็นสลิปใหม่รอตรวจ (หน้าจอใช้แจ้งเตือนทันที)
+  final slipArrivals = ValueNotifier<int>(0);
+
+  // ▸ งานที่รอคนในร้านทำทั้งหมด (แสดงเป็นตัวเลขบนแท็บ "งานร้าน")
+  // ▸ ↳ ทุกคน: รายการโอนที่ต้องทำต่อ การเปลี่ยนสินค้าที่อนุมัติแล้ว
+  // ▸ ↳ ผู้จัดการเพิ่ม: งานรออนุมัติ และการปรับปรุงรอบที่ปิดแล้ว
+  int get waitingWork =>
+      qrFollow +
+      exchangesApproved +
+      (manager ? approvalCount + closeAdjustmentsPending : 0);
+
+  // ▸ เริ่มรายการโอนสำหรับยอดของตะกร้า
+  // ▸ ↳ รับ: cart, expectedPrices | ส่ง POST /api/transfers
   Future<Json> createQr(
     Map<String, int> cart, {
     Map<String, int>? expectedPrices,
-    String? replaces,
-  }) => _mutate('/api/gateway/payments', {
+  }) => _mutate('/api/transfers', {
     'cart': cart,
     'expectedPrices': ?expectedPrices,
-    'replaces': ?replaces,
   });
-  // ▸ ข้อมูลการชำระ QR หนึ่งรายการ
-  Future<Json> qrPayment(String id) => read('/api/gateway/payments/$id');
-  // ▸ รายการชำระ QR (เฉพาะที่ต้องติดตาม หรือทั้งหมด)
+  // ▸ ข้อมูลรายการโอนหนึ่งรายการ (พร้อมสลิปทั้งหมด)
+  Future<Json> qrPayment(String id) => read('/api/transfers/$id');
+  // ▸ รายการโอน (เฉพาะที่ต้องทำต่อ หรือทั้งหมด)
   Future<List<Json>> qrPayments({bool follow = true}) =>
-      rows('/api/gateway/payments', {'follow': follow ? '1' : '0'});
+      rows('/api/transfers', {'follow': follow ? '1' : '0'});
 
-  // ▸ ถาม Gateway ว่าสถานะล่าสุดของ QR คืออะไร
-  /// Asks the gateway for the latest status, by the same reference.
-  Future<Json> qrCheck(String id) => post('/api/gateway/payments/$id/check');
+  // ▸ แนบสลิปพร้อมยอด วันเวลาโอน และเลขอ้างอิงที่อ่านจากสลิป
+  Future<Json> attachSlip(String id, Json body) =>
+      _mutate('/api/transfers/$id/slips', body);
 
-  // ▸ ยกเลิก QR (ถาม Gateway ก่อนว่ายังไม่ได้จ่าย)
-  /// Gives a QR up; the gateway is asked first whether it was paid.
-  Future<Json> qrCancel(String id) => post('/api/gateway/payments/$id/cancel');
-  // ▸ รายการของตัวจำลอง Gateway
-  Future<Json> simulator() => read('/api/gateway/simulator');
-  // ▸ สั่งตัวจำลอง Gateway ทำการกระทำหนึ่งอย่าง
-  Future<Json> simulate(String action, [String? ref]) =>
-      post('/api/gateway/simulator', {'action': action, 'ref': ?ref});
+  // ▸ ผลการตรวจสลิป: PASS (ยืนยันรับเงิน) หรือ FAIL (พร้อมเหตุผล)
+  Future<Json> reviewSlip(String id, Json body) =>
+      _mutate('/api/transfers/$id/review', body);
+
+  // ▸ ยกเลิกรายการโอนที่ยังไม่ยืนยัน (ต้องมีเหตุผล)
+  Future<Json> qrCancel(String id, String reason) =>
+      _mutate('/api/transfers/$id/cancel', {'reason': reason});
+
+  // ▸ QR ของร้านที่ใช้อยู่ (null = ยังไม่ได้ตั้งค่า)
+  Future<Json?> storeQr() async =>
+      (await read('/api/store-qr'))['active'] as Json?;
+  // ▸ ประวัติ QR ของร้าน (ผู้จัดการ)
+  Future<List<Json>> storeQrHistory() => rows('/api/store-qr/history');
+  // ▸ ตั้ง QR ใหม่ของร้าน (ผู้จัดการ) QR เดิมเลิกใช้แต่ยังเก็บประวัติ
+  Future<Json> setStoreQr(Json body) => _mutate('/api/store-qr', body);
+
+  // ▸ รูป QR ของร้าน ให้ลูกค้าสแกน
+  // ▸ ↳ qrId = QR ที่รายการโอนนั้นใช้ (ไม่ใส่ = QR ที่ใช้อยู่ตอนนี้)
+  Future<List<int>> storeQrImage([String? qrId]) => _bytes(
+    '/api/store-qr/image',
+    qrId == null ? null : {'id': qrId},
+  );
+
+  // ▸ รูปสลิปของรายการโอน ให้ทุกคนที่ตรวจสลิปเปิดดูได้
+  Future<List<int>> slipImage(String transferId, String slipId) =>
+      _bytes('/api/transfers/$transferId/slips/$slipId/image');
+
+  Future<List<int>> _bytes(String path, [Map<String, dynamic>? query]) async {
+    try {
+      final r = await api.get<List<int>>(
+        path,
+        queryParameters: query,
+        options: _options().copyWith(responseType: ResponseType.bytes),
+      );
+      return r.data!;
+    } on DioException catch (e) {
+      // Asked for bytes, the error comes as bytes too: read the server's words
+      // (for example a picture erased by the shop's retention policy, 410).
+      final body = e.response?.data;
+      if (body is List<int>) {
+        Object? said;
+        try {
+          said = jsonDecode(utf8.decode(body, allowMalformed: true));
+        } on FormatException {
+          said = null;
+        }
+        if (said is Map && said['error'] is String) {
+          throw PosError(said['error'] as String);
+        }
+      }
+      throw PosError(_error(e));
+    } catch (e) {
+      throw PosError(_error(e));
+    }
+  }
+
+  // ▸ รายการปรับปรุงรอบที่ปิดแล้ว (เงินโอนที่ยืนยันหลังปิดรอบ)
+  Future<List<Json>> closeAdjustments({String? date, bool pending = false}) =>
+      rows('/api/close-adjustments', {
+        'date': ?date,
+        'pending': pending ? '1' : '0',
+      });
+  // ▸ ผู้จัดการอนุมัติรายการปรับปรุงรอบ
+  Future<Json> approveCloseAdjustment(String id) =>
+      _mutate('/api/close-adjustments/$id/approve', {});
+
+  // ▸ ━━ ส่วน: ข้อความแจ้งเรื่องข้อมูลส่วนบุคคล (DR-04/DR-05) ━━
+  Future<Json> privacy() => read('/api/privacy');
+  Future<Json> ackPrivacy(int version) =>
+      _mutate('/api/privacy/ack', {'version': version});
+  Future<Json> privacyHistory() => read('/api/privacy/history');
+  Future<Json> savePrivacy(String body) =>
+      _mutate('/api/privacy', {'body': body});
 
   // ▸ ส่งคำขอ POST ที่ถามซ้ำได้โดยไม่เปลี่ยนอะไร (ไม่ผ่านรายการค้าง)
   /// A request that may be repeated freely: asking for a status changes
@@ -1196,12 +1278,9 @@ class PosStore extends ChangeNotifier {
   Future<Json> exchangeStep(String id, String step, [Json body = const {}]) =>
       _mutate('/api/exchanges/$id/$step', body);
 
-  // ▸ ขอ QR สำหรับส่วนต่างที่ลูกค้าต้องจ่าย
-  /// Asks the gateway for a QR for the difference a customer pays.
-  Future<Json> askQrForExchange(String id, int difference) => _mutate(
-    '/api/gateway/payments',
-    {'exchange_id': id, 'difference': difference},
-  );
+  // ▸ เริ่มรายการโอนสำหรับส่วนต่างที่ลูกค้าต้องจ่าย
+  Future<Json> askQrForExchange(String id, int difference) =>
+      _mutate('/api/transfers', {'exchange_id': id, 'difference': difference});
   // ▸ ━━ ส่วน: ลิ้นชักเงินสด ปิดรอบ และคืนเงิน ━━
   // ▸ รายการเงินลิ้นชักของวัน
   // Cash drawer, day close, refunds.
@@ -1423,6 +1502,7 @@ class PosStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    slipArrivals.dispose();
     _disconnect();
     _beat?.cancel();
     _beat = null;

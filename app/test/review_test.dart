@@ -77,6 +77,8 @@ void main() {
       expect(find.textContaining('จะถูกล้าง'), findsNothing);
       expect(t.takeException(), isNull);
       await preview(t, '37-logout-cart');
+      expect(find.byKey(const Key('logout-clear')), findsNothing);
+      expect(find.byKey(const Key('logout-keep')), findsOneWidget);
       await t.tap(find.byKey(Key(choice)));
       await t.pumpAndSettle();
     }
@@ -100,13 +102,8 @@ void main() {
       findsOneWidget,
     );
 
-    // Cleared: nothing comes back.
-    await signOut('logout-clear');
-    expect(find.byKey(const Key('login')), findsOneWidget);
-    await signIn();
-    expect(find.text('ยังไม่ได้เลือกสินค้า'), findsOneWidget);
-    expect(find.byKey(const Key('cart-notices')), findsNothing);
-    expect(await f.store.savedCart(), isEmpty);
+    // Two choices only: there is no "sign out and empty the cart"; the
+    // cart is emptied on the selling page.
   });
 
   testWidgets('one person\'s kept cart is not replaced by another person', (
@@ -366,4 +363,43 @@ void main() {
     expect(find.text('FT-00128'), findsWidgets);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets(
+    'the history shows what another device just did, by itself',
+    (t) async {
+      final f = Shop();
+      addTearDown(f.store.dispose);
+      await t.runAsync(() => f.store.login('manager', 'pw'));
+      Map<String, dynamic> record(int id, String reference) => {
+        'id': '$id',
+        'kind': 'audit',
+        'action': 'sale.cancelled',
+        'reference': reference,
+        'details': {'reason': 'คิดเงินผิด', 'returns': []},
+        'actor': 'วรวัฒน์',
+        'date': '2026-10-04T03:00:00Z',
+      };
+      f.records = [record(1, 'FT-00128')];
+      await screen(
+        t,
+        MaterialApp(
+          theme: posTheme(),
+          home: ActivityPage(store: f.store),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('ดูรายละเอียด'), findsOneWidget);
+      // Somebody saves something on another device: the shop's data comes again.
+      f.records = [record(2, 'FT-00129'), record(1, 'FT-00128')];
+      await t.runAsync(f.store.refresh);
+      for (var i = 0; i < 5; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump();
+      }
+      expect(find.text('ดูรายละเอียด'), findsNWidgets(2));
+      expect(t.takeException(), isNull);
+    },
+  );
 }
