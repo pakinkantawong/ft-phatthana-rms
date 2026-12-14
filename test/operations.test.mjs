@@ -13,6 +13,7 @@ import { WebSocket } from 'ws';
 import { createApp, MIN_APP, clock, roundOf, closesAt } from '../app.mjs';
 import { migrate } from '../migrate.mjs';
 import { reconcile } from '../scripts/reconcile.mjs';
+import { amountQr, storeQrProblem } from '../transfers.mjs';
 import { retention, MASK } from '../scripts/retention.mjs';
 
 // Own loopback cluster, like api.test.mjs; never reads DATABASE_URL.
@@ -2524,10 +2525,17 @@ async function uploadImage(token, bytes = image()) {
   });
   return (await r.json()).id;
 }
+// A made-up PromptPay QR (phone 000-000-0000) with no amount.
+const SHOP_QR = '00020101021129370016A000000677010111011300660000000005802TH530376463048956';
 async function setQr() {
   const r = await request('/api/store-qr', {
     token: manager,
-    body: { image_id: await uploadImage(manager), receiver_name: 'ร้าน เอฟ.ที. พัฒนา', account_text: 'xxx-x-x1234-x' },
+    body: {
+      image_id: await uploadImage(manager),
+      receiver_name: 'ร้าน เอฟ.ที. พัฒนา',
+      account_text: 'xxx-x-x1234-x',
+      payload: SHOP_QR,
+    },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body.active;
@@ -2554,6 +2562,47 @@ const transferMoney = async () =>
     )
   ).rows[0];
 
+test("a transfer's QR is the shop's PromptPay QR with exactly the amount to pay in it", async () => {
+  assert.equal(storeQrProblem(SHOP_QR), null);
+  // The amount, the dynamic mark and a new checksum; the account is the shop's, untouched.
+  assert.equal(
+    amountQr(SHOP_QR, 36050),
+    '00020101021229370016A0000006770101110113006600000000053037645406360.505802TH6304' +
+      amountQr(SHOP_QR, 36050).slice(-4),
+  );
+  // A QR that is read back is whole: its own checksum passes, and it now has an amount.
+  assert.match(storeQrProblem(amountQr(SHOP_QR, 36050)), /กำหนดยอดไว้แล้ว/);
+  for (const [bad, why] of [
+    ['https://example.com/pay/12345', /ไม่ใช่ QR พร้อมเพย์/],
+    [SHOP_QR.replace('66000000000', '66000000001'), /ไม่ครบ/],
+    [SHOP_QR.slice(0, -6), /ไม่ครบ|ไม่ใช่/],
+  ]) {
+    assert.match(storeQrProblem(bad), why);
+    const r = await request('/api/store-qr', {
+      token: manager,
+      body: { image_id: await uploadImage(manager), receiver_name: 'x', payload: bad },
+    });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, why);
+  }
+  const noText = await request('/api/store-qr', {
+    token: manager,
+    body: { image_id: await uploadImage(manager), receiver_name: 'x' },
+  });
+  assert.equal(noText.status, 400);
+  const set = await setQr();
+  assert.equal(set.with_amount, true);
+  assert.equal(set.payload, undefined);
+  const t = (await startTransfer({ cart: { WW001: 2 } })).body;
+  assert.equal(t.qr, amountQr(SHOP_QR, t.amount));
+  assert.match(t.qr, /5406360\.00/);
+  assert.equal(t.payload, undefined);
+  // A QR set before its text was read: the picture is shown, with no amount in it.
+  await pool.query('UPDATE store_qrs SET payload=NULL');
+  assert.equal((await request(`/api/transfers/${t.id}`)).body.qr, null);
+  assert.equal((await request('/api/store-qr')).body.active.with_amount, false);
+});
+
 test('a transfer is money only when a person has checked its slip; the bill is then written once', async () => {
   // No QR set: the till is told to take cash or ask the manager.
   const none = await startTransfer({ cart: { WW001: 1 } });
@@ -2561,7 +2610,11 @@ test('a transfer is money only when a person has checked its slip; the bill is t
   assert.match(none.body.error, /ตั้งค่า QR/);
   // Only the manager sets the QR; staff and everyone signed in see it.
   assert.equal(
-    (await request('/api/store-qr', { body: { image_id: await uploadImage(staff), receiver_name: 'x' } })).status,
+    (
+      await request('/api/store-qr', {
+        body: { image_id: await uploadImage(staff), receiver_name: 'x', payload: SHOP_QR },
+      })
+    ).status,
     403,
   );
   const qr = await setQr();

@@ -33,6 +33,51 @@ const lineSchema = z.record(z.string().min(1).max(40), z.number().int().min(1).m
 const reason = z.string().trim().min(1).max(300);
 const IMAGES = ['image/jpeg', 'image/png'];
 
+// ---- The shop's PromptPay QR (EMVCo merchant QR): fields of a 2-digit id, a 2-digit length and a
+// value, the last one (63) a checksum of everything before it.
+const crc = text => {
+  let r = 0xffff;
+  for (const byte of Buffer.from(text, 'utf8')) {
+    r ^= byte << 8;
+    for (let i = 0; i < 8; i++) r = (r & 0x8000 ? (r << 1) ^ 0x1021 : r << 1) & 0xffff;
+  }
+  return r.toString(16).toUpperCase().padStart(4, '0');
+};
+function fields(text) {
+  const out = [];
+  for (let i = 0; i < text.length; ) {
+    const head = /^(\d\d)(\d\d)$/.exec(text.slice(i, i + 4));
+    const value = head && text.slice(i + 4, i + 4 + Number(head[2]));
+    if (!head || value.length !== Number(head[2])) return null;
+    out.push([head[1], value]);
+    i += 4 + value.length;
+  }
+  return out;
+}
+const join = list => list.map(([id, v]) => id + String(v.length).padStart(2, '0') + v).join('');
+// PromptPay by phone, citizen/tax id or e-wallet (29), and a shop's bill-payment QR (30).
+const PROMPTPAY = { 29: '0016A000000677010111', 30: '0016A000000677010112' };
+// What is wrong with a QR as the shop's own, or null when an amount can be put in it.
+export function storeQrProblem(payload) {
+  const list = fields(payload);
+  const get = id => list.find(([x]) => x === id)?.[1];
+  if (!list || get('00') !== '01' || !Object.entries(PROMPTPAY).some(([id, aid]) => get(id)?.startsWith(aid)))
+    return 'รูปนี้ไม่ใช่ QR พร้อมเพย์ ใช้รูป QR รับเงินของร้านจากแอปธนาคาร';
+  if (list.at(-1)[0] !== '63' || crc(payload.slice(0, -4)) !== list.at(-1)[1].toUpperCase())
+    return 'อ่าน QR ได้ไม่ครบ ลองใช้รูปที่ชัดกว่านี้';
+  if (get('53') !== '764') return 'QR นี้ไม่ได้รับเงินเป็นบาท';
+  if (get('54') !== undefined) return 'QR นี้กำหนดยอดไว้แล้ว ใช้ QR รับเงินแบบไม่ระบุยอด';
+  return null;
+}
+// The same QR with the amount (satang) in it: the customer's bank app fills the amount in.
+export function amountQr(payload, amount) {
+  const list = fields(payload).filter(([id]) => !['01', '54', '63'].includes(id));
+  list.push(['01', '12'], ['54', (amount / 100).toFixed(2)]);
+  list.sort(([a], [b]) => a.localeCompare(b));
+  const text = `${join(list)}6304`;
+  return text + crc(text);
+}
+
 export function mountTransfers({
   app,
   pool,
@@ -50,7 +95,7 @@ export function mountTransfers({
   const SELECT = `SELECT t.id,t.reference,t.amount,t.status,t.intent,t.exchange_id,t.business_date::text AS business_date,
     t.created_at,u.name AS created_by,t.created_by AS created_by_id,t.confirmed_at,cu.name AS confirmed_by,
     t.cancelled_at,t.cancel_reason,t.payment_record_id,t.sale_id,t.sale_error,t.store_qr_id,
-    q.receiver_name,q.account_text,
+    q.receiver_name,q.account_text,q.payload,
     (SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') FROM sales s WHERE s.id=t.sale_id) AS sale,
     (SELECT 'EX-'||lpad(e.number::text,5,'0') FROM exchanges e WHERE e.id=t.exchange_id) AS exchange,
     (SELECT e.status FROM exchanges e WHERE e.id=t.exchange_id) AS exchange_status,
@@ -59,8 +104,11 @@ export function mountTransfers({
     JOIN store_qrs q ON q.id=t.store_qr_id`;
   // What somebody still has to do (FR-08.11): attach a slip, check it, attach a better one, or
   // decide on money that came with no bill.
-  const shape = t => ({
+  // `qr` is what the customer scans: the shop's QR with this transfer's amount in it, or null when
+  // the shop's QR was set before its text was read (the picture is shown then).
+  const shape = ({ payload, ...t }) => ({
     ...t,
+    qr: payload && t.status !== 'CANCELLED' ? amountQr(payload, t.amount) : null,
     follow:
       t.status === 'AWAITING_SLIP'
         ? 'slip'
@@ -122,7 +170,7 @@ export function mountTransfers({
   const activeQr = async c =>
     (
       await c.query(
-        `SELECT q.id,q.number,q.image_id,q.receiver_name,q.account_text,q.created_at,u.name AS created_by
+        `SELECT q.id,q.number,q.image_id,q.receiver_name,q.account_text,q.payload IS NOT NULL AS with_amount,q.created_at,u.name AS created_by
         FROM store_qrs q JOIN users u ON u.id=q.created_by WHERE q.active`,
       )
     ).rows[0] ?? null;
@@ -146,7 +194,7 @@ export function mountTransfers({
     res.json({
       rows: (
         await pool.query(
-          `SELECT q.id,q.number,q.image_id,q.receiver_name,q.account_text,q.active,q.created_at,u.name AS created_by,
+          `SELECT q.id,q.number,q.image_id,q.receiver_name,q.account_text,q.payload IS NOT NULL AS with_amount,q.active,q.created_at,u.name AS created_by,
           q.retired_at,r.name AS retired_by FROM store_qrs q JOIN users u ON u.id=q.created_by LEFT JOIN users r ON r.id=q.retired_by
           ORDER BY q.number DESC LIMIT 50`,
         )
@@ -159,9 +207,12 @@ export function mountTransfers({
         image_id: z.uuid(),
         receiver_name: z.string().trim().min(1).max(120),
         account_text: z.string().trim().max(120).default(''),
+        payload: z.string().trim().min(20).max(512),
       })
       .strict()
       .parse(req.body);
+    const problem = storeQrProblem(b.payload);
+    if (problem) throw new ApiError(400, problem);
     res.status(201).json(
       await mutate(req, async c => {
         await c.query("SELECT pg_advisory_xact_lock(hashtextextended('store-qr',0))");
@@ -175,8 +226,8 @@ export function mountTransfers({
           ]);
         const id = randomUUID();
         await c.query(
-          'INSERT INTO store_qrs(id,image_id,receiver_name,account_text,created_by,created_at) VALUES($1,$2,$3,$4,$5,$6)',
-          [id, b.image_id, b.receiver_name, b.account_text, req.user.id, now()],
+          'INSERT INTO store_qrs(id,image_id,receiver_name,account_text,payload,created_by,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)',
+          [id, b.image_id, b.receiver_name, b.account_text, b.payload, req.user.id, now()],
         );
         await audit(c, req.user.id, 'store_qr.set', id, {
           receiver_name: b.receiver_name,
