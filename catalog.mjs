@@ -57,12 +57,22 @@ export const usernameRule = /^\d{2,6}$/;
 export const cleanUsername = name => `${name}`.trim();
 export const usernameText = 'รหัสพนักงานต้องเป็นตัวเลข 2–6 หลัก';
 export const PASSWORD_DIGITS = 6;
+// A manager can change prices, accounts and money, so a new manager password is longer. Passwords
+// set before this stay in use until they are changed.
+export const MANAGER_DIGITS = 8;
+export const MAX_DIGITS = 12;
 const easyPasswords = new Set(['123456', '654321', '012345', '543210', '123123', '112233']);
 /** Why a new password is refused, or null when it may be used. */
-export function passwordProblem(password, username = '') {
-  if (typeof password !== 'string' || !/^\d{6}$/.test(password))
-    return `รหัสผ่านต้องเป็นตัวเลข ${PASSWORD_DIGITS} หลัก`;
-  if (/^(\d)\1{5}$/.test(password) || easyPasswords.has(password))
+export function passwordProblem(password, username = '', role = 'staff') {
+  const least = role === 'manager' ? MANAGER_DIGITS : PASSWORD_DIGITS;
+  if (typeof password !== 'string' || !/^\d+$/.test(password) || password.length < least || password.length > MAX_DIGITS)
+    return `รหัสผ่าน${role === 'manager' ? 'ผู้จัดการ' : ''}ต้องเป็นตัวเลข ${least}–${MAX_DIGITS} หลัก`;
+  if (
+    /^(\d)\1+$/.test(password) ||
+    easyPasswords.has(password) ||
+    '01234567890123456789'.includes(password) ||
+    '98765432109876543210'.includes(password)
+  )
     return 'รหัสผ่านนี้เดาง่ายเกินไป เลือกเลขชุดอื่น';
   if (username && password === cleanUsername(username)) return 'รหัสผ่านต้องไม่เหมือนรหัสพนักงาน';
   return null;
@@ -603,9 +613,9 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     const b = userFields.parse(req.body);
     b.username = cleanUsername(b.username);
     if (!usernameRule.test(b.username)) throw new ApiError(400, usernameText);
-    if (!update && !b.password) throw new ApiError(400, 'ตั้งรหัสผ่านเป็นตัวเลข 6 หลักให้บัญชีใหม่');
-    if (b.password !== undefined && passwordProblem(b.password, b.username))
-      throw new ApiError(400, passwordProblem(b.password, b.username));
+    if (!update && !b.password) throw new ApiError(400, 'ตั้งรหัสผ่านให้บัญชีใหม่');
+    if (b.password !== undefined && passwordProblem(b.password, b.username, b.role))
+      throw new ApiError(400, passwordProblem(b.password, b.username, b.role));
     // The stored fingerprint of this request says only that a password was set, never which.
     req.fingerprintBody = { ...b, password: b.password === undefined ? undefined : 'set' };
     return mutate(req, async c => {
@@ -619,6 +629,8 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
         ? (await c.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [uid])).rows[0]
         : null;
       if (update && !old) throw new ApiError(404, 'ไม่พบบัญชี');
+      if (update && b.role === 'manager' && old.role !== 'manager' && !b.password)
+        throw new ApiError(400, `ตั้งรหัสผ่านใหม่ ${MANAGER_DIGITS} หลักขึ้นไปด้วย เมื่อเปลี่ยนเป็นผู้จัดการ`);
       if (update && b.version !== old.version)
         throw new ApiError(409, 'บัญชีนี้ถูกแก้จากเครื่องอื่น กรุณาเปิดหน้านี้ใหม่');
       if ((await c.query('SELECT 1 FROM users WHERE username=$1 AND id<>$2', [b.username, uid])).rowCount)

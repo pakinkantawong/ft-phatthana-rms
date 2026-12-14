@@ -12,6 +12,7 @@ import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { WebSocket } from 'ws';
 import { createApp, API_VERSION, MIN_APP, OUTDATED } from '../app.mjs';
+import { visitorAddress } from '../auth.mjs';
 import { migrate } from '../migrate.mjs';
 import { applyViews } from '../migration-runner.mjs';
 import { runMigrations } from '../migration-runner.mjs';
@@ -795,10 +796,10 @@ test('accounts are an employee number and a 6-digit password, digits only', asyn
     ['1234567', '482913', /รหัสพนักงานต้องเป็นตัวเลข 2–6 หลัก/],
     ['somchai', '482913', /รหัสพนักงานต้องเป็นตัวเลข 2–6 หลัก/],
     ['4 3', '482913', /รหัสพนักงานต้องเป็นตัวเลข 2–6 หลัก/],
-    ['43', '12345', /รหัสผ่านต้องเป็นตัวเลข 6 หลัก/],
-    ['43', '1234567', /รหัสผ่านต้องเป็นตัวเลข 6 หลัก/],
-    ['43', 'kaokai', /รหัสผ่านต้องเป็นตัวเลข 6 หลัก/],
-    ['43', 'long-password-1', /รหัสผ่านต้องเป็นตัวเลข 6 หลัก/],
+    ['43', '12345', /รหัสผ่านต้องเป็นตัวเลข 6–12 หลัก/],
+    ['43', '4829130571264', /รหัสผ่านต้องเป็นตัวเลข 6–12 หลัก/],
+    ['43', 'kaokai', /รหัสผ่านต้องเป็นตัวเลข 6–12 หลัก/],
+    ['43', 'long-password-1', /รหัสผ่านต้องเป็นตัวเลข 6–12 หลัก/],
     ['43', '777777', /เดาง่ายเกินไป/],
     ['43', '123456', /เดาง่ายเกินไป/],
     ['482913', '482913', /ต้องไม่เหมือนรหัสพนักงาน/],
@@ -1951,12 +1952,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.18.1', '2.18.2', '3.0.0'])
+  for (const version of [MIN_APP, '2.19.0', '2.19.1', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.18.1');
+  assert.equal(API_VERSION, '2.19.0');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2785,6 +2786,29 @@ test('NFR-18 separate IPs do not lock each other and parallel failures cannot by
     assert.equal((await login('2001:db8:aa:bb::99',password)).status,429);
     assert.equal((await login('2001:db8:cc:1::1',password)).status,200);
   } finally {await new Promise(resolve=>http.close(resolve));}
+});
+
+test('on Render the visitor is told apart by the address Cloudflare names; elsewhere that header is not believed',async()=>{
+  const req=(ip,named)=>({ip,headers:named===undefined?{}:{'cf-connecting-ip':named}});
+  assert.equal(visitorAddress(req('172.70.1.1','203.0.113.5'),true),'203.0.113.5');
+  assert.equal(visitorAddress(req('172.70.1.1','not an address'),true),'172.70.1.1');
+  assert.equal(visitorAddress(req('172.70.1.1'),true),'172.70.1.1');
+  assert.equal(visitorAddress(req('127.0.0.1','203.0.113.5'),false),'127.0.0.1');
+});
+
+test("a new manager password has eight digits or more, also when staff become manager; a longer one signs in",async()=>{
+  const b={username:'47',name:'ทดสอบสิทธิ์',role:'manager',active:true};
+  const make=(body,id)=>request('/api/users'+(id?`/${id}/update`:''),{token:manager,body});
+  assert.equal((await make({...b,password:'905172'})).status,400);
+  assert.equal((await make({...b,password:'12345678'})).status,400);
+  const staffOne=(await make({...b,role:'staff',password:'905172'})).body;
+  assert.equal((await make({...b,version:staffOne.version},staffOne.id)).status,400);
+  const up=await make({...b,version:staffOne.version,password:'9051726384'},staffOne.id);
+  assert.equal(up.status,200,JSON.stringify(up.body));
+  const signed=await request('/api/auth/login',{token:null,body:{username:'47',password:'9051726384'}});
+  assert.deepEqual([signed.status,signed.body.user?.role],[200,'manager']);
+  // Editing the name alone asks for no new password.
+  assert.equal((await make({...b,name:'ทดสอบ',active:false,version:up.body.version},staffOne.id)).status,200);
 });
 
 test('one address may try to sign in only so often a minute, whatever names it tries; another address is not held up',async()=>{

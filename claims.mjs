@@ -397,7 +397,9 @@ export function mountClaims({ app, pool, manager, mutate, ApiError, bookingDay, 
           throw new ApiError(404, 'ไม่พบรูปหลักฐาน');
         let receipt = null;
         if (b.type === 'DEDUCT_BILL') {
-          receipt = (await c.query(`${receiptSQL} WHERE g.id=$1 FOR UPDATE OF g`, [b.deduct_receipt_id]))
+          // Locked first, read after: what another entry just paid is then in the sums.
+          await c.query('SELECT 1 FROM goods_receipts WHERE id=$1 FOR UPDATE', [b.deduct_receipt_id]);
+          receipt = (await c.query(`${receiptSQL} WHERE g.id=$1`, [b.deduct_receipt_id]))
             .rows[0];
           if (!receipt || receipt.supplier_id !== k.supplier_id)
             throw new ApiError(404, 'ไม่พบใบรับของผู้ขายรายนี้');

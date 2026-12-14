@@ -21,6 +21,6 @@ services:
         value: 0.0.0.0
       - key: PORT
         value: '10000'
-      # Cloudflare, then Render's own proxy: the visitor is two steps away.
+      # The sign-in lock reads the visitor's address from Cloudflare's header (auth.mjs).
       - key: TRUST_PROXY_HOPS
-        value: '2'
+        value: '1'

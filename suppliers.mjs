@@ -151,7 +151,9 @@ export function mountSuppliers({ app, pool, manager, mutate, ApiError, bookingDa
       .parse(req.body);
     res.status(201).json(
       await mutate(req, async c => {
-        const g = (await c.query(`${receiptSQL} WHERE g.id=$1 FOR UPDATE OF g`, [b.receipt_id])).rows[0];
+        // Locked first, read after: in one statement the sums would be those from before the wait.
+        await c.query('SELECT 1 FROM goods_receipts WHERE id=$1 FOR UPDATE', [b.receipt_id]);
+        const g = (await c.query(`${receiptSQL} WHERE g.id=$1`, [b.receipt_id])).rows[0];
         if (!g) throw new ApiError(404, 'ไม่พบใบรับสินค้า');
         if (g.cancelled) throw new ApiError(409, `ใบรับ ${g.number} ยกเลิกแล้ว จ่ายเงินไม่ได้`);
         if (!g.supplier_id) throw new ApiError(409, `ใบรับ ${g.number} ไม่ได้ระบุผู้ขาย`);

@@ -32,6 +32,8 @@ export const OPEN = ['AWAITING_SLIP', 'TO_REVIEW', 'NEEDS_FIX'];
 const lineSchema = z.record(z.string().min(1).max(40), z.number().int().min(1).max(9999));
 const reason = z.string().trim().min(1).max(300);
 const IMAGES = ['image/jpeg', 'image/png'];
+/** A slip's reference number as compared: spaces, dashes and letter case say nothing. */
+const plainRef = text => text.replace(/[\s-]/g, '').toUpperCase();
 // Another entry held the goods for too long (lock timeout, deadlock, statement timeout). It passes by
 // itself, so the confirmation is undone whole and pressed again, not kept as money with no bill.
 const BUSY = ['55P03', '40P01', '57014'];
@@ -449,6 +451,20 @@ export function mountTransfers({
     res.status(201).json(await view(pool, made.id));
   });
 
+  // The other transfer whose money this reference number has already confirmed, if any.
+  const refUsed = async (c, ref, id) =>
+    plainRef(ref) === ''
+      ? null
+      : ((
+          await c.query(
+            `SELECT p.reference FROM transfer_slips x JOIN transfer_payments p ON p.id=x.transfer_id
+            WHERE upper(regexp_replace(x.reference_no,'[[:space:]-]','','g'))=$1 AND x.result='PASS' AND x.transfer_id<>$2 LIMIT 1`,
+            [plainRef(ref), id],
+          )
+        ).rows[0]?.reference ?? null);
+  const refRefused = (ref, other) =>
+    new ApiError(409, `เลขอ้างอิง ${ref} ใช้ยืนยันรายการ ${other} ไปแล้ว ตรวจว่าเป็นสลิปของครั้งนี้ หรือแก้เลขให้ตรงกับสลิป`);
+
   // ---- FR-08.03, FR-08.04: a slip attached to the transfer, with what the person read from it.
   // The earlier slips and their results stay (FR-08.09).
   app.post('/api/transfers/:id/slips', async (req, res) => {
@@ -470,6 +486,8 @@ export function mountTransfers({
         const e = await picture(c, req, b.evidence_id, 'สลิป');
         if (new Date(b.transferred_at) > new Date(now().getTime() + 5 * 60000))
           throw new ApiError(400, 'วันเวลาโอนต้องไม่อยู่ในอนาคต');
+        const taken = await refUsed(c, b.reference_no, id);
+        if (taken) throw refRefused(b.reference_no, taken);
         // A slip not yet checked is set aside by the new one, and kept.
         await c.query("UPDATE transfer_slips SET result='REPLACED' WHERE transfer_id=$1 AND result='PENDING'", [id]);
         await c.query(
@@ -528,6 +546,10 @@ export function mountTransfers({
         // Two confirmations of the same file at once are taken one after the other, so the second
         // finds the first and is refused in words rather than by the database.
         await c.query("SELECT pg_advisory_xact_lock(hashtextextended('slip:'||$1,0))", [slip.sha256]);
+        if (plainRef(slip.reference_no))
+          await c.query("SELECT pg_advisory_xact_lock(hashtextextended('slip-ref:'||$1,0))", [
+            plainRef(slip.reference_no),
+          ]);
         if (slip.amount !== t.amount)
           throw new ApiError(409, `ยอดในสลิป ${(slip.amount / 100).toFixed(2)} บาท ไม่ตรงยอดที่ต้องโอน ยืนยันไม่ได้`);
         const used = (
@@ -539,6 +561,8 @@ export function mountTransfers({
         ).rows[0];
         if (used)
           throw new ApiError(409, `ไฟล์สลิปนี้ใช้ยืนยันรายการ ${used.reference} ไปแล้ว ยืนยันซ้ำไม่ได้`);
+        const taken = await refUsed(c, slip.reference_no, id);
+        if (taken) throw refRefused(slip.reference_no, taken);
         await c.query(
           "UPDATE transfer_slips SET result='PASS',checks=$2,checked_by=$3,checked_at=$4,reason=$5 WHERE id=$1",
           [slip.id, JSON.stringify(b.checks), req.user.id, now(), b.reason ?? null],

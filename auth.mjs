@@ -1,9 +1,17 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import argon2 from 'argon2';
 import { z } from 'zod';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 
 export const SESSION_COOKIE = 'ft_session';
+/** The visitor's address. On Render every request comes through Cloudflare, which writes this header
+ * itself and refuses a request that brings its own; X-Forwarded-For there ends in Cloudflare's
+ * address, which many visitors share. Anywhere else the header is not trusted. */
+export function visitorAddress(req, onRender = process.env.RENDER === 'true') {
+  const named=onRender?req.headers['cf-connecting-ip']:null;
+  return typeof named==='string'&&isIP(named)?named:req.ip;
+}
 export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}) {
   const cookieOptions={httpOnly:true,secure:https,sameSite:'strict',path:'/'};
   const invalid=()=>new ApiError(401,'กรุณาเข้าสู่ระบบใหม่');
@@ -34,13 +42,14 @@ export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}
   // Each try checks a password hash, which is slow on purpose: one address may try only so often,
   // whichever names it uses (the lock above is per name and address).
   const loginLimit=rateLimit({windowMs:60000,limit:Number(process.env.LOGIN_LIMIT_PER_MINUTE??'30'),standardHeaders:true,legacyHeaders:false,
+    keyGenerator:req=>ipKeyGenerator(visitorAddress(req)),
     handler:(req,res)=>res.set('Cache-Control','no-store').status(429).json({error:locked})});
   app.post('/api/auth/login',loginLimit,async(req,res)=>{
     if(!originOK(req))throw new ApiError(403,'ไม่อนุญาตคำขอข้ามเว็บไซต์');
     const b=z.object({username:z.string().min(1).max(80),password:z.string().min(1).max(128)}).parse(req.body);
     const username=cleanUsername(b.username);
     // One home or phone holds a whole block of IPv6 addresses: the block counts as one, as in loginLimit.
-    const address=ipKeyGenerator(req.ip);
+    const address=ipKeyGenerator(visitorAddress(req));
     const key=createHmac('sha256',secret).update(JSON.stringify([username,address])).digest('hex');
     const c=await pool.connect();let result,status,sessionId;
     try {

@@ -27,7 +27,7 @@ export async function setupShopUsers(pool, passwords = {}) {
         throw Error(`บัญชี ${account.username} มีตำแหน่งหรือสถานะต่างจากที่ยืนยัน กรุณาตรวจในหน้าบัญชีผู้ใช้ก่อน`);
       const id = old?.id ?? randomUUID();
       if (!old) {
-        const problem = passwordProblem(passwords[account.username], account.username);
+        const problem = passwordProblem(passwords[account.username], account.username, account.role);
         if (problem) throw Error(`บัญชี ${account.username}: ${problem}`);
         const hash = await argon2.hash(passwords[account.username], { type: argon2.argon2id });
         await c.query('INSERT INTO users(id,username,name,role,password_hash) VALUES($1,$2,$3,$4,$5)',
@@ -61,9 +61,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else {
       const passwords = {};
       for (const a of accounts.filter(a => !current.some(u => u.username === a.username))) {
-        const first = await askHidden(`ตั้งรหัสผ่าน 6 หลักของ ${a.username} ${a.name}: `);
+        const first = await askHidden(`ตั้งรหัสผ่าน ${a.role === 'manager' ? '8' : '6'} หลักขึ้นไปของ ${a.username} ${a.name}: `);
         if (first !== await askHidden('พิมพ์ซ้ำอีกครั้ง: ')) throw Error('รหัสผ่านไม่ตรงกัน ยังไม่มีการเปลี่ยนแปลง');
-        const problem = passwordProblem(first, a.username);
+        const problem = passwordProblem(first, a.username, a.role);
         if (problem) throw Error(problem);
         passwords[a.username] = first;
       }

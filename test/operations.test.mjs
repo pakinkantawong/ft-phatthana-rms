@@ -2554,7 +2554,7 @@ const slip = async (t, extra = {}, token = staff) =>
       evidence_id: extra.evidence_id ?? (await uploadImage(token)),
       amount: t.amount,
       transferred_at: clock.now().toISOString(),
-      reference_no: '0123456789',
+      reference_no: `REF-${randomUUID()}`,
       ...extra,
     },
   });
@@ -2722,7 +2722,7 @@ test('a transfer is money only when a person has checked its slip; the bill is t
   assert.equal(day.expected_cash, 0);
   const report = (await request(`/api/reports/sales?from=${today()}&to=${today()}`, { token: manager })).body;
   assert.equal(report.transfers.confirmed.length, 1);
-  assert.equal(report.transfers.confirmed[0].reference_no, '0123456789');
+  assert.match(report.transfers.confirmed[0].reference_no, /^REF-/);
   assert.equal(report.transfers.pending.count, 0);
   const state = (await request('/api/state')).body;
   assert.deepEqual([state.transfers.qr, state.transfers.follow, state.transfers.review], [true, 0, 0]);
@@ -2828,6 +2828,50 @@ test('a product busy in another entry while the slip is confirmed: nothing is ke
   assert.equal((await request(`/api/transfers/${t.id}`)).body.status, 'TO_REVIEW');
   const done = (await review(t, s.slips[0].id)).body;
   assert.deepEqual([done.status, done.sale_error, done.receipt?.total], ['CONFIRMED', null, 18000]);
+});
+
+test('a reference number that confirmed one transfer is refused for another, however it is typed', async () => {
+  await setQr();
+  const first = (await startTransfer({ cart: { WW001: 1 } })).body;
+  const a = (await slip(first, { reference_no: 'ab12-3456 cd' })).body;
+  // A second transfer takes the same number while neither is confirmed: the confirmation decides.
+  const second = (await startTransfer({ cart: { WW001: 1 } }, staff2)).body;
+  const b = (await slip(second, { reference_no: 'AB123456CD' }, staff2)).body;
+  assert.equal((await review(first, a.slips[0].id)).body.status, 'CONFIRMED');
+  const again = await review(second, b.slips[0].id);
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, new RegExp(first.reference));
+  const attached = await slip(second, { reference_no: 'AB12 3456 CD' }, staff2);
+  assert.equal(attached.status, 409);
+  // No number at all is not "the same number".
+  const blank = await slip(second, { reference_no: '' }, staff2);
+  assert.equal(blank.status, 201);
+  assert.equal((await review(second, blank.body.slips.at(-1).id)).body.status, 'CONFIRMED');
+});
+
+test('one receipt paid twice at the same moment is paid once: the second sees what the first paid', async () => {
+  const g = (
+    await request('/api/stock/receipts', {
+      body: { items: [{ id: 'WW001', location: 'box', quantity: 1, unit_cost: 12000 }] },
+    })
+  ).body;
+  const pay = () =>
+    request('/api/suppliers/payments', {
+      token: manager,
+      body: { receipt_id: g.id, amount: 12000, channel: 'transfer' },
+    });
+  const other = await pool.connect();
+  let both;
+  try {
+    await other.query('BEGIN');
+    await other.query('SELECT 1 FROM goods_receipts WHERE id=$1 FOR UPDATE', [g.id]);
+    both = [pay(), pay()];
+    await new Promise(done => setTimeout(done, 800));
+  } finally {
+    await other.query('COMMIT');
+    other.release();
+  }
+  assert.deepEqual((await Promise.all(both)).map(r => r.status).sort(), [201, 409]);
 });
 
 test('cash and a transfer for the same exchange at the same moment: only one is taken', async () => {

@@ -94,13 +94,15 @@ export function mountWeekly({ app, pool, manager, mutate, ApiError, bookingDay, 
     FROM weekly_summaries w JOIN users h ON h.id=w.handed_by LEFT JOIN users k ON k.id=w.confirmed_by`;
   // What of the handed money is still in the manager's hands: not kept as compensation, not deposited.
   const left = w => ({ ...w, to_deposit: w.handed_amount - w.compensated - w.deposited });
-  const standing = async (c, start, lock = false) =>
-    (
-      await c.query(
-        `${handoverSQL} WHERE w.week_start=$1 AND w.cancelled_at IS NULL${lock ? ' FOR UPDATE OF w' : ''}`,
-        [start],
-      )
-    ).rows.map(left)[0] ?? null;
+  const standing = async (c, start, lock = false) => {
+    // Locked first, read after: what another entry just deposited or took is then in the sums.
+    if (lock)
+      await c.query('SELECT 1 FROM weekly_summaries WHERE week_start=$1 AND cancelled_at IS NULL FOR UPDATE', [start]);
+    return (
+      (await c.query(`${handoverSQL} WHERE w.week_start=$1 AND w.cancelled_at IS NULL`, [start])).rows.map(left)[0] ??
+      null
+    );
+  };
   // OPEN while a round of the week is still being traded in; then the money waits to be handed
   // over (WAITING), is handed (HANDED) and is confirmed by the manager (CONFIRMED).
   const statusOf = (start, today, w) =>
