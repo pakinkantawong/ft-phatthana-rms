@@ -748,6 +748,8 @@ export function mountExchanges({
     }
     res.json(
       await mutate(req, async c => {
+        // Locked first: a transfer being started for this exchange is then seen, not missed.
+        await locked(c, id);
         await noOpenQr(c, id);
         return finish(c, id, {
           actor: req.user.id,

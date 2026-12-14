@@ -339,7 +339,10 @@ export function mountOperations({
     const open = day.open;
     // What the drawer holds by the records: everyone at the till may see it, except staff while
     // the last closed round waits for its count (they count without the figure, FR-28).
-    const blind = req.user.role === 'manager' ? null : await countFirst(pool, open);
+    // The same for any earlier round that nobody has counted yet.
+    const uncounted = async () =>
+      d < open && !(await pool.query('SELECT 1 FROM daily_closes WHERE business_date=$1', [d])).rowCount ? d : null;
+    const blind = req.user.role === 'manager' ? null : ((await countFirst(pool, open)) ?? (await uncounted()));
     res.json({
       rows: (await pool.query(`${cashSQL} WHERE c.business_date=$1 ORDER BY c.id`, [d])).rows,
       opening_needed: d === open && (await dayStart(pool, d)).source === 'none',
@@ -838,6 +841,13 @@ export function mountOperations({
           round: roundState(d, day.open, closes[0]),
           closes: [],
         });
+      // The open round begins with what the uncounted one should hold, so staff get its sales but not
+      // its drawer figures until that count is made (as in GET /api/cash).
+      if (req.user.role !== 'manager' && (await countFirst(pool, day.open))) {
+        summary.expected_cash = null;
+        summary.cash = null;
+        summary.items = summary.items.filter(i => i.category !== 'cash_carried');
+      }
       // Compared value by value: jsonb hands the stored summary back with its keys in another order.
       const shape = items => JSON.stringify(items.map(i => [i.category, i.method, i.count, i.amount]));
       res.json({

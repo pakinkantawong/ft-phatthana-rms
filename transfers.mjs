@@ -32,6 +32,9 @@ export const OPEN = ['AWAITING_SLIP', 'TO_REVIEW', 'NEEDS_FIX'];
 const lineSchema = z.record(z.string().min(1).max(40), z.number().int().min(1).max(9999));
 const reason = z.string().trim().min(1).max(300);
 const IMAGES = ['image/jpeg', 'image/png'];
+// Another entry held the goods for too long (lock timeout, deadlock, statement timeout). It passes by
+// itself, so the confirmation is undone whole and pressed again, not kept as money with no bill.
+const BUSY = ['55P03', '40P01', '57014'];
 
 // ---- The shop's PromptPay QR (EMVCo merchant QR): fields of a 2-digit id, a 2-digit length and a
 // value, the last one (63) a checksum of everything before it.
@@ -271,6 +274,7 @@ export function mountTransfers({
         await exchange.complete(c, { id: t.exchange_id, actor: t.created_by, paymentId: record, amount: t.amount });
         await c.query('RELEASE SAVEPOINT bill');
       } catch (e) {
+        if (BUSY.includes(e.code)) throw e;
         await c.query('ROLLBACK TO SAVEPOINT bill');
         await c.query('UPDATE transfer_payments SET sale_error=$2 WHERE id=$1', [
           t.id,
@@ -306,6 +310,7 @@ export function mountTransfers({
       await c.query('RELEASE SAVEPOINT bill');
       await c.query('UPDATE transfer_payments SET sale_id=$2 WHERE id=$1', [t.id, sale.uuid]);
     } catch (e) {
+      if (BUSY.includes(e.code)) throw e;
       await c.query('ROLLBACK TO SAVEPOINT bill');
       await c.query('UPDATE transfer_payments SET sale_error=$2 WHERE id=$1', [
         t.id,
@@ -382,7 +387,7 @@ export function mountTransfers({
       for (const [id, qty] of entries) {
         const p = (
           await c.query(
-            "SELECT p.id,p.name,p.color,p.size,p.price,p.price_confirmed,(SELECT quantity FROM stock WHERE product_id=p.id AND location='shelf') AS shelf FROM products p WHERE p.id=$1 AND p.deleted_at IS NULL",
+            "SELECT p.id,p.name,p.color,p.size,p.price,p.price_confirmed,(SELECT quantity FROM stock WHERE product_id=p.id AND location='shelf') AS shelf,(SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS held FROM products p WHERE p.id=$1 AND p.deleted_at IS NULL",
             [id],
           )
         ).rows[0];
@@ -391,6 +396,9 @@ export function mountTransfers({
         if (b.expectedPrices && b.expectedPrices[id] !== p.price)
           throw new ApiError(409, 'ราคาสินค้าเปลี่ยน กรุณาตรวจยอดใหม่อีกครั้ง');
         if (p.shelf < qty) throw new ApiError(409, `${id} ที่เชลฟ์มีสินค้าไม่พอ`);
+        // Pieces kept aside for an exchange cannot be sold: no money is asked for them (FR-17).
+        if (p.shelf - p.held < qty)
+          throw new ApiError(409, `${id} ที่เชลฟ์มีสินค้าไม่พอ: กันไว้สำหรับการเปลี่ยนสินค้า ${p.held} ชิ้น`);
         lines.push({ id, name: p.name, color: p.color, size: p.size, price: p.price, qty });
         amount += p.price * qty;
       }

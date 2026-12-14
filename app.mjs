@@ -40,8 +40,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.18.0';
-export const MIN_APP = '2.18.0';
+export const API_VERSION = '2.18.1';
+export const MIN_APP = '2.18.1';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -840,7 +840,7 @@ export function createApp(
         error:
           'สินค้าบนเชลฟ์ส่วนนี้กันไว้สำหรับการเปลี่ยนสินค้า จึงนำออกไม่ได้ ให้ทำรายการเปลี่ยนให้เสร็จหรือยกเลิกก่อน',
       });
-    if (e.code === '55P03')
+    if (['55P03', '40P01', '57014'].includes(e.code))
       return res.status(409).json({ error: 'มีรายการอื่นกำลังใช้งานสินค้า กรุณาลองใหม่' });
     if (e instanceof SyntaxError && 'body' in e) return res.status(400).json({ error: 'JSON ไม่ถูกต้อง' });
     if (e.type === 'entity.too.large') return res.status(413).json({ error: 'ไฟล์ใหญ่เกินไป' });

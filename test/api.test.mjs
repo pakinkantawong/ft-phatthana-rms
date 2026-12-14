@@ -1951,12 +1951,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.18.0', '2.18.1', '3.0.0'])
+  for (const version of [MIN_APP, '2.18.1', '2.18.2', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.18.0');
+  assert.equal(API_VERSION, '2.18.1');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2780,6 +2780,10 @@ test('NFR-18 separate IPs do not lock each other and parallel failures cannot by
     assert.equal(replies.filter(r=>r.status===401).length,4);assert.equal(replies.filter(r=>r.status===429).length,1);
     assert.equal((await login('203.0.113.10',password)).status,429);
     assert.equal((await login('203.0.113.11',password)).status,200);
+    // A home's IPv6 block is one address: moving about inside it gives no new tries.
+    for(let i=1;i<=5;i++)await login('2001:db8:aa:bb::'+i,'wrong');
+    assert.equal((await login('2001:db8:aa:bb::99',password)).status,429);
+    assert.equal((await login('2001:db8:cc:1::1',password)).status,200);
   } finally {await new Promise(resolve=>http.close(resolve));}
 });
 

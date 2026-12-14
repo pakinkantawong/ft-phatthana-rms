@@ -853,6 +853,12 @@ test('the round is cut at 17:00 Bangkok time: sold at 16:59 is that day, sold at
     [blind.blind, blind.round.status, blind.expected_cash, blind.net_sales, blind.entries],
     [true, 'AUTO_CLOSED', undefined, undefined, undefined],
   );
+  // Nor can they work it out from what the drawer of the open round began with.
+  const openRound = (await request('/api/days/2031-03-15')).body;
+  assert.deepEqual([openRound.expected_cash, openRound.cash], [null, null]);
+  assert.ok(!openRound.items.some(i => i.category === 'cash_carried'));
+  assert.equal((await request('/api/cash?date=2031-03-14')).body.expected_cash, null);
+  assert.equal(typeof (await request('/api/days/2031-03-15', { token: manager })).body.expected_cash, 'number');
   const first = (await request('/api/days/2031-03-14', { token: manager })).body,
     second = (await request('/api/days/2031-03-15')).body;
   assert.deepEqual(
@@ -2792,6 +2798,61 @@ test('the difference of an exchange is paid by transfer: the exchange is finishe
   assert.deepEqual([after.status, after.difference, after.difference_method], ['completed', 7000, 'พร้อมเพย์']);
   assert.equal(await reserved('WW005'), 0);
   assert.equal((await request('/api/reconcile', { token: manager })).body.ok, true);
+});
+
+test('no transfer is started for goods kept aside for an exchange: the customer would pay for a bill that cannot be made', async () => {
+  await setQr();
+  const s = (await request('/api/sales', { body: sale({ WW001: 1 }, { location: 'shelf' }) })).body;
+  const id = await approved(s, [piece((await rightsOf(s.id)).rows[0])]);
+  await pool.query("UPDATE stock SET quantity=1 WHERE product_id='WW002' AND location='shelf'");
+  assert.equal((await choose(id, [{ id: 'WW002', quantity: 1 }])).status, 200);
+  const t = await startTransfer({ cart: { WW002: 1 } });
+  assert.equal(t.status, 409, JSON.stringify(t.body));
+  assert.match(t.body.error, /กันไว้/);
+});
+
+test('a product busy in another entry while the slip is confirmed: nothing is kept, and confirming again writes the bill', async () => {
+  await setQr();
+  const t = (await startTransfer({ cart: { WW001: 1 } })).body;
+  const s = (await slip(t)).body;
+  const other = await pool.connect();
+  try {
+    await other.query('BEGIN');
+    await other.query("UPDATE products SET price=price WHERE id='WW001'");
+    const busy = await review(t, s.slips[0].id);
+    assert.equal(busy.status, 409, JSON.stringify(busy.body));
+  } finally {
+    await other.query('ROLLBACK');
+    other.release();
+  }
+  assert.equal((await request(`/api/transfers/${t.id}`)).body.status, 'TO_REVIEW');
+  const done = (await review(t, s.slips[0].id)).body;
+  assert.deepEqual([done.status, done.sale_error, done.receipt?.total], ['CONFIRMED', null, 18000]);
+});
+
+test('cash and a transfer for the same exchange at the same moment: only one is taken', async () => {
+  await setQr();
+  await pool.query("UPDATE products SET price=25000 WHERE id='WW005'");
+  const s = (await request('/api/sales', { body: sale({ WW001: 1 }, { location: 'shelf' }) })).body;
+  const id = await approved(s, [piece((await rightsOf(s.id)).rows[0])]);
+  await choose(id, [{ id: 'WW005', quantity: 1 }]);
+  const other = await pool.connect();
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  let both;
+  try {
+    await other.query('BEGIN');
+    await other.query('SELECT 1 FROM exchanges WHERE id=$1 FOR UPDATE', [id]);
+    const asked = startTransfer({ exchange_id: id, difference: 7000 });
+    await wait(500);
+    const paid = finish(id, { difference: 7000, cash: { received: 7000 } }, staff2);
+    await wait(500);
+    both = [asked, paid];
+  } finally {
+    await other.query('COMMIT');
+    other.release();
+  }
+  const [asked, paid] = await Promise.all(both);
+  assert.deepEqual([asked.status, paid.status], [201, 409], JSON.stringify(paid.body));
 });
 
 // ---- The week (FR-29, FR-30). The test clock is moved to a weekday and an hour in Bangkok.

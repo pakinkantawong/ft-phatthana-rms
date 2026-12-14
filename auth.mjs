@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 
 export const SESSION_COOKIE = 'ft_session';
 export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}) {
@@ -39,7 +39,9 @@ export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}
     if(!originOK(req))throw new ApiError(403,'ไม่อนุญาตคำขอข้ามเว็บไซต์');
     const b=z.object({username:z.string().min(1).max(80),password:z.string().min(1).max(128)}).parse(req.body);
     const username=cleanUsername(b.username);
-    const key=createHmac('sha256',secret).update(JSON.stringify([username,req.ip])).digest('hex');
+    // One home or phone holds a whole block of IPv6 addresses: the block counts as one, as in loginLimit.
+    const address=ipKeyGenerator(req.ip);
+    const key=createHmac('sha256',secret).update(JSON.stringify([username,address])).digest('hex');
     const c=await pool.connect();let result,status,sessionId;
     try {
       await c.query('BEGIN');

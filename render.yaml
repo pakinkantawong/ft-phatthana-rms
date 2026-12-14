@@ -21,5 +21,6 @@ services:
         value: 0.0.0.0
       - key: PORT
         value: '10000'
+      # Cloudflare, then Render's own proxy: the visitor is two steps away.
       - key: TRUST_PROXY_HOPS
-        value: '1'
+        value: '2'
