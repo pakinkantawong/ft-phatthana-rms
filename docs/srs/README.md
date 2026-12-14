@@ -1,6 +1,6 @@
 # SRS ทีม T02 ฉบับ 1.1
 
-ชุดส่งวันที่ 10 ธันวาคม 2569 ใช้ [SRS-T02.docx](SRS-T02.docx) และ [SRS-T02.pdf](SRS-T02.pdf) พร้อม tag `srs-v1.1`
+ไฟล์ล่าสุดคือ [SRS-T02.docx](SRS-T02.docx) และ [SRS-T02.pdf](SRS-T02.pdf) ส่วนไฟล์ที่ส่งวันที่ 10 ธันวาคม 2569 อยู่ที่ tag `srs-v1.1`
 
 - [RTM-T02.csv](RTM-T02.csv): 142 ข้อกำหนด (102 FR, 25 NFR, 6 DR, 5 UI, 4 SI)
 - [test-cases-planned.csv](test-cases-planned.csv): แผนทดสอบ ไม่ใช่ผลรันครบทุกข้อ
