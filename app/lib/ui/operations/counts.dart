@@ -946,6 +946,20 @@ class _CountPageState extends State<CountPage> {
               child: const Text('โหลดรอบนับใหม่'),
             ),
           ],
+          if (status != 'counting')
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Panel(
+                key: const Key('count-discrepancy'),
+                child: Text(
+                  countDiscrepancy((k['items'] as List?) ?? const []),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
           if (status == 'counting' && asked && missing.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -1067,5 +1081,26 @@ class _CountPageState extends State<CountPage> {
 
 // ▸ จำนวนพร้อมเครื่องหมาย + เมื่อเป็นบวก
 String _signed(int v) => v > 0 ? '+$v' : '$v';
+
+// ▸ ความคลาดเคลื่อนของรอบนับ (SRS T02 FR-03.08)
+// ▸ ↳ ผลรวมของ |นับได้ − ในระบบ| ÷ ผลรวมที่นับได้ × 100 ถ้านับได้รวม 0 ชิ้น ไม่มีตัวหาร จึงบอกเป็นจำนวนชิ้น
+/// How far a count is from the records (FR-03.08): the sum of the
+/// differences over the sum counted, as a percentage. With nothing counted
+/// there is no divisor, so the difference is said in pieces.
+String countDiscrepancy(List items) {
+  var off = 0, counted = 0;
+  for (final i in items.cast<Map>()) {
+    final c = i['counted'], sys = i['system'];
+    if (c is! int || sys is! int) continue;
+    off += (c - sys).abs();
+    counted += c;
+  }
+  if (counted == 0) {
+    return off == 0
+        ? 'คลาดเคลื่อน 0 ชิ้น'
+        : 'นับได้รวม 0 ชิ้น คิดเป็นร้อยละไม่ได้ · ต่างจากระบบ $off ชิ้น';
+  }
+  return 'คลาดเคลื่อน ${(off * 100 / counted).toStringAsFixed(1)}% (ต่างกัน $off ชิ้น จากที่นับได้ $counted ชิ้น)';
+}
 
 // ---------------------------------------------------------------- Approvals

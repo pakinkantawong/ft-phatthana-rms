@@ -1,15 +1,15 @@
 // ┌─ คำอธิบายไฟล์ (ภาษาไทย) ────────────────────────────────────────
 // │ ■ ฟีเจอร์
-// │   รับชำระเงิน (เงินสด หรือ QR ผ่าน Payment Gateway) และแสดงใบเสร็จ
+// │   รับชำระเงิน (เงินสด หรือโอนผ่าน QR ของร้านแล้วตรวจสลิป) และแสดงใบเสร็จ
 // │ ■ ใครใช้
 // │   พนักงานและผู้จัดการ เปิดจากหน้าขายเมื่อกด "ชำระเงิน"
 // │ ■ ขั้นตอนหลัก
 // │   เงินสด: กรอกเงินที่รับ → submit → store.checkout → ใบเสร็จ (ReceiptPage)
-// │   QR: startQr → หน้า QR รอผล → ระบบออกบิลและตัดสต็อกเองเมื่อ Gateway ยืนยันเงิน
+// │   QR: startQr → หน้ารายการโอน → แนบสลิป → คนตรวจยืนยัน → ระบบออกบิลและตัดสต็อกเอง
 // │   ก่อนส่งจะเทียบราคากับตอนเปิดหน้า ถ้าราคาเปลี่ยนหรือสินค้าถูกลบ ต้องยืนยันใหม่
 // └────────────────────────────────────────────────────────────
 
-// Taking payment (cash, or a QR through the payment gateway) and the receipt.
+// Taking payment (cash, or a transfer to the shop's QR checked by a person) and the receipt.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -143,6 +143,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
     super.dispose();
   }
 
+  // ▸ เลือกสแกน QR แต่ร้านยังไม่ได้ตั้ง QR: ปุ่มกดไม่ได้และบอกเหตุผลบนปุ่ม
+  bool get qrMissing =>
+      method == 'พร้อมเพย์' && payment == null && widget.store.storeQrMissing;
+
   // ▸ ตรวจข้อมูลแล้วส่งบิลขาย (เงินสด หรือเงินที่รับไว้แล้ว)
   // ▸ ↳ เรียกเมื่อ: กดปุ่มยืนยันการขาย
   // ▸ ↳ ขั้นตอน: หยุดถ้ามีสินค้าที่ไม่พร้อมขาย → ตรวจเงินที่รับ → ส่งบิลผ่าน store.checkout
@@ -190,10 +194,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   // ▸ สร้าง QR ให้ลูกค้าสแกน แล้วเปิดหน้า QR รอผล
-  // ▸ ↳ QR บนจอยังไม่ใช่เงินที่ได้รับ: บิลและการตัดสต็อกเกิดเมื่อ Gateway ยืนยันเงินแล้วเท่านั้น
-  /// By QR the bill is not written here. A payment is asked of the gateway
-  /// for exactly this amount; the QR page shows it, and the system writes the
-  /// bill and cuts the stock itself when the gateway confirms the money.
+  // ▸ ↳ QR บนจอและสลิปยังไม่ใช่เงินที่ได้รับ: บิลและการตัดสต็อกเกิดเมื่อคนตรวจสลิปแล้วยืนยันเท่านั้น
+  /// By transfer the bill is not written here. A transfer is started for
+  /// exactly this amount; its page shows the shop's QR and takes the slip, and
+  /// the system writes the bill and cuts the stock itself when a person has
+  /// checked the slip and confirmed the money.
   Future<void> startQr() async {
     setState(() {
       saving = true;
@@ -319,6 +324,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 key: const Key('confirm-sale'),
                 onPressed:
                     saving ||
+                        qrMissing ||
                         !widget.store.online ||
                         widget.store.pending != null ||
                         gone.isNotEmpty
@@ -327,8 +333,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 child: Text(
                   saving
                       ? 'กำลังบันทึก…'
+                      : qrMissing
+                      ? 'ยังรับโอนไม่ได้ ร้านยังไม่ได้ตั้ง QR'
                       : method == 'พร้อมเพย์' && payment == null
-                      ? 'สร้าง QR ให้ลูกค้าสแกน'
+                      ? 'แสดง QR ร้านให้ลูกค้าโอน'
                       : 'ยืนยันขาย',
                 ),
               ),
@@ -465,6 +473,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
                         error = null;
                       }),
               ),
+              // Said before anyone picks QR, not after a press fails.
+              if (widget.store.storeQrMissing)
+                const Padding(
+                  key: Key('qr-missing'),
+                  padding: EdgeInsets.only(top: 10),
+                  child: Text(
+                    'ยังรับโอนไม่ได้: ผู้จัดการต้องตั้ง QR ของร้านก่อน '
+                    '(งานร้าน → ติดตามรายการโอน → ตั้งค่า QR ของร้าน)',
+                    style: TextStyle(fontSize: 15, color: amber),
+                  ),
+                ),
               const SizedBox(height: 20),
               if (hasPrepaid)
                 OutlinedButton.icon(
@@ -623,13 +642,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
                       Icon(Icons.qr_code_2, size: 34, color: brand),
                       SizedBox(height: 12),
                       Text(
-                        'รับเงินด้วย QR ผ่าน Payment Gateway',
+                        'รับโอนผ่าน QR ของร้าน',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       SizedBox(height: 8),
                       Text(
-                        'กด “สร้าง QR ให้ลูกค้าสแกน” ด้านล่าง เมื่อ Payment Gateway '
-                        'ยืนยันว่าเงินเข้าแล้ว ระบบจะออกบิลและตัดสต็อกให้เอง ไม่ต้องติ๊กยืนยัน',
+                        'กดปุ่มด้านล่างเพื่อแสดง QR ของร้าน ให้ลูกค้าโอนแล้วแนบสลิป '
+                        'เมื่อตรวจสลิปครบและกดยืนยันรับเงิน ระบบจะออกบิลและตัดสต็อกให้เอง',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: muted),
                       ),
@@ -983,7 +1002,7 @@ class CustomerReceiptPage extends StatelessWidget {
                                   ),
                                 ],
                               ),
-                              _sumRow('ชำระโดย', '${r['method']}'),
+                              _sumRow('ชำระโดย', methodLabel(r['method'])),
                               _sumRow('รับเงิน', baht(r['received'])),
                               if ((r['change'] as int? ?? 0) > 0)
                                 _sumRow('เงินทอน', baht(r['change'])),
@@ -1109,7 +1128,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
                     ),
                     Text(
                       r['method'] != 'เงินสด'
-                          ? 'รับ${r['method']} ${baht(r['total'])} ครบแล้ว'
+                          ? 'รับ${methodLabel(r['method'])} ${baht(r['total'])} ครบแล้ว'
                           : (r['change'] as int? ?? 0) > 0
                           ? 'ทอนเงิน ${baht(r['change'])}'
                           : 'รับเงินพอดี ไม่ต้องทอน',
@@ -1239,7 +1258,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text('ชำระโดย ${r['method']} · รับ ${baht(r['received'])}'),
+                Text('ชำระโดย ${methodLabel(r['method'])} · รับ ${baht(r['received'])}'),
                 Text('เงินทอน ${baht(r['change'])}'),
                 const SizedBox(height: 24),
                 Text(

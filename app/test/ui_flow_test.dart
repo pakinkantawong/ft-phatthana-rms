@@ -20,6 +20,9 @@ class ShopFixture {
 
   /// The shop's business day as the server reports it; null on an old server.
   Json? day;
+
+  /// What the server says about transfers waiting (follow, review, adjustments).
+  Json? transfers;
   final products = <Json>[
     {
       'id': 'SHIRT38',
@@ -124,6 +127,7 @@ class ShopFixture {
     if (r.path == '/api/state') {
       return reply({
         'day': ?day,
+        'transfers': ?transfers,
         'products': products,
         'sales': [receipt],
         'movements': [
@@ -412,7 +416,7 @@ void main() {
   );
 
   testWidgets(
-    'by QR the payment is asked of the gateway; the receipt is saved as a picture',
+    'by QR a transfer to the shop is started; the receipt is saved as a picture',
     (tester) async {
       final f = ShopFixture();
       addTearDown(f.store.dispose);
@@ -436,10 +440,10 @@ void main() {
       await preview(tester, '09-checkout');
       await tester.tap(find.text('สแกน QR'));
       await tester.pumpAndSettle();
-      // Nothing to tick: the gateway confirms the money, and the bill follows.
+      // Nothing to tick here: the slip is checked on the transfer page, and the bill follows.
       expect(find.byType(Checkbox), findsNothing);
       expect(find.byKey(const Key('qr-panel')), findsOneWidget);
-      expect(find.text('สร้าง QR ให้ลูกค้าสแกน'), findsOneWidget);
+      expect(find.text('แสดง QR ร้านให้ลูกค้าโอน'), findsOneWidget);
       await preview(tester, '09b-checkout-qr');
       await tester.pumpWidget(const SizedBox.shrink());
       await screen(
@@ -571,25 +575,78 @@ void main() {
         scrollable: find.byType(Scrollable).last,
       );
       expect(find.text('วิธีใช้แอป'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('เพิ่มเติม')).dy,
-        lessThan(tester.getTopLeft(find.text('วิธีใช้แอป')).dy),
-      );
+      // Staff have no "more" group: transfers are with the everyday jobs.
+      expect(find.byKey(const Key('more-jobs')), findsNothing);
       await preview(tester, '11b-staff-hub');
       await tester.scrollUntilVisible(
-        find.byKey(const Key('more-jobs')),
-        250,
+        find.text('ติดตามรายการโอน'),
+        -250,
         scrollable: find.byType(Scrollable).last,
       );
-      await Scrollable.ensureVisible(
-        tester.element(find.text('เพิ่มเติม')),
-        alignment: 0.2,
+      expect(
+        tester.getTopLeft(find.text('ติดตามรายการโอน')).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const Key('inventory-jobs'))).dy,
+        ),
       );
-      await tester.pumpAndSettle();
 
       // Nobody records money by hand: no tile for it (owner, 2026-10-24).
       expect(find.text('เงินรับที่ยังไม่มีบิล'), findsNothing);
-      expect(find.text('ติดตามการชำระ QR'), findsOneWidget);
+      expect(find.text('ติดตามรายการโอน'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'work waiting shows as a number on the shop tab from every page, and a new slip to check is said at once with a button to open it',
+    (tester) async {
+      final f = ShopFixture()
+        ..transfers = {'qr': true, 'follow': 1, 'review': 0, 'adjustments': 0};
+      addTearDown(f.store.dispose);
+      await tester.runAsync(() => f.store.login('staff', 'pw'));
+      await screen(tester, PosApp(store: f.store));
+      // On the selling page: the shop tab carries the number.
+      final badge = tester.widget<Badge>(find.byKey(const Key('hub-waiting')));
+      expect(badge.isLabelVisible, isTrue);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('hub-waiting')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('slip-arrived')), findsNothing);
+      // Another device attaches a slip: this one hears of it on its next refresh.
+      f.transfers = {'qr': true, 'follow': 2, 'review': 1, 'adjustments': 0};
+      await tester.runAsync(f.store.refresh);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('slip-arrived')), findsOneWidget);
+      expect(find.text('มีสลิปใหม่รอตรวจ (รอตรวจทั้งหมด 1 รายการ)'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('hub-waiting')),
+          matching: find.text('2'),
+        ),
+        findsOneWidget,
+      );
+      // The same count again is not news.
+      await tester.runAsync(f.store.refresh);
+      expect(f.store.slipArrivals.value, 1);
+      // Nothing waiting: no number.
+      f.transfers = {'qr': true, 'follow': 0, 'review': 0, 'adjustments': 0};
+      await tester.runAsync(f.store.refresh);
+      await tester.pump();
+      expect(
+        tester.widget<Badge>(find.byKey(const Key('hub-waiting'))).isLabelVisible,
+        isFalse,
+      );
+      expect(f.store.slipArrivals.value, 1);
+      // The notice goes by itself after ten seconds.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('slip-arrived')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

@@ -5,13 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart' hide Fake;
 import 'package:ft_rms/main.dart';
 import 'package:ft_rms/store.dart';
-import 'package:ft_rms/ui/app.dart' show withHonorific;
 import 'package:ft_rms/ui/theme.dart' show Pieces;
 import 'package:ft_rms/ui/checkout.dart';
 import 'package:ft_rms/ui/inventory.dart';
 import 'package:ft_rms/ui/operations.dart';
 import 'package:ft_rms/ui/reports.dart';
-import 'package:ft_rms/ui/theme.dart' show baht;
+import 'package:ft_rms/ui/theme.dart' show baht, personName;
 
 import 'helpers/fakes.dart';
 import 'ui_flow_test.dart' show ShopFixture, screen;
@@ -165,9 +164,11 @@ void main() {
     );
   });
 
-  test('a name saved with คุณ is not given it twice', () {
-    expect(withHonorific('สมศรี'), 'คุณสมศรี');
-    expect(withHonorific('คุณสมศรี'), 'คุณสมศรี');
+  test('a name is called คุณ once, also when the account already says it', () {
+    expect(personName('สมศรี'), 'คุณสมศรี');
+    expect(personName('คุณวรวัฒน์'), 'คุณวรวัฒน์');
+    expect(personName(' คุณ วรวัฒน์ '), 'คุณ วรวัฒน์');
+    expect(personName(null), '');
   });
 
   testWidgets('an unanswered sale is checked on the payment page itself', (

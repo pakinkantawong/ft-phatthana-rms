@@ -230,4 +230,47 @@ void main() {
       expect(find.text('เริ่มใช้ระบบครั้งแรก'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'a confirmed transfer shows the time on its slip and the time it was checked, apart (FR-07.03)',
+    (t) async {
+      final f = Fake();
+      addTearDown(f.store.dispose);
+      f.store.data['day'] = {'open': newest, 'today': newest};
+      f.routes['/api/reports/sales'] = (r) => {
+        ...report(
+          '${r.queryParameters['from']}',
+          '${r.queryParameters['to']}',
+        ),
+        'transfers': {
+          'confirmed': [
+            {
+              'reference': 'TRF300502-00001',
+              'amount': 36000,
+              'sale': 'FT-00009',
+              'confirmed_by': 'สมศรี',
+              'reference_no': '',
+              'transferred_at': '2030-05-02T03:10:00Z',
+              'confirmed_at': '2030-05-02T03:25:00Z',
+            },
+          ],
+          'pending': {'count': 0, 'amount': 0},
+          'after_close': [],
+        },
+      };
+      await show(t, SalesReportPage(store: f.store));
+      final row = find.byKey(const ValueKey('transfer-row-TRF300502-00001'));
+      await t.scrollUntilVisible(
+        row,
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      final text = t
+          .widget<Text>(find.descendant(of: row, matching: find.byType(Text)))
+          .data!;
+      expect(text, contains('โอนตามสลิป 2 พ.ค. 2573  10:10 น.'));
+      expect(text, contains('ยืนยันรับเงิน 2 พ.ค. 2573  10:25 น.'));
+      expect(t.takeException(), isNull);
+    },
+  );
 }

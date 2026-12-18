@@ -282,6 +282,20 @@ ThemeData posTheme() => ThemeData(
   dividerTheme: const DividerThemeData(color: line, thickness: 1, space: 24),
 );
 
+// ▸ ชื่อคนพร้อมคำว่า "คุณ" ข้างหน้าหนึ่งครั้ง
+/// A person's name with "คุณ" before it, once: some accounts were saved with
+/// the word already in the name ("คุณวรวัฒน์").
+String personName(Object? value) {
+  final name = '${value ?? ''}'.trim();
+  return name.isEmpty || name.startsWith('คุณ') ? name : 'คุณ$name';
+}
+
+// ▸ ชื่อวิธีชำระที่คนอ่าน: ค่าที่เก็บ 'พร้อมเพย์' แสดงเป็น "โอน QR" ให้ตรงกับปุ่ม "สแกน QR"
+/// How a payment method reads on screen: the stored 'พร้อมเพย์' (a transfer
+/// to the shop's QR) reads "โอน QR", the same words as the checkout button.
+String methodLabel(Object? method) =>
+    method == 'พร้อมเพย์' ? 'โอน QR' : '${method ?? ''}';
+
 // ▸ ━━ ส่วน: ตัวช่วยเขียนเงิน ที่เก็บ และวันเวลา ━━
 // ▸ แปลงสตางค์เป็นข้อความเงินบาท เช่น ฿1,060
 // ▸ ↳ รับ: สตางค์ (null ได้) | คืน: ข้อความเช่น ฿1,060 ใช้ทุกที่ที่แสดงเงิน
@@ -943,27 +957,75 @@ class StepperControl extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
+        _StepButton(
           tooltip: 'ลดจำนวน',
-          onPressed: enabled && value > min ? () => onChanged(value - 1) : null,
-          icon: const Icon(Icons.remove, size: 18),
+          word: 'ลด',
+          icon: Icons.remove,
+          onTap: enabled && value > min ? () => onChanged(value - 1) : null,
         ),
         SizedBox(
           width: 36,
           child: Text(
             '$value',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
         ),
-        IconButton(
+        _StepButton(
           tooltip: 'เพิ่มจำนวน',
-          onPressed: enabled && value < max ? () => onChanged(value + 1) : null,
-          icon: const Icon(Icons.add, size: 18),
+          word: 'เพิ่ม',
+          icon: Icons.add,
+          onTap: enabled && value < max ? () => onChanged(value + 1) : null,
         ),
       ],
     ),
   );
+}
+
+// ▸ ปุ่ม − / + ที่มีคำกำกับใต้ไอคอน ("ลด" "เพิ่ม") และพื้นที่กดใหญ่ 52 จุด
+/// A − or + with its word under it and a 52-point target, for older hands.
+class _StepButton extends StatelessWidget {
+  const _StepButton({
+    required this.tooltip,
+    required this.word,
+    required this.icon,
+    required this.onTap,
+  });
+  final String tooltip, word;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = onTap == null ? line : brand;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        // At least 52 points; it grows with large text instead of cutting it.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 22, color: color),
+              Text(
+                word,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ▸ ช่องจำนวนที่พิมพ์หรือกด − + ได้ เป็น StatefulWidget เพราะมีช่องกรอกและข้อความผิดพลาดของตัวเอง

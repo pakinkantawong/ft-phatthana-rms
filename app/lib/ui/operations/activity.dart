@@ -53,6 +53,15 @@ const actionLabel = {
   'week.deposited': 'นำฝากธนาคาร',
   'week.deposit_cancelled': 'ยกเลิกรายการนำฝาก',
   'week.compensated': 'หักชดเชยผู้จัดการจากเงินส่งมอบ',
+  'transfer.requested': 'เริ่มรายการโอนผ่าน QR',
+  'transfer.slip_attached': 'แนบสลิปโอนเงิน',
+  'transfer.slip_failed': 'ตรวจสลิปไม่ผ่าน',
+  'transfer.confirmed': 'ตรวจสลิปและยืนยันรับเงินโอน',
+  'transfer.confirmed_no_sale': 'ยืนยันรับเงินโอนแล้ว แต่ระบบออกบิลไม่ได้',
+  'transfer.cancelled': 'ยกเลิกรายการโอน',
+  'store_qr.set': 'ตั้งค่า QR ของร้าน',
+  'close_adjustment.approved': 'อนุมัติรายการปรับปรุงรอบ',
+  'privacy.updated': 'แก้ข้อความแจ้งเรื่องข้อมูลส่วนบุคคล',
   'gateway.requested': 'สร้าง QR รับชำระ',
   'gateway.paid': 'Payment Gateway ยืนยันรับเงิน',
   'gateway.paid_no_sale': 'เงินเข้าแล้ว แต่ระบบออกบิลไม่ได้',
@@ -366,6 +375,21 @@ List<(String, String)> activityLines(PosStore store, Json r) {
         add('ยังค้างชดเชย', baht(d['still_owed'] as int));
       }
       add('เหตุผล', d['reason']);
+    case 'transfer.requested' ||
+        'transfer.slip_attached' ||
+        'transfer.confirmed' ||
+        'transfer.confirmed_no_sale' ||
+        'transfer.cancelled' ||
+        'transfer.slip_failed' ||
+        'close_adjustment.approved':
+      if (d['amount'] is int) add('ยอดเงิน', baht(d['amount'] as int));
+      add('จำนวน', d['pieces'] == null ? null : '${d['pieces']} ชิ้น');
+      add('การเปลี่ยนสินค้า', d['exchange']);
+      add('เลขอ้างอิงในสลิป', d['reference_no']);
+      add('รอบ', d['round']);
+      add('เหตุผล', d['reason']);
+    case 'store_qr.set':
+      add('ชื่อผู้รับ', d['receiver_name']);
     case 'gateway.requested' ||
         'gateway.paid' ||
         'gateway.paid_no_sale' ||
@@ -441,12 +465,36 @@ class _ActivityPageState extends State<ActivityPage> {
   @override
   void initState() {
     super.initState();
+    seen = s.data;
+    s.addListener(changed);
     load();
+  }
+
+  // ▸ seen = ข้อมูลร้านชุดที่หน้านี้โหลดตามแล้ว, paged = เปิดรายการก่อนหน้าเพิ่มแล้ว
+  Json? seen;
+  bool paged = false;
+
+  // ▸ เครื่องอื่นบันทึกอะไร: โหลดหน้าแรกใหม่เอง
+  // ▸ ↳ ถ้ากดดูรายการก่อนหน้าไว้แล้ว ไม่โหลดใหม่ ตำแหน่งที่อ่านอยู่จะได้ไม่หาย
+  /// What happens on another device shows here by itself, unless the person
+  /// has opened older pages and would lose their place.
+  void changed() {
+    if (!mounted || identical(seen, s.data)) return;
+    seen = s.data;
+    if (!paged && !loading) load();
+  }
+
+  // ▸ dispose: ทำตอน widget ถูกปิด ใช้คืนทรัพยากร
+  @override
+  void dispose() {
+    s.removeListener(changed);
+    super.dispose();
   }
 
   // ▸ โหลดประวัติ (more = โหลดรายการก่อนหน้า)
   Future<void> load({bool more = false}) async {
     if (loading) return;
+    if (more) paged = true;
     setState(() {
       loading = true;
       error = null;

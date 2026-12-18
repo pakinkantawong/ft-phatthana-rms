@@ -133,12 +133,12 @@ void main() {
   }
 
   testWidgets(
-    'recorded money taken off again leaves a QR to the gateway, not to a tick',
+    'recorded money taken off again leaves a transfer to be checked, not to a tick',
     (t) async {
       final f = await prepaid(t, 'พร้อมเพย์');
-      // The gateway is not reached here: only what is asked of it is looked at.
-      f.routes['/api/gateway/payments'] = (_) => ResponseBody.fromString(
-        '{"error":"ยังติดต่อ Payment Gateway ไม่ได้"}',
+      // The server is not reached here: only what is asked of it is looked at.
+      f.routes['/api/transfers'] = (_) => ResponseBody.fromString(
+        '{"error":"ติดต่อเซิร์ฟเวอร์ไม่ได้"}',
         503,
         headers: {
           Headers.contentTypeHeader: ['application/json'],
@@ -147,11 +147,11 @@ void main() {
       await t.tap(find.byTooltip('ยกเลิกใช้เงินรับเดิม'));
       await t.pumpAndSettle();
       expect(find.byType(Checkbox), findsNothing);
-      expect(find.text('สร้าง QR ให้ลูกค้าสแกน'), findsOneWidget);
+      expect(find.text('แสดง QR ร้านให้ลูกค้าโอน'), findsOneWidget);
       await t.tap(find.byKey(const Key('confirm-sale')));
       await t.pumpAndSettle();
-      // What is asked is a payment of the gateway, never a bill.
-      expect(f.posts.single.path, '/api/gateway/payments');
+      // What is asked is a transfer, never a bill.
+      expect(f.posts.single.path, '/api/transfers');
     },
   );
 
@@ -211,7 +211,11 @@ void main() {
           );
           await t.tap(find.text('งานร้าน').last);
           await t.pumpAndSettle();
-          await t.ensureVisible(find.byKey(const Key('inventory-jobs')));
+          await t.scrollUntilVisible(
+            find.byKey(const Key('inventory-jobs')),
+            250,
+            scrollable: find.byType(Scrollable).first,
+          );
 
           final countLabel = find.byKey(
             const ValueKey('hub-count-สินค้าใกล้หมด'),

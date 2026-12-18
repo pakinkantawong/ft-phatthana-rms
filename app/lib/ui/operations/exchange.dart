@@ -652,7 +652,7 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
     if (payment != null) await openQr(payment);
   }
 
-  // ▸ ใช้เงิน QR ที่เข้าแล้วบันทึกการเปลี่ยน
+  // ▸ ใช้เงินโอนที่ยืนยันแล้วบันทึกการเปลี่ยน
   Future<void> useQrMoney(Json x) => run(
     () => s.exchangeStep(widget.id, 'complete', {
       'difference': x['difference'],
@@ -722,7 +722,7 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
     help: 'ลูกค้าขอเปลี่ยนสินค้า',
     store: s,
     busy: busy,
-    saves: const ['/api/exchanges/', '/api/gateway/payments'],
+    saves: const ['/api/exchanges/', '/api/transfers'],
     onPendingSaved: (_) => reload(),
     child: ListenableBuilder(
       listenable: s,
@@ -730,6 +730,9 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
         // Asked again when somebody else moved an exchange on (the manager approved).
         key: ValueKey('$version-${s.exchangesPending}-${s.exchangesApproved}'),
         load: () => s.exchange(widget.id),
+        // Anything saved on another device (a slip confirmed, goods chosen)
+        // shows here by itself.
+        watch: s,
         builder: (context, x, _) {
           final status = '${x['status']}';
           final returns = (x['returns'] as List).cast<Map>();
@@ -835,7 +838,7 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
                           Text(
                             x['difference_method'] == 'เงินสด'
                                 ? 'รับเงินสด ${baht(x['received'] as int)} · ทอน ${baht((x['received'] as int) - difference)}'
-                                : 'รับผ่าน QR (Payment Gateway ยืนยันแล้ว)',
+                                : 'รับโอนผ่าน QR (ตรวจสลิปและยืนยันแล้ว)',
                             style: const TextStyle(fontSize: 16),
                           ),
                         if (status == 'completed' && difference < 0)
@@ -882,7 +885,7 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          'มี QR ${qrOpen['internal_ref']} ที่ยังไม่ทราบผล อย่าเก็บเงินลูกค้าซ้ำ',
+                          'มีรายการโอน ${qrOpen['internal_ref']} ที่ยังไม่เสร็จ (${qrStatusLabel(qrOpen['status'])}) อย่าเก็บเงินลูกค้าซ้ำ',
                           style: const TextStyle(fontSize: 17),
                         ),
                         const SizedBox(height: 8),
@@ -891,7 +894,7 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
                           onPressed: idle
                               ? () => seeQr(Map<String, dynamic>.from(qrOpen))
                               : null,
-                          child: const Text('เปิดหน้า QR เพื่อตรวจผล'),
+                          child: const Text('เปิดรายการโอนเพื่อแนบหรือตรวจสลิป'),
                         ),
                       ],
                     ),
@@ -919,7 +922,7 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
                           key: const Key('exchange-use-qr'),
                           onPressed: idle ? () => useQrMoney(x) : null,
                           child: Text(
-                            'ใช้เงิน QR ที่เข้าแล้ว ${baht(qrMoney['available'] as int)}',
+                            'ใช้เงินโอนที่ยืนยันแล้ว ${baht(qrMoney['available'] as int)}',
                           ),
                         )
                       else ...[
@@ -929,10 +932,17 @@ class _ExchangeDetailPageState extends State<ExchangeDetailPage> {
                           child: Text('รับเงินสด ${baht(difference)}'),
                         ),
                         const SizedBox(height: 8),
+                        // No shop QR yet: said on the button, not after a press fails.
                         OutlinedButton(
                           key: const Key('exchange-qr'),
-                          onPressed: idle ? () => payQr(x) : null,
-                          child: const Text('สร้าง QR ให้ลูกค้าสแกน'),
+                          onPressed: idle && !s.storeQrMissing
+                              ? () => payQr(x)
+                              : null,
+                          child: Text(
+                            s.storeQrMissing
+                                ? 'ยังรับโอนไม่ได้ ร้านยังไม่ได้ตั้ง QR'
+                                : 'แสดง QR ร้านให้ลูกค้าโอน',
+                          ),
                         ),
                       ],
                     ] else if (difference < 0) ...[
