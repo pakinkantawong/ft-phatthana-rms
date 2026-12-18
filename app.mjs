@@ -40,8 +40,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.1';
-export const MIN_APP = '2.19.1';
+export const API_VERSION = '2.19.2';
+export const MIN_APP = '2.19.2';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -62,14 +62,19 @@ export const ISSUER = {
   name: 'ห้างหุ้นส่วนจำกัด เอฟ.ที.พัฒนา 2556',
   address: '20/1 ถ.วิชยานนท์ ต.ช้างม่อย อ.เมือง จ.เชียงใหม่ 50300',
   taxId: '0503556006443',
+  phone: '083-152-1326',
+  // An abbreviated tax invoice (มาตรา 86/6) needs the Revenue Department's approval (ภ.พ.06).
+  // Until the shop has it, bills are headed as receipts only; set true once approved.
+  taxInvoice: false,
 };
+export const RECEIPT_TITLE = ISSUER.taxInvoice ? 'ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ' : 'ใบเสร็จรับเงิน';
 // The VAT inside a price that already holds it, at 7%, to the satang: 62000 → 4056.
 // Kept the same as vatOf in app/lib/receipt_tax.dart.
 export const vatOf = satang => Math.round((satang * 7) / 107);
 // The page's look: the app's fonts (the service hands them out; Thai letters in Noto Sans Thai
 // Looped, digits and Latin in Sarabun), a paper slip on a grey table.
 // Nothing is loaded from elsewhere.
-// The customer's copy laid out as a Thai till slip: the issuer with its tax number on top
+// The bill laid out as a Thai till slip, printed on A4 for the customer: the issuer with its tax number on top
 // (มาตรา 105 ทวิ), then the document number and time, a table of goods, the total in figures
 // and how it was paid.
 const RECEIPT_STYLE = `
@@ -107,18 +112,35 @@ td{padding:6px 0 4px;vertical-align:top}
 .pay{border-top:2px solid #111;margin-top:8px;padding-top:8px}
 .note{text-align:center;font-size:14px;color:#333;margin-top:18px}
 .thanks{font-size:16px;color:#111;display:block;margin-bottom:4px}
-@media print{body{background:#fff}}`;
-export function receiptPage(s) {
+.bar{display:flex;gap:10px;justify-content:center;margin-bottom:18px}
+.bar button{font:inherit;font-size:17px;font-weight:600;min-height:52px;padding:0 22px;border-radius:12px;border:2px solid #17324D;background:#fff;color:#17324D;cursor:pointer}
+.bar button#again{background:#17324D;color:#fff}
+@page{size:A4;margin:15mm}
+@media print{body{background:#fff}main{padding:0}.slip{margin:0 auto}.slip::before,.slip::after,.bar{display:none}}`;
+// Opens the print box as soon as the page and its fonts are ready, and closes the page after
+// printing, so staff are back in the app. CSP allows scripts from this site only, so this is a file.
+export const PRINT_SCRIPT = `const go=()=>document.fonts.ready.then(()=>print());
+document.getElementById('again').addEventListener('click',()=>print());
+document.getElementById('close').addEventListener('click',()=>close());
+addEventListener('afterprint',()=>close());
+if(document.readyState==='complete')go();else addEventListener('load',go);
+`;
+// The page to print a bill on (owner, 2026-12-18: the shop prints the bill instead of showing a
+// QR code). Without a bill [missing] says why; that page has no buttons and prints nothing.
+export function receiptPage(s, { missing = 'ไม่มีบิลนี้ในระบบ' } = {}) {
   const page = inner =>
     '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-    `<meta name="robots" content="noindex"><title>ใบเสร็จ F.T. พัฒนา</title><style>${RECEIPT_STYLE}</style></head>` +
-    `<body><main><div class="slip">${inner}</div></main></body></html>`;
+    `<meta name="robots" content="noindex"><title>ใบเสร็จ F.T. พัฒนา</title><style>${RECEIPT_STYLE}</style>` +
+    (s ? '<script src="/print.js" defer></script>' : '') +
+    '</head><body><main>' +
+    (s ? '<div class="bar"><button id="again" type="button">พิมพ์อีกครั้ง</button><button id="close" type="button">ปิดหน้านี้</button></div>' : '') +
+    `<div class="slip">${inner}</div></main></body></html>`;
   const issuer =
     `<div class="c"><div class="legal">${escapeHtml(ISSUER.name)}</div>` +
     `<div class="addr">${ISSUER.address.split(' อ.').map(escapeHtml).join('<br>อ.')}<br>` +
-    `เลขประจำตัวผู้เสียภาษี ${ISSUER.taxId}</div></div>`;
+    `เลขประจำตัวผู้เสียภาษี ${ISSUER.taxId}<br>โทร ${ISSUER.phone}</div></div>`;
   if (!s)
-    return page(`${issuer}<h1>ไม่พบใบเสร็จ</h1><p class="c">ลิงก์นี้ไม่ถูกต้อง หรือไม่มีบิลนี้ในระบบ</p>`);
+    return page(`${issuer}<h1>ไม่พบใบเสร็จ</h1><p class="c">${escapeHtml(missing)}</p>`);
   const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const when = new Date(s.created_at).toLocaleString('th-TH', {
     timeZone: 'Asia/Bangkok',
@@ -157,7 +179,7 @@ export function receiptPage(s) {
   const method = s.method === 'พร้อมเพย์' ? 'โอน QR' : s.method;
   return page(
     issuer +
-      '<h1>ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ</h1>' +
+      `<h1>${RECEIPT_TITLE}</h1>` +
       (cancelled ? '<div class="status"><span class="void">บิลนี้ยกเลิกแล้ว</span></div>' : '') +
       '<div class="facts">' +
       `<span>เลขที่เอกสาร:</span><b>${escapeHtml(s.number)}</b>` +
@@ -206,7 +228,7 @@ const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_image
 const RECEIPT_EXCHANGES = `((s.created_at AT TIME ZONE 'Asia/Bangkok')::date+${EXCHANGE_DAYS})::text AS exchange_until,
  (SELECT json_agg(json_build_object('number','EX-'||lpad(e.number::text,5,'0'),'date',e.completed_at) ORDER BY e.number)
    FROM exchanges e WHERE e.original_sale_id=s.id AND e.status='completed') AS exchanges`;
-const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.total,s.received,s.change,s.status,s.receipt_token,
+const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.total,s.received,s.change,s.status,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
      AND m.reference='FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') ORDER BY m.id LIMIT 1)) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines,
@@ -316,11 +338,18 @@ export async function insertSale(
       throw new ApiError(409, 'เงินรับคงเหลือหรือช่องทางชำระไม่ตรงกับบิล');
   }
   const id = randomUUID();
+  // Bill numbers run without gaps, as a run of receipts or tax invoices must: the next number is
+  // taken under a lock held to the end of the transaction, so a bill that is rolled back (a sale
+  // refused inside SAVEPOINT bill, or any error) gives its number back to the next bill. The
+  // identity sequence is kept just ahead, for rows written without a number.
+  await c.query("SELECT pg_advisory_xact_lock(hashtextextended('sales.number',0))");
+  const number = (await c.query('SELECT coalesce(max(number),0)+1 AS n FROM sales')).rows[0].n;
+  await c.query("SELECT setval(pg_get_serial_sequence('sales','number'),$1)", [number]);
   const saved = (
     await c.query(
-      'INSERT INTO sales(id,actor,location,method,subtotal,total,received,change,actor_name,created_at,payment_record_id,business_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10::timestamptz,now()),$11,coalesce($12::date,' +
+      'INSERT INTO sales(id,actor,location,method,subtotal,total,received,change,actor_name,created_at,payment_record_id,business_date,number) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10::timestamptz,now()),$11,coalesce($12::date,' +
         ROUND_SQL('coalesce($10::timestamptz,now())') +
-        ')) RETURNING number',
+        '),$13) RETURNING number',
       [
         id,
         actor,
@@ -334,6 +363,7 @@ export async function insertSale(
         createdAt,
         paymentId,
         businessDate,
+        number,
       ],
     )
   ).rows[0];
@@ -415,27 +445,6 @@ export function createApp(
     await pool.query('SELECT 1');
     res.json({ status: 'ok', database: 'PostgreSQL', api: API_VERSION, min_app: MIN_APP, schema: SCHEMA });
   });
-  // The customer's copy of a bill (owner, 2026-10-22): the QR code on the bill's screen opens this
-  // on the customer's phone. Anyone with the link sees that one bill, and nothing else of the shop.
-  app.get('/r/:token', async (req, res) => {
-    const token = String(req.params.token);
-    const page = (status, body) =>
-      res
-        .status(status)
-        .set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
-        .type('html')
-        .send(receiptPage(body));
-    if (!/^[0-9a-f]{32}$/.test(token)) return page(404, null);
-    const s = (
-      await pool.query(
-        `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,s.actor_name AS seller,
-          (SELECT json_agg(json_build_object('name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
-          ,${RECEIPT_EXCHANGES} FROM sales s WHERE s.receipt_token=$1`,
-        [token],
-      )
-    ).rows[0];
-    page(s ? 200 : 404, s ?? null);
-  });
   // Before anything else under /api, signing in included.
   app.use('/api', (req, res, next) => {
     const version = req.headers['x-app-version'];
@@ -448,6 +457,33 @@ export function createApp(
     next();
   });
   const {authenticate,originOK,same}=mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets});
+  // A bill to print (owner, 2026-12-18), for signed-in staff only: the receipt button opens it in
+  // a new page, which prints itself. It replaces the customer's QR link /r/, now gone.
+  app.get('/print.js', (req, res) => res.type('js').set('Cache-Control', 'no-cache').send(PRINT_SCRIPT));
+  app.get('/print/:id', async (req, res) => {
+    const page = (status, body, missing) =>
+      res
+        .status(status)
+        .set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
+        .type('html')
+        .send(receiptPage(body, missing ? { missing } : {}));
+    try {
+      await authenticate(req);
+    } catch {
+      return page(401, null, 'กรุณาเข้าสู่ระบบในแอปก่อน แล้วกดพิมพ์ใบเสร็จอีกครั้ง');
+    }
+    const id = String(req.params.id);
+    if (!z.uuid().safeParse(id).success) return page(404, null);
+    const s = (
+      await pool.query(
+        `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,s.actor_name AS seller,
+          (SELECT json_agg(json_build_object('name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
+          ,${RECEIPT_EXCHANGES} FROM sales s WHERE s.id=$1`,
+        [id],
+      )
+    ).rows[0];
+    page(s ? 200 : 404, s ?? null);
+  });
   const manager = (req, res, next) => {
     req.requiresManager = true;
     if (req.user.role !== 'manager') throw new ApiError(403, 'รายการนี้ทำได้เฉพาะผู้จัดการ');

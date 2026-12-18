@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { WebSocket } from 'ws';
-import { createApp, API_VERSION, MIN_APP, OUTDATED, vatOf, ISSUER } from '../app.mjs';
+import { createApp, API_VERSION, MIN_APP, OUTDATED, vatOf, ISSUER, RECEIPT_TITLE, insertSale } from '../app.mjs';
 import { visitorAddress } from '../auth.mjs';
 import { migrate } from '../migrate.mjs';
 import { applyViews } from '../migration-runner.mjs';
@@ -1938,6 +1938,7 @@ test('an app that is too old, or does not say its version, is told to update and
     '2.6.0',
     '2.16.12',
     '2.19.0',
+    '2.19.1',
   ]) {
     const r = await call('/api/state', version);
     assert.equal(r.status, 426, String(version));
@@ -1957,12 +1958,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.19.1', '2.19.2', '3.0.0'])
+  for (const version of [MIN_APP, '2.19.2', '2.19.3', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.19.1');
+  assert.equal(API_VERSION, '2.19.2');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2686,38 +2687,59 @@ test(
   },
 );
 
-test("the customer's copy of a bill opens from its link without signing in, and shows that bill only", async () => {
+test('a bill prints on A4 for signed-in staff only, and the page prints itself', async () => {
   const sold = await request('/api/sales', { body: sale({ WW001: 2 }) });
   assert.equal(sold.status, 201);
-  const token = sold.body.receipt_token;
-  assert.match(token, /^[0-9a-f]{32}$/);
-  const page = await plainFetch(`${base}/r/${token}`);
+  // The customer's QR link is gone (owner, 2026-12-18): the shop prints the bill instead.
+  assert.equal(sold.body.receipt_token, undefined);
+  const printed = (id, token = staff) =>
+    plainFetch(`${base}/print/${id}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+  const page = await printed(sold.body.uuid);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
   assert.equal(page.headers.get('cache-control'), 'no-store');
   const html = await page.text();
   assert.match(html, /ใบเสร็จรับเงิน/);
+  // It prints on its own, on A4, with worded buttons to print again or close.
+  assert.ok(html.includes('<script src="/print.js" defer></script>'));
+  assert.match(html, /@page\{size:A4/);
+  assert.ok(html.includes('>พิมพ์อีกครั้ง</button>') && html.includes('>ปิดหน้านี้</button>'));
+  const script = await plainFetch(`${base}/print.js`);
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type'), /javascript/);
+  assert.match(await script.text(), /print\(\)/);
   assert.match(html, new RegExp(sold.body.id));
   const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   assert.ok(html.includes(`<strong>${money(sold.body.total)}</strong>`));
   assert.doesNotMatch(html, /ยกเลิกแล้ว/);
   // มาตรา 105 ทวิ: who issued it, with its tax number.
   assert.ok(html.includes(ISSUER.name) && html.includes('ต.ช้างม่อย<br>อ.เมือง จ.เชียงใหม่ 50300'));
-  // มาตรา 86/6: an abbreviated tax invoice; the price holds VAT, also shown apart.
-  assert.match(html, /ใบเสร็จรับเงิน\/ใบกำกับภาษีอย่างย่อ/);
+  // Headed as a receipt until the shop has ภ.พ.06 approval for abbreviated tax invoices (มาตรา 86/6);
+  // the price holds VAT, also shown apart.
+  assert.equal(ISSUER.taxInvoice, false);
+  assert.equal(RECEIPT_TITLE, 'ใบเสร็จรับเงิน');
+  assert.ok(html.includes('<h1>ใบเสร็จรับเงิน</h1>'));
+  assert.doesNotMatch(html, /ใบกำกับภาษี/);
   assert.match(html, /VAT included/);
   const vat = vatOf(sold.body.total);
   assert.ok(html.includes(`<span>ภาษีมูลค่าเพิ่ม 7%</span><span>${money(vat)}</span>`));
   assert.ok(html.includes(`<span>รวมมูลค่าสินค้า</span><span>${money(sold.body.total - vat)}</span>`));
-  assert.match(html, /เลขประจำตัวผู้เสียภาษี 0503556006443/);
+  assert.match(html, /เลขประจำตัวผู้เสียภาษี 0503556006443<br>โทร 083-152-1326/);
   // Who sold it, as on a till slip.
-  const seller = (await pool.query('SELECT actor_name FROM sales WHERE receipt_token=$1', [token])).rows[0].actor_name;
+  const seller = (await pool.query('SELECT actor_name FROM sales WHERE id=$1', [sold.body.uuid])).rows[0].actor_name;
   assert.ok(html.includes(`<span>พนักงานขาย:</span><span>${seller}</span>`));
   // The owner asked for no amount in words (2026-12-18).
   assert.doesNotMatch(html, /บาทถ้วน/);
-  // Another token, or a made-up one, shows nothing of the shop.
-  for (const wrong of ['0'.repeat(32), 'not-a-token', `${token}x`]) {
-    const r = await plainFetch(`${base}/r/${wrong}`);
+  // Without signing in, nothing of the bill; the old link /r/ opens nothing either.
+  const outside = await printed(sold.body.uuid, null);
+  assert.equal(outside.status, 401);
+  const text = await outside.text();
+  assert.match(text, /กรุณาเข้าสู่ระบบในแอปก่อน/);
+  assert.ok(!text.includes(sold.body.id) && !text.includes('print.js'));
+  assert.notEqual((await plainFetch(`${base}/r/${'0'.repeat(32)}`)).status, 200);
+  // A bill that is not there, or a made-up id, shows nothing.
+  for (const wrong of [randomUUID(), 'not-a-bill']) {
+    const r = await printed(wrong);
     assert.equal(r.status, 404);
     assert.match(await r.text(), /ไม่พบใบเสร็จ/);
   }
@@ -2730,7 +2752,37 @@ test("the customer's copy of a bill opens from its link without signing in, and 
       refund: null,
     },
   });
-  assert.match(await (await plainFetch(`${base}/r/${token}`)).text(), /ยกเลิกแล้ว/);
+  assert.match(await (await printed(sold.body.uuid)).text(), /ยกเลิกแล้ว/);
+});
+
+test('bill numbers run without gaps: a bill that is rolled back gives its number to the next', async () => {
+  const first = await request('/api/sales', { body: sale() });
+  assert.equal(first.status, 201);
+  const n = Number(first.body.number);
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const actor = (await c.query("SELECT id,name FROM users WHERE username='02'")).rows[0];
+    const p = (await c.query("SELECT * FROM products WHERE id='WW001'")).rows[0];
+    const lost = await insertSale(c, {
+      actor: actor.id,
+      actorName: actor.name,
+      location: 'shelf',
+      method: 'เงินสด',
+      lines: [{ ...p, qty: 1 }],
+      received: p.price,
+    });
+    assert.equal(Number(lost.number), n + 1);
+    await c.query('ROLLBACK');
+  } finally {
+    c.release();
+  }
+  const next = await request('/api/sales', { body: sale() });
+  assert.equal(next.status, 201);
+  assert.equal(Number(next.body.number), n + 1);
+  // Two bills at once still get two numbers in a row.
+  const both = await Promise.all([request('/api/sales', { body: sale() }), request('/api/sales', { body: sale() })]);
+  assert.deepEqual(both.map(r => Number(r.body.number)).sort((a, b) => a - b), [n + 2, n + 3]);
 });
 
 test('the VAT inside a price is 7/107 of it, to the satang', () => {

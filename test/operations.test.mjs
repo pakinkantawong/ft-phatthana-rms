@@ -345,9 +345,9 @@ test('TC-04 exchange: asked with the bill and a clean piece, approved by the man
   const bought = new Date(Date.parse(s.date) + 7 * 3600000).toISOString().slice(0, 10);
   assert.equal(bill.exchange_until, new Date(Date.parse(bought) + 7 * 86400000).toISOString().slice(0, 10));
   assert.deepEqual(bill.exchanges.map(e => e.number), [x.body.document]);
-  const copy = await (await fetch(`${base}/r/${s.receipt_token}`)).text();
+  const copy = await (await fetch(`${base}/print/${s.uuid}`, { headers: { Authorization: `Bearer ${staff}` } })).text();
   assert.match(copy, new RegExp(`เปลี่ยนสินค้า:</span><span>${x.body.document}`));
-  assert.match(copy, /ใบกำกับภาษีอย่างย่อ/);
+  assert.match(copy, /<h1>ใบเสร็จรับเงิน<\/h1>/);
   assert.match(copy, /VAT included/);
   assert.match(copy, /เปลี่ยนไซซ์หรือสีได้ถึงวันที่/);
   // FR-20: together. The old piece is back on the shelf, the new one has left it.
@@ -3804,7 +3804,7 @@ test("a bill line keeps the company of its product; the customer's copy names it
   );
   // Changing the company later does not change the bill.
   await request('/api/models/WW001/update', { token: manager, body: { supplier_id: null } });
-  const html = await (await fetch(`${base}/r/${s.body.receipt_token}`)).text();
+  const html = await (await fetch(`${base}/print/${s.body.uuid}`, { headers: { Authorization: `Bearer ${staff}` } })).text();
   assert.match(html, /ผู้ขายทดสอบ · /);
 });
 
