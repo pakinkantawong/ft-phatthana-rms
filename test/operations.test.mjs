@@ -340,6 +340,16 @@ test('TC-04 exchange: asked with the bill and a clean piece, approved by the man
   );
   assert.equal(done.body.completed_by, 'Second');
   assert.equal((await finish(x.body.id, { difference: 7000, cash: { received: 7000 } })).status, 409);
+  // The bill and the customer's copy say the exchange was made, and the last day for exchanging.
+  const bill = (await request(`/api/sales?q=${s.id}`)).body.rows[0];
+  const bought = new Date(Date.parse(s.date) + 7 * 3600000).toISOString().slice(0, 10);
+  assert.equal(bill.exchange_until, new Date(Date.parse(bought) + 7 * 86400000).toISOString().slice(0, 10));
+  assert.deepEqual(bill.exchanges.map(e => e.number), [x.body.document]);
+  const copy = await (await fetch(`${base}/r/${s.receipt_token}`)).text();
+  assert.match(copy, new RegExp(`เปลี่ยนสินค้า:</span><span>${x.body.document}`));
+  assert.match(copy, /ใบกำกับภาษีอย่างย่อ/);
+  assert.match(copy, /VAT included/);
+  assert.match(copy, /เปลี่ยนไซซ์หรือสีได้ถึงวันที่/);
   // FR-20: together. The old piece is back on the shelf, the new one has left it.
   assert.deepEqual(
     (

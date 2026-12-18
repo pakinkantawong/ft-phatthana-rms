@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { WebSocket } from 'ws';
-import { createApp, API_VERSION, MIN_APP, OUTDATED } from '../app.mjs';
+import { createApp, API_VERSION, MIN_APP, OUTDATED, vatOf, ISSUER } from '../app.mjs';
 import { visitorAddress } from '../auth.mjs';
 import { migrate } from '../migrate.mjs';
 import { applyViews } from '../migration-runner.mjs';
@@ -748,6 +748,10 @@ test('owner password reset script changes one account, revokes its sessions and 
   await assert.rejects(setPassword(pool, body.username, '111111'));
   await assert.rejects(setPassword(pool, body.username, '12345'));
   await assert.rejects(setPassword(pool, '99', '314159'));
+  // A manager's password is longer, here as in the app.
+  await pool.query("UPDATE users SET role='manager' WHERE username='42'");
+  await assert.rejects(setPassword(pool, body.username, '314159'), /8–12/);
+  await pool.query("UPDATE users SET role='staff' WHERE username='42'");
   assert.equal((await request('/api/state', { token })).status, 200);
   // A space typed around the number does not matter.
   const changed = await setPassword(pool, ' 42 ', '314159');
@@ -1933,6 +1937,7 @@ test('an app that is too old, or does not say its version, is told to update and
     '2.5.0',
     '2.6.0',
     '2.16.12',
+    '2.19.0',
   ]) {
     const r = await call('/api/state', version);
     assert.equal(r.status, 426, String(version));
@@ -1952,12 +1957,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.19.0', '2.19.1', '3.0.0'])
+  for (const version of [MIN_APP, '2.19.1', '2.19.2', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.19.0');
+  assert.equal(API_VERSION, '2.19.1');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2693,8 +2698,23 @@ test("the customer's copy of a bill opens from its link without signing in, and 
   const html = await page.text();
   assert.match(html, /ใบเสร็จรับเงิน/);
   assert.match(html, new RegExp(sold.body.id));
-  assert.ok(html.includes(`฿${(sold.body.total / 100).toFixed(2)}`));
-  assert.match(html, /ชำระแล้ว/);
+  const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  assert.ok(html.includes(`<strong>${money(sold.body.total)}</strong>`));
+  assert.doesNotMatch(html, /ยกเลิกแล้ว/);
+  // มาตรา 105 ทวิ: who issued it, with its tax number.
+  assert.ok(html.includes(ISSUER.name) && html.includes('ต.ช้างม่อย<br>อ.เมือง จ.เชียงใหม่ 50300'));
+  // มาตรา 86/6: an abbreviated tax invoice; the price holds VAT, also shown apart.
+  assert.match(html, /ใบเสร็จรับเงิน\/ใบกำกับภาษีอย่างย่อ/);
+  assert.match(html, /VAT included/);
+  const vat = vatOf(sold.body.total);
+  assert.ok(html.includes(`<span>ภาษีมูลค่าเพิ่ม 7%</span><span>${money(vat)}</span>`));
+  assert.ok(html.includes(`<span>รวมมูลค่าสินค้า</span><span>${money(sold.body.total - vat)}</span>`));
+  assert.match(html, /เลขประจำตัวผู้เสียภาษี 0503556006443/);
+  // Who sold it, as on a till slip.
+  const seller = (await pool.query('SELECT actor_name FROM sales WHERE receipt_token=$1', [token])).rows[0].actor_name;
+  assert.ok(html.includes(`<span>พนักงานขาย:</span><span>${seller}</span>`));
+  // The owner asked for no amount in words (2026-12-18).
+  assert.doesNotMatch(html, /บาทถ้วน/);
   // Another token, or a made-up one, shows nothing of the shop.
   for (const wrong of ['0'.repeat(32), 'not-a-token', `${token}x`]) {
     const r = await plainFetch(`${base}/r/${wrong}`);
@@ -2711,6 +2731,11 @@ test("the customer's copy of a bill opens from its link without signing in, and 
     },
   });
   assert.match(await (await plainFetch(`${base}/r/${token}`)).text(), /ยกเลิกแล้ว/);
+});
+
+test('the VAT inside a price is 7/107 of it, to the satang', () => {
+  // The app counts it the same way (app/lib/receipt_tax.dart).
+  assert.deepEqual([vatOf(62000), vatOf(10988900), vatOf(0)], [4056, 718900, 0]);
 });
 
 test('out-of-scope integration endpoints are unavailable', async () => {

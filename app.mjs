@@ -17,7 +17,7 @@ import { mountAuth } from './auth.mjs';
 import { cleanUsername, mountCatalog } from './catalog.mjs';
 import { mountOperations } from './operations.mjs';
 import { mountLabels } from './labels.mjs';
-import { mountExchanges } from './exchanges.mjs';
+import { mountExchanges, EXCHANGE_DAYS } from './exchanges.mjs';
 import { mountPayments } from './payments.mjs';
 import { mountClaims } from './claims.mjs';
 import { mountSuppliers } from './suppliers.mjs';
@@ -40,8 +40,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.0';
-export const MIN_APP = '2.19.0';
+export const API_VERSION = '2.19.1';
+export const MIN_APP = '2.19.1';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -57,89 +57,125 @@ const escapeHtml = v =>
     /[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-// Money as the shop writes it: ฿1,250.00.
-const bahtText = satang =>
-  `฿${(satang / 100).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-// The page's look: the app's colours and font (the service hands both out), a paper bill on a
-// cream table. Nothing is loaded from elsewhere.
+// Who issues the receipts, as the Revenue Code asks of a receipt (มาตรา 105 ทวิ).
+export const ISSUER = {
+  name: 'ห้างหุ้นส่วนจำกัด เอฟ.ที.พัฒนา 2556',
+  address: '20/1 ถ.วิชยานนท์ ต.ช้างม่อย อ.เมือง จ.เชียงใหม่ 50300',
+  taxId: '0503556006443',
+};
+// The VAT inside a price that already holds it, at 7%, to the satang: 62000 → 4056.
+// Kept the same as vatOf in app/lib/receipt_tax.dart.
+export const vatOf = satang => Math.round((satang * 7) / 107);
+// The page's look: the app's fonts (the service hands them out; Thai letters in Noto Sans Thai
+// Looped, digits and Latin in Sarabun), a paper slip on a grey table.
+// Nothing is loaded from elsewhere.
+// The customer's copy laid out as a Thai till slip: the issuer with its tax number on top
+// (มาตรา 105 ทวิ), then the document number and time, a table of goods, the total in figures
+// and how it was paid.
 const RECEIPT_STYLE = `
 @font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-Regular.ttf);font-weight:400}
 @font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-SemiBold.ttf);font-weight:600}
 @font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-Bold.ttf);font-weight:700}
+@font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-Regular.ttf);font-weight:400;unicode-range:U+0E00-0E7F}
+@font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-SemiBold.ttf);font-weight:600;unicode-range:U+0E00-0E7F}
+@font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-Bold.ttf);font-weight:700;unicode-range:U+0E00-0E7F}
 *{box-sizing:border-box}
-body{margin:0;background:#F5F0E6;color:#17222E;font:17px/1.55 Sarabun,system-ui,sans-serif;-webkit-text-size-adjust:100%}
-main{max-width:440px;margin:0 auto;padding:20px 16px 32px}
-.bill{background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 2px 10px rgba(10,41,71,.12)}
-.top{background:#0A2947;color:#F3E4C9;padding:20px 20px 18px;display:flex;align-items:center;gap:14px}
-.top img{width:52px;height:52px;border-radius:12px;background:#0A2947}
-.shop{font-size:22px;font-weight:700;line-height:1.2}
-.town{font-size:14px;opacity:.85}
-.body{padding:18px 20px 6px}
-.head{display:flex;justify-content:space-between;align-items:center;gap:10px}
-h1{font-size:21px;margin:0;font-weight:700}
-.chip{font-size:14px;font-weight:600;padding:3px 12px;border-radius:999px;white-space:nowrap}
-.paid{background:#E3EFE8;color:#21644E}.void{background:#FBE4E4;color:#9B1C1C}
-.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:14px 0 6px;padding:12px 14px;background:#F5F0E6;border-radius:14px}
-.meta div{font-size:13px;color:#525860}.meta b{display:block;font-size:16px;color:#17222E;font-weight:600}
-.items{margin:8px 0 0;padding:0;list-style:none}
-.items li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px dashed #D3D4C0}
-.items li:last-child{border-bottom:0}
-.name{font-weight:600}.sub{font-size:14px;color:#525860}
-.amt{font-weight:600;white-space:nowrap;text-align:right}
-.sum{margin:4px -20px 0;padding:16px 20px;background:#E7E9DA;border-top:2px dashed #8C8E79}
-.row{display:flex;justify-content:space-between;gap:12px;font-size:15px;color:#525860}
-.grand{display:flex;justify-content:space-between;align-items:baseline;margin:2px 0 8px}
-.grand span{font-weight:700;font-size:18px}.grand strong{font-size:30px;font-weight:700;color:#0A2947}
-.note{text-align:center;font-size:14px;color:#525860;padding:16px 20px 20px}
-.thanks{font-size:16px;color:#17222E;font-weight:600;display:block;margin-bottom:2px}
-.lost{padding:28px 20px;text-align:center}
-@media print{body{background:#fff}.bill{box-shadow:none}}`;
+body{margin:0;background:#E9ECEF;color:#111;font:16px/1.5 Looped,Sarabun,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:420px;margin:0 auto;padding:20px 12px 32px}
+.slip{position:relative;background:#fff;padding:26px 20px 22px;margin:14px 0}
+.slip::before,.slip::after{content:"";position:absolute;left:0;right:0;height:14px;background:
+ linear-gradient(45deg,#0000 33.333%,#fff 33.333% 66.667%,#0000 66.667%),
+ linear-gradient(-45deg,#0000 33.333%,#fff 33.333% 66.667%,#0000 66.667%);background-size:14px 28px;background-position:0 -14px}
+.slip::after{bottom:-14px}.slip::before{top:-14px;transform:rotate(180deg)}
+.c{text-align:center}
+.legal{font-weight:700;font-size:17px}
+.addr{font-size:15px;line-height:1.45}
+h1{font-size:19px;font-weight:700;margin:18px 0 12px;text-align:center}
+.status{text-align:center;font-weight:700;font-size:16px;margin:-6px 0 12px}
+.void{color:#B00020;border:2px solid #B00020;border-radius:6px;padding:2px 8px;display:inline-block}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:15px}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
+th{font-weight:600;padding:6px 0;border-top:2px solid #111;border-bottom:2px solid #111}
+td{padding:6px 0 4px;vertical-align:top}
+.n{text-align:right;white-space:nowrap;padding-left:8px}
+.q{display:inline-block;min-width:1.4em}
+.sub{display:block;font-size:14px;color:#444;padding-left:1.4em}
+.count{border-top:2px solid #111;border-bottom:2px solid #111;padding:6px 0;font-size:15px}
+.row{display:flex;justify-content:space-between;gap:12px;font-size:15px}
+.grand{display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;font-weight:700}
+.grand span{font-size:19px}.grand strong{font-size:24px}
+.pay{border-top:2px solid #111;margin-top:8px;padding-top:8px}
+.note{text-align:center;font-size:14px;color:#333;margin-top:18px}
+.thanks{font-size:16px;color:#111;display:block;margin-bottom:4px}
+@media print{body{background:#fff}}`;
 export function receiptPage(s) {
   const page = inner =>
     '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     `<meta name="robots" content="noindex"><title>ใบเสร็จ F.T. พัฒนา</title><style>${RECEIPT_STYLE}</style></head>` +
-    '<body><main><div class="bill"><div class="top"><img src="/logo.svg" alt=""><div><div class="shop">F.T. พัฒนา</div><div class="town">เชียงใหม่</div></div></div>' +
-    `${inner}</div></main></body></html>`;
+    `<body><main><div class="slip">${inner}</div></main></body></html>`;
+  const issuer =
+    `<div class="c"><div class="legal">${escapeHtml(ISSUER.name)}</div>` +
+    `<div class="addr">${ISSUER.address.split(' อ.').map(escapeHtml).join('<br>อ.')}<br>` +
+    `เลขประจำตัวผู้เสียภาษี ${ISSUER.taxId}</div></div>`;
   if (!s)
-    return page(
-      '<div class="lost"><h1>ไม่พบใบเสร็จ</h1><p class="sub">ลิงก์นี้ไม่ถูกต้อง หรือไม่มีบิลนี้ในระบบ</p></div>',
-    );
-  const at = new Date(s.created_at);
-  const part = o => at.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', ...o });
+    return page(`${issuer}<h1>ไม่พบใบเสร็จ</h1><p class="c">ลิงก์นี้ไม่ถูกต้อง หรือไม่มีบิลนี้ในระบบ</p>`);
+  const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const when = new Date(s.created_at).toLocaleString('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
   const lines = s.lines ?? [];
+  const slipDate = d =>
+    new Date(d).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric' });
+  // An exchange made from this bill is one more line of the facts, in the same type.
+  const swaps = (s.exchanges ?? [])
+    .map(e => `<span>เปลี่ยนสินค้า:</span><span>${escapeHtml(e.number)} · ${escapeHtml(slipDate(e.date))}</span>`)
+    .join('');
   const pieces = lines.reduce((a, l) => a + l.qty, 0);
   const items = lines
     .map(l => {
-      const variant = [
+      const sub = [
+        l.supplier,
         l.color && l.color !== '-' && `สี${l.color}`,
         l.size && l.size !== '-' && `ไซซ์ ${l.size}`,
       ]
         .filter(Boolean)
         .join(' · ');
       return (
-        `<li><div><div class="name">${escapeHtml([l.supplier, l.name].filter(Boolean).join(' · '))}</div>` +
-        `<div class="sub">${escapeHtml([variant, `${l.qty} × ${bahtText(l.price)}`].filter(Boolean).join(' · '))}</div></div>` +
-        `<div class="amt">${bahtText(l.net ?? l.price * l.qty)}</div></li>`
+        `<tr><td><span class="q">${l.qty}</span>${escapeHtml(l.name)}` +
+        (sub ? `<span class="sub">${escapeHtml(sub)}</span>` : '') +
+        `</td><td class="n">${money(l.price)}</td><td class="n">${money(l.net ?? l.price * l.qty)}</td></tr>`
       );
     })
     .join('');
   const cancelled = s.status === 'cancelled';
+  const method = s.method === 'พร้อมเพย์' ? 'โอน QR' : s.method;
   return page(
-    '<div class="body"><div class="head"><h1>ใบเสร็จรับเงิน</h1>' +
-      `<span class="chip ${cancelled ? 'void">ยกเลิกแล้ว' : 'paid">ชำระแล้ว'}</span></div>` +
-      '<div class="meta">' +
-      `<div>เลขที่บิล<b>${escapeHtml(s.number)}</b></div>` +
-      `<div>วันที่<b>${escapeHtml(part({ day: 'numeric', month: 'short', year: 'numeric' }))}</b></div>` +
-      `<div>ชำระโดย<b>${escapeHtml(s.method === 'พร้อมเพย์' ? 'โอน QR' : s.method)}</b></div>` +
-      `<div>เวลา<b>${escapeHtml(part({ hour: '2-digit', minute: '2-digit' }))} น.</b></div>` +
-      `</div><ul class="items">${items}</ul>` +
-      '<div class="sum">' +
-      `<div class="row"><span>จำนวน</span><span>${pieces} ชิ้น</span></div>` +
-      `<div class="grand"><span>รวมทั้งสิ้น</span><strong>${bahtText(s.total)}</strong></div>` +
-      `<div class="row"><span>รับเงิน</span><span>${bahtText(s.received)}</span></div>` +
-      (s.change ? `<div class="row"><span>เงินทอน</span><span>${bahtText(s.change)}</span></div>` : '') +
-      '</div></div>' +
-      '<div class="note"><span class="thanks">ขอบคุณที่อุดหนุน</span>ไม่ใช่ใบกำกับภาษี<br>เก็บใบเสร็จนี้ไว้ใช้ตอนขอเปลี่ยนไซซ์หรือสี</div>',
+    issuer +
+      '<h1>ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ</h1>' +
+      (cancelled ? '<div class="status"><span class="void">บิลนี้ยกเลิกแล้ว</span></div>' : '') +
+      '<div class="facts">' +
+      `<span>เลขที่เอกสาร:</span><b>${escapeHtml(s.number)}</b>` +
+      `<span>วันที่ขาย:</span><span>${escapeHtml(when)}</span>` +
+      `<span>พนักงานขาย:</span><span>${escapeHtml(s.seller ?? '')}</span>${swaps}` +
+      '</div>' +
+      '<table><thead><tr><th style="text-align:left">รายการ</th><th class="n">หน่วยละ</th><th class="n">รวมเงิน</th></tr></thead>' +
+      `<tbody>${items}</tbody></table>` +
+      `<div class="count">รายการ: ${lines.length}&nbsp;&nbsp;จำนวนชิ้น: ${pieces}</div>` +
+      `<div class="grand"><span>รวมทั้งสิ้น</span><strong>${money(s.total)}</strong></div>` +
+      `<div class="row pay"><span>รวมมูลค่าสินค้า</span><span>${money(s.total - vatOf(s.total))}</span></div>` +
+      `<div class="row"><span>ภาษีมูลค่าเพิ่ม 7%</span><span>${money(vatOf(s.total))}</span></div>` +
+      `<div class="row pay"><span>${escapeHtml(method)} ${money(s.received)}</span><span>เงินทอน ${money(s.change ?? 0)}</span></div>` +
+      '<div class="note"><span class="thanks">ขอบคุณที่ใช้บริการ</span>ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT included)' +
+      (cancelled || !s.exchange_until
+        ? ''
+        : `<br>เปลี่ยนไซซ์หรือสีได้ถึงวันที่ ${escapeHtml(slipDate(`${s.exchange_until}T12:00:00+07:00`))}<br>นำใบเสร็จนี้มาด้วย`) +
+      '</div>',
   );
 }
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
@@ -165,11 +201,17 @@ const saleSchema = z
   })
   .strict();
 const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
+// What a bill says of exchanges: the last day its goods may be exchanged (FR-15, a week from the
+// purchase) and the exchanges already made from it.
+const RECEIPT_EXCHANGES = `((s.created_at AT TIME ZONE 'Asia/Bangkok')::date+${EXCHANGE_DAYS})::text AS exchange_until,
+ (SELECT json_agg(json_build_object('number','EX-'||lpad(e.number::text,5,'0'),'date',e.completed_at) ORDER BY e.number)
+   FROM exchanges e WHERE e.original_sale_id=s.id AND e.status='completed') AS exchanges`;
 const saleSQL = `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS id,s.id AS uuid,s.number::text AS number,s.created_at AS date,s.recorded_at,s.actor_name AS actor,s.location,s.method,s.subtotal,s.total,s.received,s.change,s.status,s.receipt_token,
  (SELECT json_agg(json_build_object('id',i.product_id,'name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net,'location',i.location,
    'left',(SELECT m.balance FROM movements m WHERE m.product_id=i.product_id AND m.location=i.location AND m.type LIKE 'ขาย%'
      AND m.reference='FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') ORDER BY m.id LIMIT 1)) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines,
- (SELECT json_build_object('reason',x.reason,'date',x.created_at) FROM sale_cancellations x WHERE x.sale_id=s.id) AS cancellation
+ (SELECT json_build_object('reason',x.reason,'date',x.created_at) FROM sale_cancellations x WHERE x.sale_id=s.id) AS cancellation,
+ ${RECEIPT_EXCHANGES}
  FROM sales s JOIN users u ON u.id=s.actor`;
 // ---- The daily round (SE02 v.3 FR-27). The shop is open 10:00-17:00 and the system closes the
 // round of a business day by itself at 17:00, Bangkok time. What is sold or recorded from 17:00
@@ -386,9 +428,9 @@ export function createApp(
     if (!/^[0-9a-f]{32}$/.test(token)) return page(404, null);
     const s = (
       await pool.query(
-        `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,
+        `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,s.actor_name AS seller,
           (SELECT json_agg(json_build_object('name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
-          FROM sales s WHERE s.receipt_token=$1`,
+          ,${RECEIPT_EXCHANGES} FROM sales s WHERE s.receipt_token=$1`,
         [token],
       )
     ).rows[0];

@@ -1,10 +1,11 @@
 import argon2 from 'argon2';
 import { cleanUsername, passwordProblem } from '../catalog.mjs';
 
-// Owner-run reset of one account's 6-digit password. The password is typed at a hidden
+// Owner-run reset of one account's password (6-12 digits, a manager's 8-12). The password is typed at a hidden
 // prompt, never passed as an argument, so it does not reach shell history or logs.
 export async function setPassword(pool, name, password) {
   const username = cleanUsername(name);
+  // The staff rule first; a manager's longer one once the account is read.
   const problem = passwordProblem(password, username);
   if (problem) throw new Error(problem);
   const hash = await argon2.hash(password, { type: argon2.argon2id });
@@ -15,6 +16,8 @@ export async function setPassword(pool, name, password) {
       await c.query('SELECT id,username,name,role,active FROM users WHERE username=$1 FOR UPDATE', [username])
     ).rows[0];
     if (!user) throw new Error(`ไม่พบบัญชี ${username}`);
+    const short = passwordProblem(password, username, user.role);
+    if (short) throw new Error(short);
     await c.query(
       'UPDATE users SET password_hash=$2,version=version+1,failed_logins=0,locked_until=NULL WHERE id=$1',
       [user.id, hash],
@@ -84,7 +87,7 @@ if (process.argv[1]?.endsWith('set-password.mjs')) {
         );
       console.log('ระบุรหัสพนักงานต่อท้ายคำสั่งเพื่อตั้งรหัสผ่านใหม่');
     } else {
-      const first = await askHidden(`รหัสผ่านใหม่ 6 หลักของรหัสพนักงาน ${username} (ไม่แสดงบนจอ): `);
+      const first = await askHidden(`รหัสผ่านใหม่ (ตัวเลข 6–12 หลัก ผู้จัดการ 8–12 หลัก) ของรหัสพนักงาน ${username} (ไม่แสดงบนจอ): `);
       if (first !== (await askHidden('พิมพ์ซ้ำอีกครั้ง: ')))
         throw new Error('รหัสผ่านสองครั้งไม่ตรงกัน ไม่มีการเปลี่ยนแปลง');
       const user = await setPassword(pool, username, first);
