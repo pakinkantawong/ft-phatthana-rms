@@ -1958,12 +1958,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.19.2', '2.19.3', '3.0.0'])
+  for (const version of [MIN_APP, '2.19.3', '2.19.4', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.19.2');
+  assert.equal(API_VERSION, '2.19.3');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2687,7 +2687,7 @@ test(
   },
 );
 
-test('a bill prints on A4 for signed-in staff only, and the page prints itself', async () => {
+test('a bill prints on 80 mm rolls for signed-in staff only, and the page prints itself', async () => {
   const sold = await request('/api/sales', { body: sale({ WW001: 2 }) });
   assert.equal(sold.status, 201);
   // The customer's QR link is gone (owner, 2026-12-18): the shop prints the bill instead.
@@ -2700,14 +2700,20 @@ test('a bill prints on A4 for signed-in staff only, and the page prints itself',
   assert.equal(page.headers.get('cache-control'), 'no-store');
   const html = await page.text();
   assert.match(html, /ใบเสร็จรับเงิน/);
-  // It prints on its own, on A4, with worded buttons to print again or close.
+  // It prints on its own, on 80 mm rolls, with worded buttons to print again or close.
   assert.ok(html.includes('<script src="/print.js" defer></script>'));
-  assert.match(html, /@page\{size:A4/);
+  assert.match(html, /main\{width:80mm/);
+  assert.ok(html.includes('<th>รายการ</th><th>หน่วยละ</th><th>รวมเงิน</th>'));
+  assert.doesNotMatch(html, /size:A4/);
   assert.ok(html.includes('>พิมพ์อีกครั้ง</button>') && html.includes('>ปิดหน้านี้</button>'));
   const script = await plainFetch(`${base}/print.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get('content-type'), /javascript/);
-  assert.match(await script.text(), /print\(\)/);
+  const js = await script.text();
+  assert.match(js, /print\(\)/);
+  assert.doesNotMatch(js, /afterprint/);
+  assert.ok(html.includes('>พิมพ์แบบแบ่งหน้า</button>'));
+  assert.match(js, /@page\{size:80mm /);
   assert.match(html, new RegExp(sold.body.id));
   const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   assert.ok(html.includes(`<strong>${money(sold.body.total)}</strong>`));
@@ -2721,6 +2727,7 @@ test('a bill prints on A4 for signed-in staff only, and the page prints itself',
   assert.ok(html.includes('<h1>ใบเสร็จรับเงิน</h1>'));
   assert.doesNotMatch(html, /ใบกำกับภาษี/);
   assert.match(html, /VAT included/);
+  assert.match(html, /เก็บใบเสร็จเพื่อทำการแลกเปลี่ยนสินค้า/);
   const vat = vatOf(sold.body.total);
   assert.ok(html.includes(`<span>ภาษีมูลค่าเพิ่ม 7%</span><span>${money(vat)}</span>`));
   assert.ok(html.includes(`<span>รวมมูลค่าสินค้า</span><span>${money(sold.body.total - vat)}</span>`));

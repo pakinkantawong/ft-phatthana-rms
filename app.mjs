@@ -40,8 +40,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.2';
-export const MIN_APP = '2.19.2';
+export const API_VERSION = '2.19.3';
+export const MIN_APP = '2.19.3';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -74,7 +74,7 @@ export const vatOf = satang => Math.round((satang * 7) / 107);
 // The page's look: the app's fonts (the service hands them out; Thai letters in Noto Sans Thai
 // Looped, digits and Latin in Sarabun), a paper slip on a grey table.
 // Nothing is loaded from elsewhere.
-// The bill laid out as a Thai till slip, printed on A4 for the customer: the issuer with its tax number on top
+// The bill laid out as a Thai till slip, printed on 80 mm rolls for the customer: the issuer with its tax number on top
 // (มาตรา 105 ทวิ), then the document number and time, a table of goods, the total in figures
 // and how it was paid.
 const RECEIPT_STYLE = `
@@ -86,44 +86,57 @@ const RECEIPT_STYLE = `
 @font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-Bold.ttf);font-weight:700;unicode-range:U+0E00-0E7F}
 *{box-sizing:border-box}
 body{margin:0;background:#E9ECEF;color:#111;font:16px/1.5 Looped,Sarabun,system-ui,sans-serif;-webkit-text-size-adjust:100%}
-main{max-width:420px;margin:0 auto;padding:20px 12px 32px}
-.slip{position:relative;background:#fff;padding:26px 20px 22px;margin:14px 0}
-.slip::before,.slip::after{content:"";position:absolute;left:0;right:0;height:14px;background:
- linear-gradient(45deg,#0000 33.333%,#fff 33.333% 66.667%,#0000 66.667%),
- linear-gradient(-45deg,#0000 33.333%,#fff 33.333% 66.667%,#0000 66.667%);background-size:14px 28px;background-position:0 -14px}
-.slip::after{bottom:-14px}.slip::before{top:-14px;transform:rotate(180deg)}
+main{width:80mm;max-width:100%;margin:0 auto}
+.slip{background:#fff;padding:5mm 4mm;overflow-wrap:anywhere;font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums}
 .c{text-align:center}
-.legal{font-weight:700;font-size:17px}
-.addr{font-size:15px;line-height:1.45}
-h1{font-size:19px;font-weight:700;margin:18px 0 12px;text-align:center}
-.status{text-align:center;font-weight:700;font-size:16px;margin:-6px 0 12px}
-.void{color:#B00020;border:2px solid #B00020;border-radius:6px;padding:2px 8px;display:inline-block}
-.facts{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:15px}
-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
-th{font-weight:600;padding:6px 0;border-top:2px solid #111;border-bottom:2px solid #111}
-td{padding:6px 0 4px;vertical-align:top}
-.n{text-align:right;white-space:nowrap;padding-left:8px}
-.q{display:inline-block;min-width:1.4em}
-.sub{display:block;font-size:14px;color:#444;padding-left:1.4em}
-.count{border-top:2px solid #111;border-bottom:2px solid #111;padding:6px 0;font-size:15px}
-.row{display:flex;justify-content:space-between;gap:12px;font-size:15px}
-.grand{display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;font-weight:700}
-.grand span{font-size:19px}.grand strong{font-size:24px}
-.pay{border-top:2px solid #111;margin-top:8px;padding-top:8px}
-.note{text-align:center;font-size:14px;color:#333;margin-top:18px}
-.thanks{font-size:16px;color:#111;display:block;margin-bottom:4px}
-.bar{display:flex;gap:10px;justify-content:center;margin-bottom:18px}
-.bar button{font:inherit;font-size:17px;font-weight:600;min-height:52px;padding:0 22px;border-radius:12px;border:2px solid #17324D;background:#fff;color:#17324D;cursor:pointer}
+.legal{font-weight:700;font-size:15px;margin-bottom:3px}
+.addr{line-height:1.5}
+h1{font-size:17px;font-weight:700;margin:14px 0 10px;text-align:center}
+.status{text-align:center;font-weight:700;margin:0 0 10px}
+.void{border:2px solid;padding:2px 8px;display:inline-block}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 7px}
+.items{width:100%;border-collapse:collapse;margin-top:12px}
+.items thead{border-block:1px solid}
+.items th,.items td{padding:4px 0;vertical-align:top}
+.items th{font-weight:600}
+.items tr{break-inside:avoid}
+.items :is(th,td):not(:first-child){width:22%;padding-left:6px;text-align:right;white-space:nowrap}
+.product{display:flex;gap:4px}
+.sub{display:block;font-size:12px}
+.count{border-block:1px solid;padding:4px 0}
+.row,.grand{display:flex;justify-content:space-between;align-items:baseline;gap:2px 6px;flex-wrap:wrap}
+.grand{margin:7px 0;font-weight:700;font-size:17px}
+.grand strong{font-size:18px}
+.pay{border-top:1px solid;margin-top:7px;padding-top:7px}
+.note{text-align:center;font-size:12px;margin-top:20px}
+.thanks{font-size:14px;font-weight:600;display:block;margin-bottom:5px}
+.bar{display:grid;gap:8px;padding:12px 6px;font-size:17px;line-height:1.5}
+.bar p{margin:0 0 4px}
+.bar button{overflow-wrap:anywhere}
+.bar button{font:inherit;font-size:17px;font-weight:600;min-height:52px;padding:0 12px;border-radius:12px;border:2px solid #17324D;background:#fff;color:#17324D;cursor:pointer}
 .bar button#again{background:#17324D;color:#fff}
-@page{size:A4;margin:15mm}
-@media print{body{background:#fff}main{padding:0}.slip{margin:0 auto}.slip::before,.slip::after,.bar{display:none}}`;
+@page{margin:0}
+@media print{body{background:#fff}.bar{display:none}.row,.grand,.note,.facts{break-inside:avoid}.items thead{display:table-header-group}.count,.grand{break-after:avoid}}`;
 // Opens the print box as soon as the page and its fonts are ready, and closes the page after
 // printing, so staff are back in the app. CSP allows scripts from this site only, so this is a file.
-export const PRINT_SCRIPT = `const go=()=>document.fonts.ready.then(()=>print());
-document.getElementById('again').addEventListener('click',()=>print());
+export const PRINT_SCRIPT = `let rule;
+const go=async(split=false)=>{
+  await document.fonts.ready;
+  const sheet=document.styleSheets[0];
+  // Measure at roll width even on a narrow phone. Leave room for printer rounding.
+  const main=document.querySelector('main');
+  main.style.maxWidth='none';
+  const height=Math.ceil(main.querySelector('.slip').getBoundingClientRect().height*25.4/96)+2;
+  if(rule!==undefined)sheet.deleteRule(rule);
+  // For drivers with a length limit, let the selected roll form paginate the bill.
+  rule=split ? undefined : sheet.insertRule('@page{size:80mm '+height+'mm;margin:0}',sheet.cssRules.length);
+  main.style.maxWidth='';
+  print();
+};
+document.getElementById('again').addEventListener('click',()=>go());
+document.getElementById('split').addEventListener('click',()=>go(true));
 document.getElementById('close').addEventListener('click',()=>close());
-addEventListener('afterprint',()=>close());
-if(document.readyState==='complete')go();else addEventListener('load',go);
+if(document.readyState==='complete')go();else addEventListener('load',()=>go());
 `;
 // The page to print a bill on (owner, 2026-12-18: the shop prints the bill instead of showing a
 // QR code). Without a bill [missing] says why; that page has no buttons and prints nothing.
@@ -133,7 +146,7 @@ export function receiptPage(s, { missing = 'ไม่มีบิลนี้ใ
     `<meta name="robots" content="noindex"><title>ใบเสร็จ F.T. พัฒนา</title><style>${RECEIPT_STYLE}</style>` +
     (s ? '<script src="/print.js" defer></script>' : '') +
     '</head><body><main>' +
-    (s ? '<div class="bar"><button id="again" type="button">พิมพ์อีกครั้ง</button><button id="close" type="button">ปิดหน้านี้</button></div>' : '') +
+    (s ? '<div class="bar"><p>เลือกกระดาษม้วน 80 มม. หากท้ายบิลขาด ให้เลือกพิมพ์แบบแบ่งหน้า</p><button id="again" type="button">พิมพ์อีกครั้ง</button><button id="split" type="button">พิมพ์แบบแบ่งหน้า</button><button id="close" type="button">ปิดหน้านี้</button></div>' : '') +
     `<div class="slip">${inner}</div></main></body></html>`;
   const issuer =
     `<div class="c"><div class="legal">${escapeHtml(ISSUER.name)}</div>` +
@@ -169,9 +182,9 @@ export function receiptPage(s, { missing = 'ไม่มีบิลนี้ใ
         .filter(Boolean)
         .join(' · ');
       return (
-        `<tr><td><span class="q">${l.qty}</span>${escapeHtml(l.name)}` +
+        `<tr><td><div class="product"><span>${l.qty}</span><div>${escapeHtml(l.name)}` +
         (sub ? `<span class="sub">${escapeHtml(sub)}</span>` : '') +
-        `</td><td class="n">${money(l.price)}</td><td class="n">${money(l.net ?? l.price * l.qty)}</td></tr>`
+        `</div></div></td><td>${money(l.price)}</td><td>${money(l.net ?? l.price * l.qty)}</td></tr>`
       );
     })
     .join('');
@@ -186,8 +199,7 @@ export function receiptPage(s, { missing = 'ไม่มีบิลนี้ใ
       `<span>วันที่ขาย:</span><span>${escapeHtml(when)}</span>` +
       `<span>พนักงานขาย:</span><span>${escapeHtml(s.seller ?? '')}</span>${swaps}` +
       '</div>' +
-      '<table><thead><tr><th style="text-align:left">รายการ</th><th class="n">หน่วยละ</th><th class="n">รวมเงิน</th></tr></thead>' +
-      `<tbody>${items}</tbody></table>` +
+      `<table class="items"><thead><tr><th>รายการ</th><th>หน่วยละ</th><th>รวมเงิน</th></tr></thead><tbody>${items}</tbody></table>` +
       `<div class="count">รายการ: ${lines.length}&nbsp;&nbsp;จำนวนชิ้น: ${pieces}</div>` +
       `<div class="grand"><span>รวมทั้งสิ้น</span><strong>${money(s.total)}</strong></div>` +
       `<div class="row pay"><span>รวมมูลค่าสินค้า</span><span>${money(s.total - vatOf(s.total))}</span></div>` +
@@ -196,7 +208,8 @@ export function receiptPage(s, { missing = 'ไม่มีบิลนี้ใ
       '<div class="note"><span class="thanks">ขอบคุณที่ใช้บริการ</span>ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT included)' +
       (cancelled || !s.exchange_until
         ? ''
-        : `<br>เปลี่ยนไซซ์หรือสีได้ถึงวันที่ ${escapeHtml(slipDate(`${s.exchange_until}T12:00:00+07:00`))}<br>นำใบเสร็จนี้มาด้วย`) +
+        : `<br>เปลี่ยนไซซ์หรือสีได้ถึงวันที่ ${escapeHtml(slipDate(`${s.exchange_until}T12:00:00+07:00`))}`) +
+      (cancelled ? '' : '<br>เก็บใบเสร็จเพื่อทำการแลกเปลี่ยนสินค้า') +
       '</div>',
   );
 }
