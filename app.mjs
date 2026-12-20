@@ -1,4 +1,4 @@
-import { ISSUER, RECEIPT_TITLE, PRINT_SCRIPT, receiptBuyer, receiptCustomerForm, receiptPage } from './receipt-view.mjs';
+import { ISSUER, RECEIPT_TITLE, PRINT_SCRIPT, receiptPage } from './receipt-view.mjs';
 export { ISSUER, RECEIPT_TITLE, PRINT_SCRIPT, receiptPage, vatOf } from './receipt-view.mjs';
 import { receiptPdf } from './receipt-pdf.mjs';
 import { mountAuth } from './auth.mjs';
@@ -43,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.5';
-export const MIN_APP = '2.19.5';
+export const API_VERSION = '2.19.6';
+export const MIN_APP = '2.19.6';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -310,8 +310,7 @@ export function createApp(
     next();
   });
   const {authenticate,originOK,same}=mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets});
-  // A bill to print (owner, 2026-12-18), for signed-in staff only: the receipt button opens it in
-  // a new page, which prints itself. It replaces the customer's QR link /r/, now gone.
+  // Only signed-in staff can open a receipt or download its PDF.
   app.get('/print.js', (req, res) => res.type('js').set('Cache-Control', 'no-cache').send(PRINT_SCRIPT));
   const renderBill = async (req, res) => {
     const page = (status, body, missing) =>
@@ -320,23 +319,14 @@ export function createApp(
         .set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
         .type('html')
         .send(receiptPage(body, missing ? { missing } : {}));
-    let user;
     res.set('Referrer-Policy', 'same-origin');
     try {
-      user = await authenticate(req);
+      await authenticate(req);
     } catch {
       return page(401, null, 'กรุณาเข้าสู่ระบบในแอปก่อน แล้วกดพิมพ์ใบเสร็จอีกครั้ง');
     }
     const id = String(req.params.id);
     if (!z.uuid().safeParse(id).success) return page(404, null);
-    let buyer;
-    if (req.method === 'POST') {
-      if (!originOK(req) || !same(req.body?.csrf, user.csrf_token))
-        return page(403, null, 'กรุณาเปิดหน้าข้อมูลลูกค้าใหม่');
-      const details = receiptBuyer.safeParse(req.body);
-      if (!details.success) return page(400, null, 'ตรวจสอบชื่อ รหัสสาขา 5 หลัก และเลขผู้เสียภาษี 13 หลัก');
-      buyer = details.data;
-    }
     const s = (
       await pool.query(
         `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,s.actor_name AS seller,
@@ -346,11 +336,6 @@ export function createApp(
       )
     ).rows[0];
     if (!s) return page(404, null);
-    if (req.path.replace(/\/$/, '').endsWith('/customer')) {
-      return res.set({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' })
-        .type('html').send(receiptCustomerForm(s.number, id, user.csrf_token));
-    }
-    if (buyer) s.buyer = buyer;
     if (req.path.replace(/\/$/, '').endsWith('/pdf')) {
       const file = await receiptPdf(s, ISSUER, RECEIPT_TITLE);
       return res.set({
@@ -361,9 +346,7 @@ export function createApp(
     }
     page(200, s);
   };
-  const printPaths = ['/print/:id', '/print/:id/pdf'];
-  app.get([...printPaths, '/print/:id/customer'], renderBill);
-  app.post(printPaths, express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 6 }), renderBill);
+  app.get(['/print/:id', '/print/:id/pdf'], renderBill);
   const manager = (req, res, next) => {
     req.requiresManager = true;
     if (req.user.role !== 'manager') throw new ApiError(403, 'รายการนี้ทำได้เฉพาะผู้จัดการ');

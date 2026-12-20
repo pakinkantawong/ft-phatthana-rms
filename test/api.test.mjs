@@ -1958,12 +1958,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.19.5', '2.19.6', '3.0.0'])
+  for (const version of [MIN_APP, '2.19.6', '2.19.7', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.19.5');
+  assert.equal(API_VERSION, '2.19.6');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2717,24 +2717,19 @@ test('a bill prints on A4 for signed-in staff only, and the page prints itself',
   assert.match(html, /<th>ลำดับ.*<th>รายละเอียดสินค้า.*<th>ไซซ์.*<th>จำนวน.*<th>ราคา<br>ต่อหน่วย.*<th>รวมเป็นเงิน/);
   assert.doesNotMatch(html, /<img|<svg|logo|class="mark"/i);
   assert.ok(html.indexOf(ISSUER.name) < html.indexOf('<table'));
-  assert.match(html, /<b>ลูกค้า<\/b><div>ลูกค้าทั่วไป/);
-  const form = await printed(sold.body.uuid + '/customer');
-  assert.equal(form.status, 200);
-  assert.match(await form.text(), /name="branch"/);
-  const render = (path, fields) => plainFetch(`${base}/print/${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${staff}` },
-    body: new URLSearchParams({ name: 'บริษัท <ทดสอบ>', branch: '00000', address: 'เชียงใหม่', taxId: '0000000000000', csrf: staff, ...fields }),
-  });
-  const personalized = await render(sold.body.uuid);
-  assert.equal(personalized.status, 200);
-  assert.match(await personalized.text(), /บริษัท &lt;ทดสอบ&gt; \(สำนักงานใหญ่ 00000\).*เชียงใหม่.*เลขประจำตัวผู้เสียภาษี 0000000000000/);
-  assert.match((await render(pdfPath)).headers.get('content-type'), /application\/pdf/);
-  assert.equal((await render(pdfPath, { csrf: 'invalid' })).status, 403);
-  assert.equal((await render(pdfPath, { taxId: '12' })).status, 400);
-  assert.doesNotMatch(await (await printed(sold.body.uuid)).text(), /0000000000000/);
+  assert.doesNotMatch(html, /ลูกค้า|ผู้จ่ายเงิน|class="buyer"/);
+  assert.match(html, /ชำระโดย:.*เงินสด/);
+  assert.equal((await printed(sold.body.uuid + '/customer')).status, 404);
+  for (const path of [sold.body.uuid, pdfPath]) {
+    const result = await plainFetch(`${base}/print/${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${staff}` },
+      body: new URLSearchParams({ name: 'ทดสอบ', csrf: staff }),
+    });
+    assert.equal(result.status, 404);
+  }
   assert.match(html, /THSarabunNew-Regular\.ttf/);
-  assert.match(html, /ข้อมูลการชำระเงิน.*box checked.*ผู้จ่ายเงิน/);
+  assert.match(html, /ข้อมูลการชำระเงิน.*box checked.*ผู้รับเงิน/);
   assert.ok(html.includes('<div class="signature">ผู้รับเงิน</div>'));
   assert.doesNotMatch(html, /\b80mm|พิมพ์แบบแบ่งหน้า/);
   assert.ok(html.includes('>พิมพ์อีกครั้ง</button>') && html.includes('>ปิดหน้านี้</button>'));

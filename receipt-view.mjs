@@ -1,6 +1,3 @@
-import { z } from 'zod';
-
-// Data inserted into HTML, including customer-supplied text, must be escaped.
 const escapeHtml = v =>
   String(v ?? '').replace(
     /[&<>"']/g,
@@ -31,16 +28,12 @@ main{max-width:210mm;margin:auto}
 .slip{width:180mm;margin:0 auto 16px;background:white;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .c{text-align:center}
 h1{font-size:24pt;line-height:1.3;margin:0 0 8px;text-align:center;border-bottom:1px solid #999}
-h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note b{font-weight:700}
+h1,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note b{font-weight:700}
 .status{text-align:center;font-weight:700;font-size:19pt}
-.details,.seller{display:grid;grid-template-columns:55% 41%;justify-content:space-between;gap:10px}
+.details{display:grid;grid-template-columns:55% 41%;justify-content:space-between;gap:10px}
 .details{margin-bottom:15px}
-.seller{margin-bottom:22px}
-.seller .facts{border-top:1px solid #999;padding-top:8px}
 .facts{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;gap:5px 13px}
 .legal{font-weight:bold;font-size:20pt;margin-bottom:6px}
-.buyer b{display:block;font-size:17pt}
-.buyer div:first-of-type{font-weight:bold}
 .items{width:100%;border-collapse:collapse;table-layout:fixed;font-size:15pt}
 .items tr{break-inside:avoid}
 .items :is(th,td){padding:7px 5px;text-align:center}
@@ -62,7 +55,7 @@ h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note
 .payment{grid-column:1/3;display:flex;flex-wrap:wrap;gap:8px 20px;line-height:1.3;border-block:1px solid #999;padding:10px 0}
 .box{display:inline-block;vertical-align:middle;width:15px;height:15px;border:1.5px solid;margin-right:8px;position:relative}
 .checked:after{content:"";position:absolute;left:4px;bottom:2px;width:5px;height:12px;border:solid;border-width:0 3px 3px 0;transform:rotate(40deg)}
-.sign>div:not(.payment){display:grid;grid-template-columns:60% 33%;justify-content:space-between;margin-top:62px}
+.sign>div:not(.payment){grid-column:2;display:grid;grid-template-columns:60% 33%;justify-content:space-between;margin-top:62px}
 .signature,.date{text-align:center;border-top:1px solid #999;padding-top:5px}
 @media screen{main{overflow:auto}.bar{position:sticky;left:0}.slip{box-sizing:content-box;padding:15mm}}
 .bar{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:16px;font-size:17px}
@@ -76,9 +69,8 @@ h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note
  .bar button{flex:1;padding:0 5px;min-height:48px}
  .slip{width:auto;padding:16px;line-height:1.2}
  h1{font-size:22pt;margin-bottom:12px}
- .details,.seller,.balance,.sign{display:flex;flex-direction:column;gap:14px}
+ .details,.balance,.sign{display:flex;flex-direction:column;gap:14px}
  .details .facts{order:-1}
- .seller{margin:12px 0}
  .items,.items tbody,.items tr{display:block;width:100%}
  .items thead{display:none}
  .items tbody tr{display:grid;grid-template-columns:auto 1fr 1fr;gap:4px 8px;padding:10px 0;border-bottom:1px solid #bbb}
@@ -110,42 +102,6 @@ document.getElementById('again').addEventListener('click',go);
 document.getElementById('close').addEventListener('click',()=>close());
 if(document.readyState==='complete')go();else addEventListener('load',go);
 `;
-// Optional details for a single rendering. Never attach buyer data to the sale or URL.
-export const receiptBuyer = z.object({
-  name: z.string().trim().min(1).max(120).regex(/^[^\p{Cc}\p{Bidi_Control}]+$/u),
-  branch: z.string().trim().regex(/^(?:[0-9]{5})?$/).default(''),
-  address: z.string().trim().max(240).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\p{Bidi_Control}]*$/u).default(''),
-  taxId: z.string().trim().regex(/^(?:[0-9]{13})?$/).default(''),
-}).transform(({ name, branch, address, taxId }) => ({
-  name: name.replace(/\s+/g, ' ') + (branch === '00000' ? ' (สำนักงานใหญ่ 00000)' : branch ? ' (สาขา ' + branch + ')' : ''),
-  address: address.replace(/\s+/g, ' '),
-  tax: taxId ? 'เลขประจำตัวผู้เสียภาษี ' + taxId : '',
-}));
-
-export function receiptCustomerForm(number, id, csrf) {
-  return `<!doctype html><html lang="th"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ข้อมูลลูกค้า ${escapeHtml(number)}</title>
-<style>
-*{box-sizing:border-box}body{background:#f0f4f8;color:#17222e;font:17px/1.5 system-ui,sans-serif;margin:0}
-form{background:white;max-width:540px;padding:22px 18px;margin:auto}
-h1{font-size:23px;margin:0}p{color:#45586a;margin:8px 0;font-size:16px}
-label{display:block;font-weight:600;margin-top:16px}
-input,textarea,button{display:block;font:inherit;font-weight:400;border:1px solid #65788d;border-radius:10px;width:100%;padding:11px;margin-top:5px}
-button{background:#11569a;color:white;font-weight:600;cursor:pointer;margin-top:16px}
-button+button{color:#11569a;background:white;margin-top:10px}
-</style></head><body><form method="post" action="/print/${id}/pdf" target="_blank" rel="noopener" autocomplete="off">
-<h1>ข้อมูลลูกค้า · ${escapeHtml(number)}</h1>
-<p>ข้อมูลนี้ใช้เฉพาะการพิมพ์หรือสร้าง PDF ครั้งนี้ ระบบจะไม่บันทึกไว้ในบิล</p>
-<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
-<label>ชื่อลูกค้าหรือบริษัท<input name="name" maxlength="120" required></label>
-<label>รหัสสาขา (ถ้ามี)<input name="branch" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" title="กรอกรหัสสาขา 5 หลัก" placeholder="สำนักงานใหญ่ กรอก 00000"></label>
-<label>ที่อยู่ (ถ้ามี)<textarea name="address" rows="3" maxlength="240"></textarea></label>
-<label>เลขประจำตัวผู้เสียภาษี (ถ้ามี)<input name="taxId" inputmode="numeric" pattern="[0-9]{13}" maxlength="13" title="กรอกตัวเลข 13 หลัก" placeholder="ตัวเลข 13 หลัก"></label>
-<button type="submit">สร้าง PDF</button><button type="submit" formaction="/print/${id}">พิมพ์ใบเสร็จ</button>
-</form></body></html>`;
-}
-
 // The page to print a bill on (owner, 2026-12-18: the shop prints the bill instead of showing a
 // QR code). Without a bill [missing] says why; that page has no buttons and prints nothing.
 export function receiptPage(s, { missing = 'ไม่มีบิลนี้ในระบบ' } = {}) {
@@ -196,23 +152,17 @@ export function receiptPage(s, { missing = 'ไม่มีบิลนี้ใ
     })
     .join('');
   const cancelled = s.status === 'cancelled';
-  const buyer = s.buyer
-    ? '<div class="buyer"><b>ลูกค้า</b>' +
-      [s.buyer.name, s.buyer.address, s.buyer.tax].filter(Boolean).map(line => `<div>${escapeHtml(line)}</div>`).join('') +
-      '</div>'
-    : '<div class="buyer"><b>ลูกค้า</b><div>ลูกค้าทั่วไป</div></div>';
   const paymentBox = (method, label) =>
     `<div><span class="box${s.method === method ? ' checked' : ''}"></span>${label}` +
     (s.method === method ? ` &nbsp; ${money(s.received)} บาท` : '') + '</div>';
-  const signature = role => `<div><div class="signature">${role}</div><div class="date">วันที่</div></div>`;
   return page(
     `<div class="details">${issuer}<div><h1>${RECEIPT_TITLE}</h1><div class="facts">` +
       `<span>เลขที่ใบเสร็จ:</span><b>${escapeHtml(s.number)}</b>` +
       `<span>วันที่ขาย:</span><span>${escapeHtml(when)}</span>` +
-      `<span>พนักงานขาย:</span><span>${escapeHtml(s.seller ?? '')}</span>${swaps}</div></div></div>` +
+      `<span>พนักงานขาย:</span><span>${escapeHtml(s.seller ?? '')}</span>${swaps}` +
+      `<span>ชำระโดย:</span><span>${escapeHtml(s.method === 'พร้อมเพย์' ? 'เงินโอน / QR' : s.method)}</span>` +
+      '<span>หน่วยเงิน:</span><span>บาท</span></div></div></div>' +
       (cancelled ? '<div class="status"><span class="void">บิลนี้ยกเลิกแล้ว</span></div>' : '') +
-      `<div class="seller">${buyer}<div class="facts"><span>ชำระโดย:</span><span>${escapeHtml(s.method === 'พร้อมเพย์' ? 'เงินโอน / QR' : s.method)}</span>` +
-      '<span>หน่วยเงิน:</span><span>บาท</span></div></div>' +
       '<div class="lines"><table class="items"><thead><tr><th>ลำดับ</th><th>รายละเอียดสินค้า</th>' +
       '<th>ไซซ์</th><th>จำนวน</th><th>ราคา<br>ต่อหน่วย</th>' +
       `<th>รวมเป็นเงิน</th></tr></thead><tbody>${items}` +
@@ -230,7 +180,7 @@ export function receiptPage(s, { missing = 'ไม่มีบิลนี้ใ
         '<div class="sign"><div class="payment"><b>ข้อมูลการชำระเงิน</b>' +
         paymentBox('เงินสด', 'เงินสด') + paymentBox('พร้อมเพย์', 'เงินโอน / QR') +
         `<div>เงินทอน ${money(s.change ?? 0)} บาท</div>ขอบคุณที่ใช้บริการ</div>` +
-        signature('ผู้จ่ายเงิน') + signature('ผู้รับเงิน') + '</div>') +
+        '<div><div class="signature">ผู้รับเงิน</div><div class="date">วันที่</div></div></div>') +
       '</div>',
   );
 }

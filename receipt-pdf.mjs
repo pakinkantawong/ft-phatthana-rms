@@ -43,21 +43,11 @@ export async function receiptPdf(sale, issuer, title) {
       text(issuer.address, left, doc.y + 3, 275, false, 15);
       text('เลขประจำตัวผู้เสียภาษี ' + issuer.taxId, left, doc.y, 285, false, 15);
       text('โทร ' + issuer.phone, left, doc.y, 280, false, 15);
-      y = Math.max(doc.y, fact('ผู้ขาย', sale.seller ?? '-', 115)) + 12;
-      rule(340, y, right);
-      text('ลูกค้า', left, y + 3, 275, true, 17);
-      const buyer = sale.buyer;
-      if (buyer) {
-        for (const value of [buyer.name, buyer.address, buyer.tax]) {
-          if (value) text(value, left, doc.y, 280, value === buyer.name, 15);
-        }
-      } else {
-        text('ลูกค้าทั่วไป', left, doc.y, 280, false, 15);
-      }
-      const customerEnd = doc.y;
-      fact('ชำระโดย', sale.method === 'พร้อมเพย์' ? 'เงินโอน / QR' : sale.method, y + 8);
-      fact('หน่วยเงิน', 'บาท', y + 29);
-      y = Math.max(customerEnd, doc.y) + 14;
+      const issuerEnd = doc.y;
+      const sellerEnd = fact('ผู้ขาย', sale.seller ?? '-', 115);
+      const methodEnd = fact('ชำระโดย', sale.method === 'พร้อมเพย์' ? 'เงินโอน / QR' : sale.method, sellerEnd + 1);
+      const factsEnd = fact('หน่วยเงิน', 'บาท', methodEnd + 1);
+      y = Math.max(issuerEnd, factsEnd) + 14;
     } else {
       y = 130;
     }
@@ -130,11 +120,9 @@ export async function receiptPdf(sale, issuer, title) {
     text('เงินทอน  ' + baht(sale.change ?? 0) + ' บาท', 245, y + 32, 175, false, 15);
     text('ขอบคุณที่ใช้บริการ', 415, y + 32, 138, false, 15, 'right');
     rule(left, y + 56, right);
-    for (const [x, role] of [[left, 'ผู้จ่ายเงิน'], [337, 'ผู้รับเงิน']]) {
-      for (const [offset, w, caption] of [[0, 127, role], [142, 74, 'วันที่']]) {
-        rule(x + offset, y + 104, x + offset + w);
-        text(caption, x + offset, y + 107, w, false, 14, 'center');
-      }
+    for (const [x, w, caption] of [[337, 127, 'ผู้รับเงิน'], [479, 74, 'วันที่']]) {
+      rule(x, y + 104, x + w);
+      text(caption, x, y + 107, w, false, 14, 'center');
     }
   };
   for (const swap of sale.exchanges ?? []) {
