@@ -1958,12 +1958,12 @@ test('an app that is too old, or does not say its version, is told to update and
   assert.equal(sold.status, 426);
   assert.equal((await pool.query('SELECT count(*)::int n FROM sales')).rows[0].n, before);
   // The current pages and later ones are served; the comparison is by number, not by text.
-  for (const version of [MIN_APP, '2.19.3', '2.19.4', '3.0.0'])
+  for (const version of [MIN_APP, '2.19.4', '2.19.5', '3.0.0'])
     assert.equal((await call('/api/state', version)).status, 200, version);
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.19.3');
+  assert.equal(API_VERSION, '2.19.4');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
@@ -2687,24 +2687,56 @@ test(
   },
 );
 
-test('a bill prints on 80 mm rolls for signed-in staff only, and the page prints itself', async () => {
+test('a bill prints on A4 for signed-in staff only, and the page prints itself', async () => {
   const sold = await request('/api/sales', { body: sale({ WW001: 2 }) });
   assert.equal(sold.status, 201);
   // The customer's QR link is gone (owner, 2026-12-18): the shop prints the bill instead.
   assert.equal(sold.body.receipt_token, undefined);
   const printed = (id, token = staff) =>
     plainFetch(`${base}/print/${id}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+  const pdfPath = sold.body.uuid + '/pdf';
+  const pdf = await printed(pdfPath);
+  assert.equal(pdf.status, 200);
+  assert.match(pdf.headers.get('content-type'), /^application\/pdf/);
+  assert.equal(pdf.headers.get('content-disposition'), `inline; filename="${sold.body.id}.pdf"`);
+  assert.match(pdf.headers.get('cache-control'), /no-store/);
+  const bytes = Buffer.from(await pdf.arrayBuffer());
+  assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(bytes.subarray(-32).includes('%%EOF'));
+  assert.equal((await printed(pdfPath, null)).status, 401);
+  assert.equal((await printed(randomUUID() + '/pdf')).status, 404);
   const page = await printed(sold.body.uuid);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
   assert.equal(page.headers.get('cache-control'), 'no-store');
   const html = await page.text();
   assert.match(html, /ใบเสร็จรับเงิน/);
-  // It prints on its own, on 80 mm rolls, with worded buttons to print again or close.
+  // It prints on its own, on A4, with worded buttons to print again or close.
   assert.ok(html.includes('<script src="/print.js" defer></script>'));
-  assert.match(html, /main\{width:80mm/);
-  assert.ok(html.includes('<th>รายการ</th><th>หน่วยละ</th><th>รวมเงิน</th>'));
-  assert.doesNotMatch(html, /size:A4/);
+  assert.match(html, /@page\{size:A4 portrait;margin:15mm\}/);
+  assert.match(html, /<th>ลำดับ.*<th>รายละเอียดสินค้า.*<th>ไซซ์.*<th>จำนวน.*<th>ราคา<br>ต่อหน่วย.*<th>รวมเป็นเงิน/);
+  assert.doesNotMatch(html, /<img|<svg|logo|class="mark"/i);
+  assert.ok(html.indexOf(ISSUER.name) < html.indexOf('<table'));
+  assert.match(html, /<b>ลูกค้า<\/b><div>ลูกค้าทั่วไป/);
+  const form = await printed(sold.body.uuid + '/customer');
+  assert.equal(form.status, 200);
+  assert.match(await form.text(), /name="branch"/);
+  const render = (path, fields) => plainFetch(`${base}/print/${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${staff}` },
+    body: new URLSearchParams({ name: 'บริษัท <ทดสอบ>', branch: '00000', address: 'เชียงใหม่', taxId: '0000000000000', csrf: staff, ...fields }),
+  });
+  const personalized = await render(sold.body.uuid);
+  assert.equal(personalized.status, 200);
+  assert.match(await personalized.text(), /บริษัท &lt;ทดสอบ&gt; \(สำนักงานใหญ่ 00000\).*เชียงใหม่.*เลขประจำตัวผู้เสียภาษี 0000000000000/);
+  assert.match((await render(pdfPath)).headers.get('content-type'), /application\/pdf/);
+  assert.equal((await render(pdfPath, { csrf: 'invalid' })).status, 403);
+  assert.equal((await render(pdfPath, { taxId: '12' })).status, 400);
+  assert.doesNotMatch(await (await printed(sold.body.uuid)).text(), /0000000000000/);
+  assert.match(html, /THSarabunNew-Regular\.ttf/);
+  assert.match(html, /ข้อมูลการชำระเงิน.*box checked.*ผู้จ่ายเงิน/);
+  assert.ok(html.includes('<div class="signature">ผู้รับเงิน</div>'));
+  assert.doesNotMatch(html, /\b80mm|พิมพ์แบบแบ่งหน้า/);
   assert.ok(html.includes('>พิมพ์อีกครั้ง</button>') && html.includes('>ปิดหน้านี้</button>'));
   const script = await plainFetch(`${base}/print.js`);
   assert.equal(script.status, 200);
@@ -2712,8 +2744,8 @@ test('a bill prints on 80 mm rolls for signed-in staff only, and the page prints
   const js = await script.text();
   assert.match(js, /print\(\)/);
   assert.doesNotMatch(js, /afterprint/);
-  assert.ok(html.includes('>พิมพ์แบบแบ่งหน้า</button>'));
-  assert.match(js, /@page\{size:80mm /);
+  assert.match(js, /await document.fonts.ready/);
+  assert.doesNotMatch(js, /insertRule|80mm/);
   assert.match(html, new RegExp(sold.body.id));
   const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   assert.ok(html.includes(`<strong>${money(sold.body.total)}</strong>`));
@@ -2721,16 +2753,14 @@ test('a bill prints on 80 mm rolls for signed-in staff only, and the page prints
   // มาตรา 105 ทวิ: who issued it, with its tax number.
   assert.ok(html.includes(ISSUER.name) && html.includes('ต.ช้างม่อย<br>อ.เมือง จ.เชียงใหม่ 50300'));
   // Headed as a receipt until the shop has ภ.พ.06 approval for abbreviated tax invoices (มาตรา 86/6);
-  // the price holds VAT, also shown apart.
+  // Only the Thai title and the amounts paid appear on the receipt.
   assert.equal(ISSUER.taxInvoice, false);
   assert.equal(RECEIPT_TITLE, 'ใบเสร็จรับเงิน');
   assert.ok(html.includes('<h1>ใบเสร็จรับเงิน</h1>'));
   assert.doesNotMatch(html, /ใบกำกับภาษี/);
-  assert.match(html, /VAT included/);
+  assert.doesNotMatch(html, /RECEIPT|ภาษีมูลค่าเพิ่ม|VAT included/);
   assert.match(html, /เก็บใบเสร็จเพื่อทำการแลกเปลี่ยนสินค้า/);
-  const vat = vatOf(sold.body.total);
-  assert.ok(html.includes(`<span>ภาษีมูลค่าเพิ่ม 7%</span><span>${money(vat)}</span>`));
-  assert.ok(html.includes(`<span>รวมมูลค่าสินค้า</span><span>${money(sold.body.total - vat)}</span>`));
+  assert.ok(html.includes(`<span>รวมมูลค่าสินค้า</span><span>${money(sold.body.total)}</span>`));
   assert.match(html, /เลขประจำตัวผู้เสียภาษี 0503556006443<br>โทร 083-152-1326/);
   // Who sold it, as on a till slip.
   const seller = (await pool.query('SELECT actor_name FROM sales WHERE id=$1', [sold.body.uuid])).rows[0].actor_name;

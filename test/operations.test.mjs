@@ -348,7 +348,7 @@ test('TC-04 exchange: asked with the bill and a clean piece, approved by the man
   const copy = await (await fetch(`${base}/print/${s.uuid}`, { headers: { Authorization: `Bearer ${staff}` } })).text();
   assert.match(copy, new RegExp(`เปลี่ยนสินค้า:</span><span>${x.body.document}`));
   assert.match(copy, /<h1>ใบเสร็จรับเงิน<\/h1>/);
-  assert.match(copy, /VAT included/);
+  assert.doesNotMatch(copy, /VAT included|ภาษีมูลค่าเพิ่ม/);
   assert.match(copy, /เปลี่ยนไซซ์หรือสีได้ถึงวันที่/);
   // FR-20: together. The old piece is back on the shelf, the new one has left it.
   assert.deepEqual(
@@ -3789,7 +3789,7 @@ test('a part nobody sent is cancelled by the system at the close of its round; o
   assert.equal(again.body.skipped, sent.items.length);
 });
 
-test("a bill line keeps the company of its product; the customer's copy names it", async () => {
+test("a sale retains its supplier internally while the customer sees product codes", async () => {
   await request('/api/models/WW001/update', { token: manager, body: { supplier_id: supplier } });
   // WW005 is a product of another model, with no company.
   await request('/api/models/WW005/update', { token: manager, body: { supplier_id: null } });
@@ -3805,7 +3805,9 @@ test("a bill line keeps the company of its product; the customer's copy names it
   // Changing the company later does not change the bill.
   await request('/api/models/WW001/update', { token: manager, body: { supplier_id: null } });
   const html = await (await fetch(`${base}/print/${s.body.uuid}`, { headers: { Authorization: `Bearer ${staff}` } })).text();
-  assert.match(html, /ผู้ขายทดสอบ · /);
+  assert.match(html, /WW001/);
+  assert.match(html, /WW005/);
+  assert.doesNotMatch(html, /ผู้ขายทดสอบ/);
 });
 
 test('a receipt takes more than 100 lines in one document', async () => {

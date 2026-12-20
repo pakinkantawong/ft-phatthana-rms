@@ -1,3 +1,6 @@
+import { ISSUER, RECEIPT_TITLE, PRINT_SCRIPT, receiptBuyer, receiptCustomerForm, receiptPage } from './receipt-view.mjs';
+export { ISSUER, RECEIPT_TITLE, PRINT_SCRIPT, receiptPage, vatOf } from './receipt-view.mjs';
+import { receiptPdf } from './receipt-pdf.mjs';
 import { mountAuth } from './auth.mjs';
 // The API itself: version gate, sign-in and account lock, sessions, the idempotent write helper,
 // selling, goods receipts and transfers, and the error answers. The other route modules are mounted here.
@@ -40,8 +43,8 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.3';
-export const MIN_APP = '2.19.3';
+export const API_VERSION = '2.19.4';
+export const MIN_APP = '2.19.4';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
 const SCHEMA = fs
@@ -50,169 +53,6 @@ const SCHEMA = fs
   .sort()
   .at(-1)
   .replace(/\.sql$/, '');
-// The customer's copy of a bill as a small page of its own (no app to load on the customer's
-// phone); null says the link leads nowhere.
-const escapeHtml = v =>
-  String(v ?? '').replace(
-    /[&<>"']/g,
-    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
-// Who issues the receipts, as the Revenue Code asks of a receipt (มาตรา 105 ทวิ).
-export const ISSUER = {
-  name: 'ห้างหุ้นส่วนจำกัด เอฟ.ที.พัฒนา 2556',
-  address: '20/1 ถ.วิชยานนท์ ต.ช้างม่อย อ.เมือง จ.เชียงใหม่ 50300',
-  taxId: '0503556006443',
-  phone: '083-152-1326',
-  // An abbreviated tax invoice (มาตรา 86/6) needs the Revenue Department's approval (ภ.พ.06).
-  // Until the shop has it, bills are headed as receipts only; set true once approved.
-  taxInvoice: false,
-};
-export const RECEIPT_TITLE = ISSUER.taxInvoice ? 'ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ' : 'ใบเสร็จรับเงิน';
-// The VAT inside a price that already holds it, at 7%, to the satang: 62000 → 4056.
-// Kept the same as vatOf in app/lib/receipt_tax.dart.
-export const vatOf = satang => Math.round((satang * 7) / 107);
-// The page's look: the app's fonts (the service hands them out; Thai letters in Noto Sans Thai
-// Looped, digits and Latin in Sarabun), a paper slip on a grey table.
-// Nothing is loaded from elsewhere.
-// The bill laid out as a Thai till slip, printed on 80 mm rolls for the customer: the issuer with its tax number on top
-// (มาตรา 105 ทวิ), then the document number and time, a table of goods, the total in figures
-// and how it was paid.
-const RECEIPT_STYLE = `
-@font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-Regular.ttf);font-weight:400}
-@font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-SemiBold.ttf);font-weight:600}
-@font-face{font-family:Sarabun;src:url(/assets/assets/fonts/Sarabun-Bold.ttf);font-weight:700}
-@font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-Regular.ttf);font-weight:400;unicode-range:U+0E00-0E7F}
-@font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-SemiBold.ttf);font-weight:600;unicode-range:U+0E00-0E7F}
-@font-face{font-family:Looped;src:url(/assets/assets/fonts/NotoSansThaiLooped-Bold.ttf);font-weight:700;unicode-range:U+0E00-0E7F}
-*{box-sizing:border-box}
-body{margin:0;background:#E9ECEF;color:#111;font:16px/1.5 Looped,Sarabun,system-ui,sans-serif;-webkit-text-size-adjust:100%}
-main{width:80mm;max-width:100%;margin:0 auto}
-.slip{background:#fff;padding:5mm 4mm;overflow-wrap:anywhere;font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums}
-.c{text-align:center}
-.legal{font-weight:700;font-size:15px;margin-bottom:3px}
-.addr{line-height:1.5}
-h1{font-size:17px;font-weight:700;margin:14px 0 10px;text-align:center}
-.status{text-align:center;font-weight:700;margin:0 0 10px}
-.void{border:2px solid;padding:2px 8px;display:inline-block}
-.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 7px}
-.items{width:100%;border-collapse:collapse;margin-top:12px}
-.items thead{border-block:1px solid}
-.items th,.items td{padding:4px 0;vertical-align:top}
-.items th{font-weight:600}
-.items tr{break-inside:avoid}
-.items :is(th,td):not(:first-child){width:22%;padding-left:6px;text-align:right;white-space:nowrap}
-.product{display:flex;gap:4px}
-.sub{display:block;font-size:12px}
-.count{border-block:1px solid;padding:4px 0}
-.row,.grand{display:flex;justify-content:space-between;align-items:baseline;gap:2px 6px;flex-wrap:wrap}
-.grand{margin:7px 0;font-weight:700;font-size:17px}
-.grand strong{font-size:18px}
-.pay{border-top:1px solid;margin-top:7px;padding-top:7px}
-.note{text-align:center;font-size:12px;margin-top:20px}
-.thanks{font-size:14px;font-weight:600;display:block;margin-bottom:5px}
-.bar{display:grid;gap:8px;padding:12px 6px;font-size:17px;line-height:1.5}
-.bar p{margin:0 0 4px}
-.bar button{overflow-wrap:anywhere}
-.bar button{font:inherit;font-size:17px;font-weight:600;min-height:52px;padding:0 12px;border-radius:12px;border:2px solid #17324D;background:#fff;color:#17324D;cursor:pointer}
-.bar button#again{background:#17324D;color:#fff}
-@page{margin:0}
-@media print{body{background:#fff}.bar{display:none}.row,.grand,.note,.facts{break-inside:avoid}.items thead{display:table-header-group}.count,.grand{break-after:avoid}}`;
-// Opens the print box as soon as the page and its fonts are ready, and closes the page after
-// printing, so staff are back in the app. CSP allows scripts from this site only, so this is a file.
-export const PRINT_SCRIPT = `let rule;
-const go=async(split=false)=>{
-  await document.fonts.ready;
-  const sheet=document.styleSheets[0];
-  // Measure at roll width even on a narrow phone. Leave room for printer rounding.
-  const main=document.querySelector('main');
-  main.style.maxWidth='none';
-  const height=Math.ceil(main.querySelector('.slip').getBoundingClientRect().height*25.4/96)+2;
-  if(rule!==undefined)sheet.deleteRule(rule);
-  // For drivers with a length limit, let the selected roll form paginate the bill.
-  rule=split ? undefined : sheet.insertRule('@page{size:80mm '+height+'mm;margin:0}',sheet.cssRules.length);
-  main.style.maxWidth='';
-  print();
-};
-document.getElementById('again').addEventListener('click',()=>go());
-document.getElementById('split').addEventListener('click',()=>go(true));
-document.getElementById('close').addEventListener('click',()=>close());
-if(document.readyState==='complete')go();else addEventListener('load',()=>go());
-`;
-// The page to print a bill on (owner, 2026-12-18: the shop prints the bill instead of showing a
-// QR code). Without a bill [missing] says why; that page has no buttons and prints nothing.
-export function receiptPage(s, { missing = 'ไม่มีบิลนี้ในระบบ' } = {}) {
-  const page = inner =>
-    '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-    `<meta name="robots" content="noindex"><title>ใบเสร็จ F.T. พัฒนา</title><style>${RECEIPT_STYLE}</style>` +
-    (s ? '<script src="/print.js" defer></script>' : '') +
-    '</head><body><main>' +
-    (s ? '<div class="bar"><p>เลือกกระดาษม้วน 80 มม. หากท้ายบิลขาด ให้เลือกพิมพ์แบบแบ่งหน้า</p><button id="again" type="button">พิมพ์อีกครั้ง</button><button id="split" type="button">พิมพ์แบบแบ่งหน้า</button><button id="close" type="button">ปิดหน้านี้</button></div>' : '') +
-    `<div class="slip">${inner}</div></main></body></html>`;
-  const issuer =
-    `<div class="c"><div class="legal">${escapeHtml(ISSUER.name)}</div>` +
-    `<div class="addr">${ISSUER.address.split(' อ.').map(escapeHtml).join('<br>อ.')}<br>` +
-    `เลขประจำตัวผู้เสียภาษี ${ISSUER.taxId}<br>โทร ${ISSUER.phone}</div></div>`;
-  if (!s)
-    return page(`${issuer}<h1>ไม่พบใบเสร็จ</h1><p class="c">${escapeHtml(missing)}</p>`);
-  const money = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const when = new Date(s.created_at).toLocaleString('th-TH', {
-    timeZone: 'Asia/Bangkok',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-  const lines = s.lines ?? [];
-  const slipDate = d =>
-    new Date(d).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric' });
-  // An exchange made from this bill is one more line of the facts, in the same type.
-  const swaps = (s.exchanges ?? [])
-    .map(e => `<span>เปลี่ยนสินค้า:</span><span>${escapeHtml(e.number)} · ${escapeHtml(slipDate(e.date))}</span>`)
-    .join('');
-  const pieces = lines.reduce((a, l) => a + l.qty, 0);
-  const items = lines
-    .map(l => {
-      const sub = [
-        l.supplier,
-        l.color && l.color !== '-' && `สี${l.color}`,
-        l.size && l.size !== '-' && `ไซซ์ ${l.size}`,
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      return (
-        `<tr><td><div class="product"><span>${l.qty}</span><div>${escapeHtml(l.name)}` +
-        (sub ? `<span class="sub">${escapeHtml(sub)}</span>` : '') +
-        `</div></div></td><td>${money(l.price)}</td><td>${money(l.net ?? l.price * l.qty)}</td></tr>`
-      );
-    })
-    .join('');
-  const cancelled = s.status === 'cancelled';
-  const method = s.method === 'พร้อมเพย์' ? 'โอน QR' : s.method;
-  return page(
-    issuer +
-      `<h1>${RECEIPT_TITLE}</h1>` +
-      (cancelled ? '<div class="status"><span class="void">บิลนี้ยกเลิกแล้ว</span></div>' : '') +
-      '<div class="facts">' +
-      `<span>เลขที่เอกสาร:</span><b>${escapeHtml(s.number)}</b>` +
-      `<span>วันที่ขาย:</span><span>${escapeHtml(when)}</span>` +
-      `<span>พนักงานขาย:</span><span>${escapeHtml(s.seller ?? '')}</span>${swaps}` +
-      '</div>' +
-      `<table class="items"><thead><tr><th>รายการ</th><th>หน่วยละ</th><th>รวมเงิน</th></tr></thead><tbody>${items}</tbody></table>` +
-      `<div class="count">รายการ: ${lines.length}&nbsp;&nbsp;จำนวนชิ้น: ${pieces}</div>` +
-      `<div class="grand"><span>รวมทั้งสิ้น</span><strong>${money(s.total)}</strong></div>` +
-      `<div class="row pay"><span>รวมมูลค่าสินค้า</span><span>${money(s.total - vatOf(s.total))}</span></div>` +
-      `<div class="row"><span>ภาษีมูลค่าเพิ่ม 7%</span><span>${money(vatOf(s.total))}</span></div>` +
-      `<div class="row pay"><span>${escapeHtml(method)} ${money(s.received)}</span><span>เงินทอน ${money(s.change ?? 0)}</span></div>` +
-      '<div class="note"><span class="thanks">ขอบคุณที่ใช้บริการ</span>ราคารวมภาษีมูลค่าเพิ่มแล้ว (VAT included)' +
-      (cancelled || !s.exchange_until
-        ? ''
-        : `<br>เปลี่ยนไซซ์หรือสีได้ถึงวันที่ ${escapeHtml(slipDate(`${s.exchange_until}T12:00:00+07:00`))}`) +
-      (cancelled ? '' : '<br>เก็บใบเสร็จเพื่อทำการแลกเปลี่ยนสินค้า') +
-      '</div>',
-  );
-}
 export const OUTDATED = 'หน้าเว็บนี้เป็นรุ่นเก่า กรุณาปิดหน้านี้แล้วเปิดใหม่ จากนั้นเข้าสู่ระบบอีกครั้ง';
 const olderThan = (a, b) => {
   const x = a.split('.').map(Number),
@@ -473,30 +313,57 @@ export function createApp(
   // A bill to print (owner, 2026-12-18), for signed-in staff only: the receipt button opens it in
   // a new page, which prints itself. It replaces the customer's QR link /r/, now gone.
   app.get('/print.js', (req, res) => res.type('js').set('Cache-Control', 'no-cache').send(PRINT_SCRIPT));
-  app.get('/print/:id', async (req, res) => {
+  const renderBill = async (req, res) => {
     const page = (status, body, missing) =>
       res
         .status(status)
         .set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' })
         .type('html')
         .send(receiptPage(body, missing ? { missing } : {}));
+    let user;
+    res.set('Referrer-Policy', 'same-origin');
     try {
-      await authenticate(req);
+      user = await authenticate(req);
     } catch {
       return page(401, null, 'กรุณาเข้าสู่ระบบในแอปก่อน แล้วกดพิมพ์ใบเสร็จอีกครั้ง');
     }
     const id = String(req.params.id);
     if (!z.uuid().safeParse(id).success) return page(404, null);
+    let buyer;
+    if (req.method === 'POST') {
+      if (!originOK(req) || !same(req.body?.csrf, user.csrf_token))
+        return page(403, null, 'กรุณาเปิดหน้าข้อมูลลูกค้าใหม่');
+      const details = receiptBuyer.safeParse(req.body);
+      if (!details.success) return page(400, null, 'ตรวจสอบชื่อ รหัสสาขา 5 หลัก และเลขผู้เสียภาษี 13 หลัก');
+      buyer = details.data;
+    }
     const s = (
       await pool.query(
         `SELECT 'FT-'||lpad(s.number::text,greatest(5,length(s.number::text)),'0') AS number,s.created_at,s.method,s.total,s.received,s.change,s.status,s.actor_name AS seller,
-          (SELECT json_agg(json_build_object('name',i.name,'supplier',i.supplier,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
+          (SELECT json_agg(json_build_object('name',i.name,'id',i.product_id,'color',i.color,'size',i.size,'price',i.price,'qty',i.quantity,'net',i.net) ORDER BY i.product_id) FROM sale_items i WHERE i.sale_id=s.id) AS lines
           ,${RECEIPT_EXCHANGES} FROM sales s WHERE s.id=$1`,
         [id],
       )
     ).rows[0];
-    page(s ? 200 : 404, s ?? null);
-  });
+    if (!s) return page(404, null);
+    if (req.path.replace(/\/$/, '').endsWith('/customer')) {
+      return res.set({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' })
+        .type('html').send(receiptCustomerForm(s.number, id, user.csrf_token));
+    }
+    if (buyer) s.buyer = buyer;
+    if (req.path.replace(/\/$/, '').endsWith('/pdf')) {
+      const file = await receiptPdf(s, ISSUER, RECEIPT_TITLE);
+      return res.set({
+        'Cache-Control': 'private, no-store',
+        'X-Robots-Tag': 'noindex',
+        'Content-Disposition': `inline; filename="${s.number}.pdf"`,
+      }).type('application/pdf').send(file);
+    }
+    page(200, s);
+  };
+  const printPaths = ['/print/:id', '/print/:id/pdf'];
+  app.get([...printPaths, '/print/:id/customer'], renderBill);
+  app.post(printPaths, express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 6 }), renderBill);
   const manager = (req, res, next) => {
     req.requiresManager = true;
     if (req.user.role !== 'manager') throw new ApiError(403, 'รายการนี้ทำได้เฉพาะผู้จัดการ');
