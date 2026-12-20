@@ -63,8 +63,11 @@ export function mountOperations({
   const evidence = async (c, id, req) => {
     if (!id) return null;
     const row = (await c.query('SELECT uploaded_by FROM evidence_files WHERE id=$1', [id])).rows[0];
-    if (!row || (row.uploaded_by !== req.user.id && req.user.role !== 'manager'))
-      throw new ApiError(404, 'ไม่พบไฟล์หลักฐาน');
+    if (!row || (row.uploaded_by !== req.user.id && req.user.role !== 'manager')) {
+      const error = new ApiError(404, 'ไม่พบไฟล์หลักฐาน');
+      error.accessDenied = Boolean(row);
+      throw error;
+    }
     return id;
   };
   async function lockStock(c, id, loc) {

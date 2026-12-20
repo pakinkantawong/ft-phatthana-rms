@@ -7,6 +7,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { WebSocket } from 'ws';
@@ -72,7 +75,7 @@ const qty = async (id, loc) =>
 const count = async table => Number((await pool.query(`SELECT count(*) FROM ${table}`)).rows[0].count);
 // Money received with no bill. Nobody records it by hand since 2.16.5: the ledger is written here
 // as a QR confirmed late, or as money a manager recorded before then.
-async function receivedMoney(amount, method = 'พร้อมเพย์', source = 'gateway') {
+async function receivedMoney(amount, method = 'พร้อมเพย์', source = 'gateway', evidenceId = null) {
   const id = randomUUID();
   const actor = (await pool.query("SELECT id FROM users WHERE role='manager' ORDER BY username LIMIT 1")).rows[0]
     .id;
@@ -83,8 +86,8 @@ async function receivedMoney(amount, method = 'พร้อมเพย์', sou
     'เงินที่รับไว้แล้ว',
   ]);
   await pool.query(
-    'INSERT INTO payment_records(id,attempt_id,amount,method,actor,source,business_date) VALUES($1,$1,$2,$3,$4,$5,$6)',
-    [id, amount, method, actor, source, today()],
+    'INSERT INTO payment_records(id,attempt_id,amount,method,actor,source,business_date,evidence_id) VALUES($1,$1,$2,$3,$4,$5,$6,$7)',
+    [id, amount, method, actor, source, today(), evidenceId],
   );
   return { id };
 }
@@ -1017,8 +1020,11 @@ test('TC-07 activity lists stock and audited actions for managers with stable pa
     seen.push(...page.rows.map(r => `${r.kind}${r.id}`));
     next = page.next;
   } while (next);
-  assert.equal(seen.length, 4);
-  assert.equal(new Set(seen).size, 4);
+  const denials = (await pool.query("SELECT id FROM audit_logs WHERE action='access.denied' AND details->>'route'='/api/activity'")).rows;
+  assert.equal(denials.length, 1);
+  assert.ok(seen.includes('audit' + denials[0].id));
+  assert.equal(seen.length, 5);
+  assert.equal(new Set(seen).size, 5);
 });
 
 test('NFR-02 two exchanges cannot keep the last piece on the shelf aside twice', async () => {
@@ -3860,6 +3866,13 @@ test('everyone reads the privacy notice once; a new version from the manager is 
   assert.equal((await request('/api/privacy/ack', { body: { version: first.version + 1 } })).status, 409);
   assert.equal((await request('/api/privacy/ack', { body: { version: first.version } })).status, 200);
   assert.equal((await request('/api/privacy')).body.acknowledged, true);
+  const ackCount = async () => (await pool.query(
+    "SELECT id FROM audit_logs WHERE action='privacy.acknowledged' AND reference=$1", [String(first.version)]
+  )).rowCount;
+  const acknowledgements = await ackCount();
+  assert.ok(acknowledgements > 0);
+  assert.equal((await request('/api/privacy/ack', { body: { version: first.version } })).status, 200);
+  assert.equal(await ackCount(), acknowledgements);
   assert.equal((await request('/api/privacy', { body: { body: 'ข้อความใหม่ที่ยาวพอสำหรับการทดสอบระบบ' } })).status, 403);
   const made = await request('/api/privacy', {
     token: manager,
@@ -3872,6 +3885,94 @@ test('everyone reads the privacy notice once; a new version from the manager is 
   const seen = (await request('/api/privacy/history', { token: manager })).body;
   assert.ok(seen.rows.length >= 2);
   assert.ok((await pool.query("SELECT 1 FROM audit_logs WHERE action='privacy.updated'")).rowCount);
+});
+
+test('retention preserves aged evidence for open transfers, unallocated money and unfinished claims', async () => {
+  await setQr();
+  const evidence = [];
+  const transfers = [];
+  for (const [i, status] of ['AWAITING_SLIP', 'TO_REVIEW', 'NEEDS_FIX'].entries()) {
+    const token = [staff, manager, staff2][i];
+    const started = await startTransfer({ cart: { WW001: 1 } }, token);
+    assert.equal(started.status, 201, JSON.stringify(started.body));
+    const t = started.body;
+    const attached = await slip(t, {}, token);
+    assert.equal(attached.status, 201, JSON.stringify(attached.body));
+    const s = attached.body.slips.at(-1);
+    await pool.query('UPDATE transfer_payments SET status=$2 WHERE id=$1', [t.id, status]);
+    evidence.push(s.evidence_id); transfers.push(t);
+  }
+  // Money without a bill must retain its evidence even when no transfer row refers to it.
+  const moneyEvidence = await uploadImage(staff, image());
+  const money = await receivedMoney(1000, 'พร้อมเพย์', 'transfer', moneyEvidence);
+  evidence.push(moneyEvidence);
+  const receiptEvidence = await uploadImage(staff, image());
+  const claimEvidence = await uploadImage(staff, image());
+  const receipt = await request('/api/stock/receipts', { body: {
+    supplier_id: supplier,
+    items: [{ id: 'WW001', location: 'box', quantity: 1, unit_cost: 1000 }],
+  } });
+  assert.equal(receipt.status, 201);
+  assert.equal((await request('/api/suppliers/payments', { token: manager, body: {
+    receipt_id: receipt.body.id, amount: 1000, channel: 'other', evidence_id: receiptEvidence,
+  } })).status, 201);
+  const claim = await request('/api/claims', { body: {
+    reason: 'ทดสอบเก็บหลักฐานงานค้าง', evidence_id: claimEvidence,
+    items: [{ receipt_id: receipt.body.id, id: 'WW001', location: 'box', quantity: 1 }],
+  } });
+  assert.equal(claim.status, 201);
+  evidence.push(receiptEvidence, claimEvidence);
+  // An unrelated old file is the control: the protection must not disable retention entirely.
+  const expired = await uploadImage(staff, image());
+  await pool.query("UPDATE evidence_files SET created_at=now()-interval '7 years' WHERE id=ANY($1::uuid[])", [[...evidence, expired]]);
+  const erased = async id => (await pool.query('SELECT erased_at FROM evidence_files WHERE id=$1', [id])).rows[0].erased_at;
+  await retention(pool);
+  assert.equal(await erased(expired), null, 'preview does not erase');
+  await retention(pool, { apply: true });
+  for (const id of evidence) assert.equal(await erased(id), null, 'open work keeps the picture');
+  assert.notEqual(await erased(expired), null, 'unrelated old picture is erased');
+  // Complete the work through the real routes, then retention may erase the same old pictures.
+  for (const t of transfers) assert.equal((await request(`/api/transfers/${t.id}/cancel`, { token: manager, body: { reason: 'จบทดสอบ' } })).status, 200);
+  assert.equal((await request('/api/refunds', { token: manager, body: { payment_record_id: money.id,
+    amount: 1000, method: 'เงินสด', paid_from: 'manager', reason: 'คืนเงินทดสอบ' } })).status, 201);
+  assert.equal((await request(`/api/claims/${claim.body.id}/reject`, { token: manager, body: { reason: 'จบทดสอบ' } })).status, 200);
+  await retention(pool, { apply: true });
+  for (const id of evidence) assert.notEqual(await erased(id), null, 'finished work follows the age policy');
+  assert.ok((await reconcile(pool)).ok);
+});
+
+test('synthetic backup restores bills, stock, file bytes and ledger into a separate local database', async () => {
+  const run = promisify(execFile);
+  const bin = fileURLToPath(new URL('../../tools/postgres18/pgsql/bin/', import.meta.url));
+  const dump = path.join(directory, 'synthetic-recovery.dump');
+  const target = 'retention_recovery_test';
+  const args = ['-h', '127.0.0.1', '-p', String(pool.options.port), '-U', 'ft_store_test'];
+  const env = { ...process.env, PGPASSWORD: password, PGSSLMODE: 'disable' };
+  const uploaded = await uploadImage(staff, image());
+  assert.equal((await request('/api/sales', { body: sale({ WW001: 1 }) })).status, 201);
+  const expected = (await pool.query(`SELECT
+    (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM sales s) bills,
+    (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.product_id,s.location) FROM stock s) stock,
+    (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM payment_allocations a) allocations,
+    (SELECT encode(bytes,'hex') FROM evidence_files WHERE id=$1) picture`, [uploaded])).rows[0];
+  try {
+    await run(path.join(bin, 'pg_dump.exe'), [...args, '-d', 'postgres', '--format=custom', '--file', dump], { env, windowsHide: true });
+    await pool.query(`CREATE DATABASE ${target}`);
+    await run(path.join(bin, 'pg_restore.exe'), [...args, '-d', target, '--exit-on-error', '--no-owner', '--no-acl', dump], { env, windowsHide: true });
+    const restored = new pg.Pool({ host: '127.0.0.1', port: pool.options.port,
+      user: 'ft_store_test', password, database: target, connectionTimeoutMillis: 10000 });
+    try {
+      const actual = (await restored.query(`SELECT
+        (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM sales s) bills,
+        (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.product_id,s.location) FROM stock s) stock,
+        (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM payment_allocations a) allocations,
+        (SELECT encode(bytes,'hex') FROM evidence_files WHERE id=$1) picture`, [uploaded])).rows[0];
+      assert.deepEqual(actual, expected);
+      assert.ok((await reconcile(restored)).ok);
+    } finally { await restored.end(); }
+  } finally {
+    await pool.query(`DROP DATABASE IF EXISTS ${target} WITH (FORCE)`);
+  }
 });
 
 // ---- DR-04: personal data past the shop's retention policy is erased or masked (last test:

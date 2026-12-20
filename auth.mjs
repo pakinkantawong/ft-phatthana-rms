@@ -12,7 +12,7 @@ export function visitorAddress(req, onRender = process.env.RENDER === 'true') {
   const named=onRender?req.headers['cf-connecting-ip']:null;
   return typeof named==='string'&&isIP(named)?named:req.ip;
 }
-export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}) {
+export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets,recordDenial}) {
   const cookieOptions={httpOnly:true,secure:https,sameSite:'strict',path:'/'};
   const invalid=()=>new ApiError(401,'กรุณาเข้าสู่ระบบใหม่');
   const wrong='รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง';
@@ -81,6 +81,7 @@ export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}
       await c.query('COMMIT');
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
     if(sessionId)res.cookie(SESSION_COOKIE,sessionId,{...cookieOptions,maxAge:8*3600000});
+    else await recordDenial(null, status, '/api/auth/login');
     res.set('Cache-Control','no-store').status(status).json(result);
   });
   app.use('/api',async(req,res,next)=>{
@@ -96,7 +97,12 @@ export function mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets}
   app.get('/api/auth/me',(req,res)=>res.json({user:{id:req.user.id,name:req.user.name,role:req.user.role},csrf_token:req.user.csrf_token}));
   app.post('/api/auth/activity',(req,res)=>res.json({ok:true}));
   app.post('/api/auth/logout',async(req,res)=>{
-    await pool.query('DELETE FROM sessions WHERE id=$1',[req.user.session]);
+    await pool.query(
+      `WITH ended AS (DELETE FROM sessions WHERE id=$1 RETURNING user_id)
+       INSERT INTO audit_logs(actor,action,reference)
+       SELECT user_id,'auth.logout',$2 FROM ended`,
+      [req.user.session,randomUUID()],
+    );
     for(const client of sockets)if(client.user?.session===req.user.session)client.close(1008,'Logout');
     res.clearCookie(SESSION_COOKIE,cookieOptions).json({ok:true});
   });

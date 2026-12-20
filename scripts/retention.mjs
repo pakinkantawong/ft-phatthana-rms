@@ -1,13 +1,13 @@
 // DR-04 (SRS T02 v1.0): erase or mask personal data that has passed the shop's retention
-// policy (TBD-03, decided 8 Dec 2026; docs/ops/privacy-retention.md). Run once a year by the
-// manager. Without --apply it only counts what would go; with --apply it erases and writes one
-// audit record of the run (who/when/what), which is the history DR-04 asks for.
+// proposed policy (TBD-03 remains open; docs/ops/privacy-retention.md).
+// Without --apply it only counts what would go; with --apply it erases and writes a SYSTEM
+// audit record (time/counts, not the identity of the operator running this command).
 //
 //   npm run privacy:retention:cloud               (count only)
 //   npm run privacy:retention:cloud -- --apply    (erase)
 //
 // Policy, counted from the end of the calendar year (Asia/Bangkok) of the record:
-//   - slip and evidence pictures of bills, refunds and payments: 5 years (accounting law);
+//   - slip and evidence pictures of bills, refunds and payments: proposed 5 years;
 //   - slips that failed their check or whose transfer was cancelled: 1 year from upload;
 //   - sign-in data (sessions, failed tries): 30 days (also cleared at each sign-in);
 //   - staff who left: their name is masked 5 years after the year they were deactivated;
@@ -24,6 +24,33 @@ const YEARS = `(date_trunc('year', ($1::timestamptz) AT TIME ZONE 'Asia/Bangkok'
 // The same day as a calendar date, for records kept by date (a week's last day).
 const YEAR_DATE = `(date_trunc('year', ($1::timestamptz) AT TIME ZONE 'Asia/Bangkok') - interval '5 years')::date`;
 
+// Age alone does not close a business item. Apply the same exclusions to the preview and
+// to both erasure categories, including a file reused by more than one transaction.
+const noOpenWork = `
+  AND NOT EXISTS (
+    SELECT 1 FROM transfer_slips s JOIN transfer_payments t ON t.id=s.transfer_id
+    WHERE s.evidence_id=f.id AND (
+      t.status IN ('AWAITING_SLIP','TO_REVIEW','NEEDS_FIX')
+      OR EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id=t.payment_record_id
+        AND a.account='unallocated' GROUP BY a.payment_id HAVING sum(a.amount)>0)
+      OR EXISTS (SELECT 1 FROM exchanges e WHERE e.id=t.exchange_id AND e.status IN ('pending','approved'))
+      OR EXISTS (SELECT 1 FROM close_adjustments a WHERE a.source_type='transfer'
+        AND a.source_id=t.id AND a.status='PENDING')))
+  AND NOT EXISTS (
+    SELECT 1 FROM payment_records p WHERE p.evidence_id=f.id AND EXISTS (
+      SELECT 1 FROM payment_allocations a WHERE a.payment_id=p.id AND a.account='unallocated'
+      GROUP BY a.payment_id HAVING sum(a.amount)>0))
+  AND NOT EXISTS (
+    SELECT 1 FROM supplier_claims k WHERE k.status IN ('REQUESTED','APPROVED','SHIPPED') AND (
+      k.evidence_id=f.id
+      OR EXISTS (SELECT 1 FROM claim_settlements s WHERE s.claim_id=k.id AND s.evidence_id=f.id)
+      OR EXISTS (SELECT 1 FROM supplier_claim_items i JOIN supplier_payments p ON p.receipt_id=i.receipt_id
+        WHERE i.claim_id=k.id AND p.evidence_id=f.id)))
+  AND NOT EXISTS (
+    SELECT 1 FROM refunds r WHERE r.evidence_id=f.id AND (
+      (r.paid_from='manager' AND r.amount>coalesce((SELECT sum(s.amount) FROM manager_settlements s WHERE s.refund_id=r.id),0))
+      OR EXISTS (SELECT 1 FROM exchanges e WHERE e.id=r.exchange_id AND e.status IN ('pending','approved'))))`;
+
 const steps = [
   {
     key: 'failed_slips',
@@ -33,13 +60,15 @@ const steps = [
       WHERE x.uploaded_at < $1::timestamptz - interval '1 year'
         AND x.result IS DISTINCT FROM 'PASS' AND t.status IN ('CONFIRMED','CANCELLED'))
       AND NOT EXISTS (SELECT 1 FROM transfer_slips p WHERE p.evidence_id=f.id AND p.result='PASS')
-      AND NOT EXISTS (SELECT 1 FROM store_qrs q WHERE q.image_id=f.id AND q.active)`,
+      AND NOT EXISTS (SELECT 1 FROM store_qrs q WHERE q.image_id=f.id AND q.active)
+      ${noOpenWork}`,
   },
   {
     key: 'old_pictures',
     label: 'รูปและไฟล์หลักฐานที่เก็บครบ 5 ปี',
     where: `f.erased_at IS NULL AND f.created_at < ${YEARS}
-      AND NOT EXISTS (SELECT 1 FROM store_qrs q WHERE q.image_id=f.id AND q.active)`,
+      AND NOT EXISTS (SELECT 1 FROM store_qrs q WHERE q.image_id=f.id AND q.active)
+      ${noOpenWork}`,
   },
 ];
 

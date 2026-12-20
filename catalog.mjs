@@ -665,8 +665,10 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
           )
         ).rows[0];
       if(update && b.password) await c.query('DELETE FROM login_failures WHERE user_id=$1',[uid]);
-      if (update && (b.password || !b.active || b.role !== old.role))
-        await c.query('DELETE FROM sessions WHERE user_id=$1', [uid]);
+      if (update && (b.password || !b.active || b.role !== old.role)) {
+        const revoked = await c.query('DELETE FROM sessions WHERE user_id=$1', [uid]);
+        if (revoked.rowCount) await audit(c, req, 'auth.revoked', uid, { count: revoked.rowCount });
+      }
       await audit(c, req, update ? 'user.updated' : 'user.created', uid, {
         ...row,
         passwordChanged: !!b.password,
@@ -707,7 +709,14 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
     const p = await privacyNow(req.user.id);
     if (!p || p.version !== b.version)
       throw new ApiError(409, 'ข้อความแจ้งเรื่องข้อมูลส่วนบุคคลมีฉบับใหม่ กรุณาอ่านฉบับล่าสุดอีกครั้ง');
-    await pool.query('UPDATE users SET privacy_version=$1,privacy_ack_at=now() WHERE id=$2', [b.version, req.user.id]);
+    await pool.query(
+      `WITH acknowledged AS (
+        UPDATE users SET privacy_version=$1,privacy_ack_at=now()
+        WHERE id=$2 AND privacy_version IS DISTINCT FROM $1 RETURNING id,privacy_version
+      ) INSERT INTO audit_logs(actor,action,reference)
+        SELECT id,'privacy.acknowledged',privacy_version::text FROM acknowledged`,
+      [b.version, req.user.id],
+    );
     res.json({ ok: true, version: b.version });
   });
   app.get('/api/privacy/history', manager, async (req, res) =>
@@ -735,6 +744,7 @@ export function mountCatalog({ app, pool, manager, mutate, ApiError, productSQL,
       ).rows[0];
       // The manager who wrote it has read it.
       await c.query('UPDATE users SET privacy_version=$1,privacy_ack_at=now() WHERE id=$2', [r.version, req.user.id]);
+      await audit(c, req, 'privacy.acknowledged', String(r.version), {});
       await audit(c, req, 'privacy.updated', String(r.version), { length: b.body.length });
       return r;
     });

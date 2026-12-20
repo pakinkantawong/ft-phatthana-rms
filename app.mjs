@@ -43,7 +43,7 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.8';
+export const API_VERSION = '2.19.9';
 export const MIN_APP = '2.19.8';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
@@ -309,7 +309,21 @@ export function createApp(
       throw new ApiError(426, OUTDATED);
     next();
   });
-  const {authenticate,originOK,same}=mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets});
+  // Use only server-defined route patterns. URLs, request bodies and session identifiers are private.
+  async function recordDenial(user, status, route) {
+    try {
+      await pool.query(
+        `INSERT INTO audit_logs(actor,actor_type,source_event,action,reference,details)
+         VALUES($1,$2,$3,'access.denied',$4,$5)`,
+        [user?.id ?? null, user ? 'USER' : 'SYSTEM', user ? null : 'access.denied',
+          randomUUID(), { status, route }],
+      );
+    } catch (error) {
+      // An unavailable audit store must never allow access or expose database errors.
+      console.error('Access audit unavailable', error.code ?? error.name);
+    }
+  }
+  const {authenticate,originOK,same}=mountAuth({app,pool,secret,https,ApiError,cleanUsername,sockets,recordDenial});
   // Only signed-in staff can open a receipt or download its PDF.
   app.get('/print.js', (req, res) => res.type('js').set('Cache-Control', 'no-cache').send(PRINT_SCRIPT));
   const renderBill = async (req, res) => {
@@ -322,7 +336,9 @@ export function createApp(
     res.set('Referrer-Policy', 'same-origin');
     try {
       await authenticate(req);
-    } catch {
+    } catch (error) {
+      if (error.status !== 401) throw error;
+      await recordDenial(null, 401, '/print/:id');
       return page(401, null, 'กรุณาเข้าสู่ระบบในแอปก่อน แล้วกดพิมพ์ใบเสร็จอีกครั้ง');
     }
     const id = String(req.params.id);
@@ -768,7 +784,10 @@ export function createApp(
     app.use(express.static(webDir, { setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
   }
   app.use((req, res) => res.status(404).json({ error: 'ไม่พบ API' }));
-  app.use((e, req, res, next) => {
+  app.use(async (e, req, res, next) => {
+    if (e.status === 401 || e.status === 403 || e.accessDenied) {
+      await recordDenial(req.user, e.status, req.route?.path ?? '/api');
+    }
     if (e instanceof z.ZodError)
       return res.status(400).json({
         error: 'ข้อมูลที่กรอกไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่',
@@ -801,8 +820,9 @@ export function createApp(
           clearTimeout(deadline);
           sockets.add(socket);
           socket.send(JSON.stringify({ type: 'connected' }));
-        } catch {
+        } catch (error) {
           socket.close(1008, 'Unauthorized');
+          await recordDenial(socket.user, error.status === 403 ? 403 : 401, '/ws');
         }
       });
       socket.on('close', () => {

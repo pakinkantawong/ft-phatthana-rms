@@ -173,6 +173,15 @@ test('health, authentication and staff/manager permissions', async () => {
   );
   assert.equal((await request('/api/auth/me')).body.user.role, 'staff');
   assert.equal((await request('/api/reports/day')).status, 403);
+  const denied = (await pool.query(
+    "SELECT actor,actor_type,reference,details FROM audit_logs WHERE action='access.denied' ORDER BY id DESC LIMIT 3"
+  )).rows;
+  assert.equal(denied[0].actor, (await request('/api/auth/me')).body.user.id);
+  assert.deepEqual(denied[0].details, {status:403,route:'/api/reports/day'});
+  assert.equal(denied[1].actor_type, 'SYSTEM');
+  assert.equal(denied[2].details.status, 401);
+  assert.ok(!JSON.stringify(denied).includes(staff));
+  assert.ok(!JSON.stringify(denied).includes('wrong'));
   assert.equal((await request('/api/reports/day', { token: manager })).status, 200);
   assert.equal(
     (
@@ -535,6 +544,10 @@ test('WebSocket broadcasts a stock change and logout revokes the session', async
     assert.equal(JSON.parse((await changed)[0]).type, 'stock.changed');
     const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) });
     assert.equal((await request('/api/auth/logout', { token, body: {} })).status, 200);
+    const logout = (await pool.query("SELECT actor,reference,details FROM audit_logs WHERE action='auth.logout' ORDER BY id DESC LIMIT 1")).rows[0];
+    assert.ok(logout.actor);
+    assert.deepEqual(logout.details, {});
+    assert.ok(!JSON.stringify(logout).includes(token));
     assert.equal((await closed)[0], 1008);
     assert.equal((await request('/api/state', { token })).status, 401);
   } finally {
@@ -1963,7 +1976,7 @@ test('an app that is too old, or does not say its version, is told to update and
   // Anyone may ask which version is needed, without signing in.
   const health = await (await plainFetch(`${base}/health`)).json();
   assert.deepEqual([health.api, health.min_app, health.schema], [API_VERSION, MIN_APP, '038_amount_qr']);
-  assert.equal(API_VERSION, '2.19.8');
+  assert.equal(API_VERSION, '2.19.9');
 });
 
 test('the same service hands out the web pages; the API stays behind sign-in', async () => {
