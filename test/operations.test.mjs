@@ -3943,11 +3943,20 @@ test('retention preserves aged evidence for open transfers, unallocated money an
 
 test('synthetic backup restores bills, stock, file bytes and ledger into a separate local database', async () => {
   const run = promisify(execFile);
-  const bin = fileURLToPath(new URL('../../tools/postgres18/pgsql/bin/', import.meta.url));
-  const dump = path.join(directory, 'synthetic-recovery.dump');
+  const windows = process.platform === 'win32';
+  const bin = process.env.POSTGRES_BIN ?? (windows ? fileURLToPath(new URL('../../tools/postgres18/pgsql/bin/', import.meta.url)) : '');
+  const inContainer = process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true' && !bin;
+  const scratch = await mkdtemp(path.join(tmpdir(), 'ft-recovery-'));
+  const dump = path.join(inContainer ? '/recovery' : scratch, 'synthetic-recovery.dump');
   const target = 'retention_recovery_test';
   const args = ['-h', '127.0.0.1', '-p', String(pool.options.port), '-U', 'ft_store_test'];
   const env = { ...process.env, PGPASSWORD: password, PGSSLMODE: 'disable' };
+  // Match the embedded server's major version on Linux CI. Mount only the temporary dump.
+  const client = (tool, params) => inContainer
+    ? run('docker', ['run', '--rm', '--network=host', '--user', process.getuid() + ':' + process.getgid(),
+        '-e', 'PGPASSWORD', '-e', 'PGSSLMODE', '-v', scratch + ':/recovery',
+        'postgres:18-bookworm', tool, ...args, ...params], { env })
+    : run(path.join(bin, windows ? tool + '.exe' : tool), [...args, ...params], { env, windowsHide: true });
   const uploaded = await uploadImage(staff, image());
   assert.equal((await request('/api/sales', { body: sale({ WW001: 1 }) })).status, 201);
   const expected = (await pool.query(`SELECT
@@ -3956,9 +3965,9 @@ test('synthetic backup restores bills, stock, file bytes and ledger into a separ
     (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM payment_allocations a) allocations,
     (SELECT encode(bytes,'hex') FROM evidence_files WHERE id=$1) picture`, [uploaded])).rows[0];
   try {
-    await run(path.join(bin, 'pg_dump.exe'), [...args, '-d', 'postgres', '--format=custom', '--file', dump], { env, windowsHide: true });
+    await client('pg_dump', ['-d', 'postgres', '--format=custom', '--file', dump]);
     await pool.query(`CREATE DATABASE ${target}`);
-    await run(path.join(bin, 'pg_restore.exe'), [...args, '-d', target, '--exit-on-error', '--no-owner', '--no-acl', dump], { env, windowsHide: true });
+    await client('pg_restore', ['-d', target, '--exit-on-error', '--no-owner', '--no-acl', dump]);
     const restored = new pg.Pool({ host: '127.0.0.1', port: pool.options.port,
       user: 'ft_store_test', password, database: target, connectionTimeoutMillis: 10000 });
     try {
@@ -3971,6 +3980,7 @@ test('synthetic backup restores bills, stock, file bytes and ledger into a separ
       assert.ok((await reconcile(restored)).ok);
     } finally { await restored.end(); }
   } finally {
+    await rm(scratch, { recursive: true, force: true });
     await pool.query(`DROP DATABASE IF EXISTS ${target} WITH (FORCE)`);
   }
 });
