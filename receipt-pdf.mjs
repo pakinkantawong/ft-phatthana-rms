@@ -21,13 +21,7 @@ export async function receiptPdf(sale, issuer, title) {
   const style = (bold, size) => doc.font(bold ? 'bold' : 'regular').fontSize(size);
   const text = (value, x, y, width, bold = false, size = 16, align = 'left') =>
     style(bold, size).text(String(value), x, y, { width, align });
-  const green = '#39762e';
-  const label = (...args) => {
-    doc.fillColor(green);
-    text(...args);
-    doc.fillColor('#171d18');
-  };
-  doc.strokeColor('#a1aaa0').fillColor('#171d18');
+  doc.strokeColor('#999999').fillColor('#111111');
   const when = date(sale.created_at) + '  ' + new Date(sale.created_at).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok' });
   const notes = [];
   if (!cancelled && sale.exchange_until) notes.push('เปลี่ยนไซซ์หรือสีได้ถึงวันที่ ' + date(sale.exchange_until + 'T12:00:00+07:00'));
@@ -35,10 +29,10 @@ export async function receiptPdf(sale, issuer, title) {
   let y;
   function header(first) {
     if (!first) doc.addPage();
-    label(title, 340, 33, 213, true, 24, 'center');
+    text(title, 340, 33, 213, true, 24, 'center');
     rule(340, 67, right);
     const fact = (key, value, top) => {
-      label(key, 340, top, 70, true, 15);
+      text(key, 340, top, 70, true, 15);
       text(value, 411, top, 142, false, 15);
       return doc.y;
     };
@@ -51,7 +45,7 @@ export async function receiptPdf(sale, issuer, title) {
       text('โทร ' + issuer.phone, left, doc.y, 280, false, 15);
       y = Math.max(doc.y, fact('ผู้ขาย', sale.seller ?? '-', 115)) + 12;
       rule(340, y, right);
-      label('ลูกค้า', left, y + 3, 275, true, 17);
+      text('ลูกค้า', left, y + 3, 275, true, 17);
       const buyer = sale.buyer;
       if (buyer) {
         for (const value of [buyer.name, buyer.address, buyer.tax]) {
@@ -105,7 +99,7 @@ export async function receiptPdf(sale, issuer, title) {
   });
   rule(left, y, right);
   const summaryStart = y + 8;
-  label('หมายเหตุ', left, summaryStart, 255, true, 15);
+  text('หมายเหตุ', left, summaryStart, 255, true, 15);
   text(notes.join('\n'), left, summaryStart + 20, 275, false, 14);
   y = summaryStart;
   const totals = [
@@ -115,7 +109,7 @@ export async function receiptPdf(sale, issuer, title) {
   ];
   totals.forEach(([key, value], i) => {
     if (i === 2) rule(332, y, right);
-    label(key, 332, y + 2, 120, true, i === 2 ? 17 : 15, 'right');
+    text(key, 332, y + 2, 120, true, i === 2 ? 17 : 15, 'right');
     text(value, 457, y + 2, 96, i === 2, i === 2 ? 18 : 15, 'right');
     y += 23;
   });
@@ -123,11 +117,11 @@ export async function receiptPdf(sale, issuer, title) {
   const footer = () => {
     y = 656;
     rule(left, y, right);
-    label('ข้อมูลการชำระเงิน', left, y + 8, 130, true);
+    text('ข้อมูลการชำระเงิน', left, y + 8, 130, true);
     for (const [x, name, method] of [[186, 'เงินสด', 'เงินสด'], [280, 'เงินโอน / QR', 'พร้อมเพย์']]) {
       doc.lineWidth(0.8).rect(x, y + 13, 10, 10).stroke();
       if (sale.method === method) {
-        doc.save().strokeColor(green).lineWidth(1.6).moveTo(x + 2, y + 17)
+        doc.save().strokeColor('#111111').lineWidth(1.6).moveTo(x + 2, y + 17)
           .lineTo(x + 5, y + 21).lineTo(x + 11, y + 11).stroke().restore();
       }
       text(name, x + 16, y + 8, 115, false, 15);

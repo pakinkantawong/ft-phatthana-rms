@@ -30,13 +30,13 @@ body{margin:0;background:#E9ECEF;color:#111;font:16pt/1.1 ReceiptThai,system-ui,
 main{max-width:210mm;margin:auto}
 .slip{width:180mm;margin:0 auto 16px;background:white;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .c{text-align:center}
-h1{font-size:24pt;line-height:1.3;margin:0 0 8px;text-align:center;border-bottom:1px solid #a1aaa0}
-h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note b{color:#39762e;font-weight:700;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+h1{font-size:24pt;line-height:1.3;margin:0 0 8px;text-align:center;border-bottom:1px solid #999}
+h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note b{font-weight:700}
 .status{text-align:center;font-weight:700;font-size:19pt}
 .details,.seller{display:grid;grid-template-columns:55% 41%;justify-content:space-between;gap:10px}
 .details{margin-bottom:15px}
 .seller{margin-bottom:22px}
-.seller .facts{border-top:1px solid #a1aaa0;padding-top:8px}
+.seller .facts{border-top:1px solid #999;padding-top:8px}
 .facts{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;gap:5px 13px}
 .legal{font-weight:bold;font-size:20pt;margin-bottom:6px}
 .buyer b{display:block;font-size:17pt}
@@ -44,7 +44,7 @@ h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note
 .items{width:100%;border-collapse:collapse;table-layout:fixed;font-size:15pt}
 .items tr{break-inside:avoid}
 .items :is(th,td){padding:7px 5px;text-align:center}
-.items th{border-block:1px solid #a1aaa0}
+.items th{border-block:1px solid #999}
 .items th:first-child{width:9%}.items th:nth-child(3){width:10%}.items th:nth-child(4){width:11%}
 .items th:nth-child(5){width:15%}.items th:last-child{width:17%}
 .items td{vertical-align:top}
@@ -52,18 +52,18 @@ h1,.buyer b,.facts>span:nth-child(odd),.totals span:first-child,.payment b,.note
 .items td:nth-child(n+5){text-align:right;padding-right:8px}
 .sub:before{content:" · "}
 .summary{break-inside:avoid}
-.balance{display:grid;grid-template-columns:56% 44%;border-top:1px solid #a1aaa0}
+.balance{display:grid;grid-template-columns:56% 44%;border-top:1px solid #999}
 .note{font-size:15pt;padding:8px 8px 8px 0}
 .row,.grand{display:grid;grid-template-columns:61.36% 38.64%;text-align:right}
 .totals :is(span,strong){padding:6px 7px;align-content:center}
-.grand{border-top:1px solid #a1aaa0}
+.grand{border-top:1px solid #999}
 .grand{font-weight:bold}.grand strong{font-size:18pt}
 .sign{display:grid;grid-template-columns:42% 42%;justify-content:space-between;margin-top:22px;break-inside:avoid}
-.payment{grid-column:1/3;display:flex;flex-wrap:wrap;gap:8px 20px;line-height:1.3;border-block:1px solid #a1aaa0;padding:10px 0}
+.payment{grid-column:1/3;display:flex;flex-wrap:wrap;gap:8px 20px;line-height:1.3;border-block:1px solid #999;padding:10px 0}
 .box{display:inline-block;vertical-align:middle;width:15px;height:15px;border:1.5px solid;margin-right:8px;position:relative}
 .checked:after{content:"";position:absolute;left:4px;bottom:2px;width:5px;height:12px;border:solid;border-width:0 3px 3px 0;transform:rotate(40deg)}
 .sign>div:not(.payment){display:grid;grid-template-columns:60% 33%;justify-content:space-between;margin-top:62px}
-.signature,.date{text-align:center;border-top:1px solid #a1aaa0;padding-top:5px}
+.signature,.date{text-align:center;border-top:1px solid #999;padding-top:5px}
 @media screen{main{overflow:auto}.bar{position:sticky;left:0}.slip{box-sizing:content-box;padding:15mm}}
 .bar{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:16px;font-size:17px}
 .bar p{margin:0}
