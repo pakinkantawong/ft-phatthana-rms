@@ -43,7 +43,7 @@ export class ApiError extends Error {
 // This API's version, and the oldest web pages it still serves. The pages say their version with
 // each request. A browser can keep pages from before an update open or stored; those may lack a
 // screen the shop now depends on, so they are told to load the pages again instead of being let in.
-export const API_VERSION = '2.19.10';
+export const API_VERSION = '2.19.11';
 export const MIN_APP = '2.19.8';
 // The newest migration this build knows: /health shows it, so a deploy can be seen to be live
 // before the database is migrated for it.
@@ -75,7 +75,10 @@ const saleSchema = z
     expectedPrices: z.record(z.string(), z.number().int().positive()).optional(),
   })
   .strict();
-const productSQL = `SELECT p.*, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
+const productSQL = `SELECT p.*,
+  (s.quantity > 0 OR b.quantity > 0 OR EXISTS (SELECT 1 FROM movements mv WHERE mv.product_id=p.id)
+   OR EXISTS (SELECT 1 FROM stock_count_items ci JOIN stock_counts sc ON sc.id=ci.count_id
+              WHERE ci.product_id=p.id AND ci.counted IS NOT NULL AND sc.status='approved')) AS stock_started, (SELECT substr(i.sha256,1,16) FROM product_images i WHERE i.model_id=p.model_id) AS image, (SELECT k.name FROM product_models m JOIN product_categories k ON k.id=m.category_id WHERE m.id=p.model_id) AS category, (SELECT m.supplier_id FROM product_models m WHERE m.id=p.model_id) AS supplier_id, (SELECT v.name FROM product_models m JOIN suppliers v ON v.id=m.supplier_id WHERE m.id=p.model_id) AS supplier, b.quantity AS box, s.quantity AS shelf, (SELECT coalesce(sum(v.quantity),0)::integer FROM stock_reservations v WHERE v.product_id=p.id AND v.location='shelf' AND v.status='HELD') AS reserved FROM products p JOIN stock b ON b.product_id=p.id AND b.location='box' JOIN stock s ON s.product_id=p.id AND s.location='shelf' ORDER BY p.id`;
 // What a bill says of exchanges: the last day its goods may be exchanged (FR-15, a week from the
 // purchase) and the exchanges already made from it.
 const RECEIPT_EXCHANGES = `((s.created_at AT TIME ZONE 'Asia/Bangkok')::date+${EXCHANGE_DAYS})::text AS exchange_until,
