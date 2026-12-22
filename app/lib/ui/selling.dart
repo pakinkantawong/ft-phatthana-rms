@@ -162,12 +162,15 @@ class SellingViewState extends State<SellingView> {
     });
   }
 
-  // ▸ ล้างตะกร้า
+  // ▸ ล้างตะกร้าและคำค้นหลังขายเสร็จ ลูกค้าคนถัดไปจะเริ่มจากรายการเต็มทันที
+  /// After a sale: the cart and the search both start empty for the next one.
   void clear() {
     if (!mounted) return;
     setState(() {
       cart.clear();
       scanned = null;
+      search.clear();
+      query = '';
     });
   }
 

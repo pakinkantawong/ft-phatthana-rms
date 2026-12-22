@@ -40,14 +40,14 @@ void main() {
   setUpAll(loadPreviewFonts);
 
   testWidgets('1. by QR nothing is confirmed by hand: a payment is asked of '
-      'the gateway for the amount now due', (t) async {
+      'the shop QR for the amount now due', (t) async {
     final f = Fake();
     addTearDown(f.store.dispose);
     final price = f.store.product('A')['price'] as int;
-    // The gateway is never reached in this test: the page that would show the
+    // The server is never reached in this test: the page that would show the
     // QR is not opened, only what is asked is looked at.
-    f.routes['/api/gateway/payments'] = (_) => ResponseBody.fromString(
-      '{"error":"ยังติดต่อ Payment Gateway ไม่ได้"}',
+    f.routes['/api/transfers'] = (_) => ResponseBody.fromString(
+      '{"error":"ติดต่อเซิร์ฟเวอร์ไม่ได้"}',
       503,
       headers: {
         Headers.contentTypeHeader: ['application/json'],
@@ -59,10 +59,10 @@ void main() {
     );
     await t.tap(find.text('สแกน QR'));
     await t.pumpAndSettle();
-    // No tick to say the money came: the gateway says so, or nobody does.
+    // No tick to say the money came: a person checks the slip, or nobody does.
     expect(find.byType(Checkbox), findsNothing);
     expect(find.byKey(const Key('qr-panel')), findsOneWidget);
-    expect(find.text('สร้าง QR ให้ลูกค้าสแกน'), findsOneWidget);
+    expect(find.text('แสดง QR ร้านให้ลูกค้าโอน'), findsOneWidget);
 
     // A price changed on another device: what is asked is the new amount, at
     // the price the page now shows.
@@ -71,14 +71,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('confirm-sale')));
     await t.pumpAndSettle();
-    expect(f.posts.single.path, '/api/gateway/payments');
+    expect(f.posts.single.path, '/api/transfers');
     expect(f.posts.single.data, {
       'cart': {'A': 1},
       'expectedPrices': {'A': price + 2000},
     });
     // No bill was asked for, and the refusal is said on the page.
     expect(
-      find.textContaining('ยังติดต่อ Payment Gateway ไม่ได้'),
+      find.textContaining('ติดต่อเซิร์ฟเวอร์ไม่ได้'),
       findsOneWidget,
     );
     // The change is named at the top of the page.

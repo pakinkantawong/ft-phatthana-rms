@@ -190,6 +190,8 @@ class _SalesReportPageState extends State<SalesReportPage> {
             child: Loader<Json>(
               key: ValueKey('${kind.name}$from$to'),
               load: () => widget.store.salesReport(from, to),
+              // A sale or a confirmed transfer on any device shows at once.
+              watch: widget.store,
               builder: (_, r, _) => _SalesReport(report: r, kind: kind),
             ),
           ),
@@ -359,87 +361,68 @@ class _SalesReport extends StatelessWidget {
         // Gross profit, from what each piece had cost when it was sold. Pieces
         // sold while no purchase price was known are said apart: no profit is
         // made up for them.
-        if (report['omise_transfers'] is Map) ...[
-          const SectionLabel('ข้อมูลรับเงินและยอดโอนจาก Omise'),
+        // FR-07.02–FR-07.04: money by transfer that a person confirmed, with
+        // its slip; what still waits for a slip or a check (not money); and
+        // confirmations that came after their round had closed, apart.
+        if (report['transfers'] is Map) ...[
+          const SectionLabel('รับโอนผ่าน QR (ตรวจสลิปแล้ว)'),
           Panel(
-            key: const Key('omise-automatic-report'),
+            key: const Key('transfer-report'),
             child: Builder(
               builder: (_) {
-                final t = Map<String, dynamic>.from(report['omise_transfers']);
-                final sync = Map<String, dynamic>.from(t['sync'] ?? {});
-                final fees = Map<String, dynamic>.from(t['charge_fees'] ?? {});
-                int n(Map values, String key) =>
-                    int.parse('${values[key] ?? 0}');
+                final t = Map<String, dynamic>.from(report['transfers']);
+                final confirmed = ((t['confirmed'] as List?) ?? const [])
+                    .cast<Map>();
+                final pending = Map<String, dynamic>.from(
+                  (t['pending'] as Map?) ?? const {},
+                );
+                final late = ((t['after_close'] as List?) ?? const [])
+                    .cast<Map>();
+                final sum = confirmed.fold<int>(
+                  0,
+                  (a, r) => a + (r['amount'] as int? ?? 0),
+                );
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (sync['enabled'] != true)
-                      const Text(
-                        'ยังใช้โหมดจำลอง QR · ข้อมูลยอดโอนและค่าธรรมเนียมจริงจะแสดงเมื่อเปิด Omise Live',
-                      )
-                    else ...[
+                    figure(
+                      'ยืนยันรับเงินแล้ว ${confirmed.length} รายการ',
+                      baht(sum),
+                    ),
+                    if ((pending['count'] as int? ?? 0) > 0)
                       Text(
-                        sync['mode'] == 'TEST'
-                            ? 'ข้อมูล Omise ทดสอบ ไม่ใช่เงินจริง'
-                            : 'บันทึกอัตโนมัติจาก Omise ไม่ต้องกรอกเอง',
+                        'ยังรอสลิปหรือรอตรวจ ${pending['count']} รายการ '
+                        '(${baht(pending['amount'] as int? ?? 0)}) ยังไม่นับเป็นเงินที่ได้รับ',
+                        key: const Key('transfer-pending'),
+                        style: const TextStyle(color: amber, fontSize: 16),
                       ),
-                      if (sync['last_success_at'] != null)
-                        Text(
-                          'ตรวจสำเร็จล่าสุด ${dateLabel(sync['last_success_at'].toString())}',
-                        )
-                      else
-                        const Text(
-                          'กำลังรอข้อมูลจาก Omise ยังไม่ถือว่าข้อมูลครบ',
+                    // FR-07.03: the time on the slip and the time it was
+                    // checked are two lines, never one.
+                    for (final r in confirmed.take(30))
+                      Padding(
+                        key: ValueKey('transfer-row-${r['reference']}'),
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          '${r['reference']} · ${baht(r['amount'] as int)} · '
+                          '${r['sale'] ?? r['exchange'] ?? 'ยังไม่มีบิล'} · ตรวจโดย ${r['confirmed_by']}'
+                          '${'${r['reference_no'] ?? ''}'.isEmpty ? '' : ' · สลิป ${r['reference_no']}'}'
+                          '${r['transferred_at'] == null ? '' : '\nโอนตามสลิป ${dateLabel('${r['transferred_at']}')}'}'
+                          '${r['confirmed_at'] == null ? '' : '\nยืนยันรับเงิน ${dateLabel('${r['confirmed_at']}')}'}',
+                          style: const TextStyle(fontSize: 15),
                         ),
-                      if (sync['backfilling'] == true)
-                        const InfoNote('กำลังดึงประวัติ ตัวเลขยังไม่ครบ'),
-                      if (sync['last_error'] != null)
-                        const InfoNote(
-                          'ดึงข้อมูลล่าสุดไม่สำเร็จ แสดงข้อมูลที่ตรวจได้ครั้งก่อน ระบบจะตรวจซ้ำอัตโนมัติ',
-                        ),
-                      if ((t['pending_transfers'] ?? 0) > 0)
-                        Text(
-                          'ยังมีรายการรอโอนทั้งหมด ${t['pending_transfers']} รายการ',
-                        ),
-                      if ((t['failed_transfers'] ?? 0) > 0)
-                        Text(
-                          'Omise แจ้งโอนไม่สำเร็จ ${t['failed_transfers']} รายการ',
-                        ),
-                      if ((t['waiting_fees'] ?? 0) > 0)
-                        Text(
-                          'รอข้อมูลค่าธรรมเนียม ${t['waiting_fees']} รายการ',
-                        ),
-                      const SizedBox(height: 8),
-                      if ((fees['count'] ?? 0) == 0 &&
-                          ((t['waiting_fees'] ?? 0) > 0 ||
-                              sync['last_success_at'] == null))
-                        const Text(
-                          'ยังไม่ทราบยอดค่าธรรมเนียม กำลังรอข้อมูล Omise',
-                        )
-                      else ...[
-                        Text(
-                          'ค่าธรรมเนียมรับชำระ เฉพาะ ${fees['count'] ?? 0} รายการที่ตรวจได้ (รวม VAT) ตามวันรับชำระ',
-                        ),
-                        figure('ยอดรับผ่าน Omise', baht(n(fees, 'gross'))),
-                        figure('ค่าธรรมเนียมรับชำระ', baht(n(fees, 'fee'))),
-                        figure('ยอดสุทธิใน Omise', baht(n(fees, 'net'))),
-                      ],
+                      ),
+                    if (late.isNotEmpty) ...[
                       const Divider(),
-                      Text(
-                        'ยอดโอนสำเร็จ ${t['count']} รายการ ตามวันที่ Omise ยืนยัน',
-                      ),
-                      if ((t['count'] ?? 0) == 0 &&
-                          (sync['last_success_at'] == null ||
-                              sync['backfilling'] == true))
-                        const Text('กำลังตรวจยอดโอน ยังไม่ถือว่ายอดเป็นศูนย์')
-                      else ...[
-                        figure('ยอดก่อนหักค่าโอน', baht(n(t, 'gross'))),
-                        figure('ค่าธรรมเนียมโอน (รวม VAT)', baht(n(t, 'fee'))),
-                        figure('ยอดโอนเข้าบัญชีร้าน', baht(n(t, 'deposited'))),
-                      ],
                       const Text(
-                        'แยกจากยอดขายและกำไรขั้นต้น ไม่บันทึกยอดขายหรือเงินลิ้นชักซ้ำ',
+                        'ยืนยันหลังปิดรอบ (รายการปรับปรุงรอบ)',
+                        style: TextStyle(fontWeight: FontWeight.w700),
                       ),
+                      for (final a in late)
+                        Text(
+                          '${a['number']} · รอบ ${a['business_date']} · ${baht(a['amount'] as int)} · '
+                          '${a['status'] == 'APPROVED' ? 'อนุมัติแล้ว' : 'รออนุมัติ'}',
+                          style: const TextStyle(fontSize: 15),
+                        ),
                     ],
                   ],
                 );

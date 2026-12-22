@@ -354,3 +354,118 @@ class _UserEditorState extends State<UserEditor> with FormMemory {
     ),
   );
 }
+
+// ▸ ━━ ส่วน: ข้อความแจ้งเรื่องข้อมูลส่วนบุคคล (ผู้จัดการแก้ได้) ━━
+/// The privacy notice (SRS T02 DR-04/DR-05): the text everyone reads once, who
+/// has read the newest one, and the manager's new version. Each new version is
+/// read again by everyone.
+class PrivacyNoticePage extends StatefulWidget {
+  const PrivacyNoticePage({super.key, required this.store});
+  final PosStore store;
+  @override
+  State<PrivacyNoticePage> createState() => _PrivacyNoticePageState();
+}
+
+class _PrivacyNoticePageState extends State<PrivacyNoticePage> {
+  final body = TextEditingController();
+  late Future<Json> data = load();
+  bool saving = false;
+
+  Future<Json> load() async {
+    final d = await widget.store.privacyHistory();
+    final rows = (d['rows'] as List).cast<Map>();
+    if (rows.isNotEmpty && body.text.isEmpty) {
+      body.text = '${rows.first['body']}';
+    }
+    return d;
+  }
+
+  @override
+  void dispose() {
+    body.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (body.text.trim().length < 20) {
+      toast(context, 'พิมพ์ข้อความอย่างน้อย 20 ตัวอักษร');
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      await widget.store.savePrivacy(body.text.trim());
+      if (!mounted) return;
+      toast(
+        context,
+        'บันทึกฉบับใหม่แล้ว ทุกคนจะเห็นข้อความนี้เมื่อเข้าสู่ระบบครั้งถัดไป',
+      );
+      setState(() => data = load());
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+    if (mounted) setState(() => saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => PageFrame(
+    title: 'ข้อความเรื่องข้อมูลส่วนบุคคล',
+    store: widget.store,
+    busy: saving,
+    bottom: FilledButton.icon(
+      key: const Key('privacy-save'),
+      onPressed: saving ? null : save,
+      icon: const Icon(Icons.save_outlined),
+      label: const Text('บันทึกเป็นฉบับใหม่'),
+    ),
+    child: FutureBuilder<Json>(
+      future: data,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(
+            child: LoadFailed(
+              '${snap.error}',
+              onRetry: () => setState(() => data = load()),
+            ),
+          );
+        }
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final rows = (snap.data!['rows'] as List).cast<Map>();
+        final acks = (snap.data!['acks'] as List).cast<Map>();
+        final newest = rows.isEmpty ? null : rows.first['version'];
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const InfoNote(
+              'ข้อความนี้แสดงให้ทุกคนอ่านและกดรับทราบหนึ่งครั้ง ถ้าแก้ข้อความ ทุกคนจะต้องอ่านและกดรับทราบใหม่',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('privacy-editor'),
+              controller: body,
+              minLines: 8,
+              maxLines: 20,
+              maxLength: 4000,
+              decoration: const InputDecoration(labelText: 'ข้อความ'),
+            ),
+            const SectionLabel('ใครรับทราบฉบับล่าสุดแล้ว'),
+            for (final u in acks)
+              Text(
+                '${u['name']} · '
+                '${u['privacy_version'] == newest ? 'รับทราบแล้ว ${dateLabel('${u['privacy_ack_at']}')}' : 'ยังไม่รับทราบฉบับล่าสุด'}',
+                style: const TextStyle(fontSize: 16),
+              ),
+            const SectionLabel('ฉบับก่อนหน้า'),
+            for (final r in rows)
+              Text(
+                'ฉบับที่ ${r['version']} · ${dateLabel('${r['created_at']}')}'
+                '${r['created_by'] == null ? ' · ข้อความตั้งต้นของระบบ' : ' · ${r['created_by']}'}',
+                style: const TextStyle(fontSize: 15),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}

@@ -420,10 +420,14 @@ class EvidenceField extends StatefulWidget {
     required this.onChanged,
     this.label = 'แนบรูปหลักฐาน',
     this.picker,
+    this.imagesOnly = false,
   });
   final PosStore store;
   final ValueChanged<String?> onChanged;
   final String label;
+
+  /// Slips and the shop's QR are pictures only (JPEG or PNG), not PDF.
+  final bool imagesOnly;
 
   /// Where the picture comes from; the camera or the gallery when null.
   /// Tests give their own.
@@ -474,11 +478,17 @@ class _EvidenceFieldState extends State<EvidenceField> {
     try {
       final file = await openFile(
         acceptedTypeGroups: [
-          const XTypeGroup(
-            label: 'JPEG PNG PDF',
-            extensions: ['jpg', 'jpeg', 'png', 'pdf'],
-            mimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
-          ),
+          widget.imagesOnly
+              ? const XTypeGroup(
+                  label: 'JPEG PNG',
+                  extensions: ['jpg', 'jpeg', 'png'],
+                  mimeTypes: ['image/jpeg', 'image/png'],
+                )
+              : const XTypeGroup(
+                  label: 'JPEG PNG PDF',
+                  extensions: ['jpg', 'jpeg', 'png', 'pdf'],
+                  mimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
+                ),
         ],
       );
       if (file == null || !mounted) return;
@@ -486,6 +496,9 @@ class _EvidenceFieldState extends State<EvidenceField> {
         throw const PosError('แนบไฟล์ไม่เกิน 5 MB');
       }
       final data = await file.readAsBytes();
+      if (widget.imagesOnly && evidencePdf(data)) {
+        throw const PosError('ต้องเป็นรูป JPEG หรือ PNG เท่านั้น');
+      }
       if (mounted) await send(data);
     } catch (e) {
       if (mounted) toast(context, e);
@@ -601,16 +614,21 @@ class _EvidenceFieldState extends State<EvidenceField> {
               label: Text(bytes == null ? 'ถ่ายรูป' : 'ถ่ายรูปใหม่'),
             ),
             TextButton.icon(
+              key: const Key('evidence-gallery'),
               onPressed: uploading ? null : () => pick(ImageSource.gallery),
               icon: const Icon(Icons.photo_library_outlined),
               label: const Text('เลือกรูปในเครื่อง'),
             ),
-            TextButton.icon(
-              key: const Key('evidence-file'),
-              onPressed: uploading ? null : pickFile,
-              icon: const Icon(Icons.attach_file),
-              label: const Text('เลือกไฟล์ JPEG PNG หรือ PDF'),
-            ),
+            // Pictures only (slip, shop QR): two buttons, take or choose.
+            // The file button is for PDF evidence; for pictures it opened
+            // nearly the same list as the one above, without shrinking them.
+            if (!widget.imagesOnly)
+              TextButton.icon(
+                key: const Key('evidence-file'),
+                onPressed: uploading ? null : pickFile,
+                icon: const Icon(Icons.attach_file),
+                label: const Text('เลือกไฟล์ JPEG PNG หรือ PDF'),
+              ),
             if (bytes != null && !uploading)
               TextButton.icon(
                 key: const Key('evidence-remove'),
