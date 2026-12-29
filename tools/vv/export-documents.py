@@ -90,15 +90,13 @@ def build(source, target, slides=False, export_date='2026-11-26', status='DRAFT'
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--renderer', required=True, type=Path)
-    parser.add_argument('--only', nargs='+', choices=['SRS-T02', 'SDD-T02', 'slides'])
+    parser.add_argument('--only', nargs='+', choices=['slides'])
     parser.add_argument('--date', default='2026-11-26', type=lambda value: date.fromisoformat(value).isoformat())
     parser.add_argument('--status', choices=['DRAFT', 'REVIEW'], default='DRAFT')
     args = parser.parse_args()
     qa = ROOT / '.review/vv'
     qa.mkdir(parents=True, exist_ok=True)
     specs = [
-        ('docs/srs/SRS-T02.md', 'docs/srs/SRS-T02.docx', 'docs/srs/SRS-T02.pdf', False),
-        ('docs/design/SDD-T02.md', 'docs/design/SDD-T02.docx', 'docs/design/SDD-T02.pdf', False),
         ('docs/vv/showcase/slides.md', '.review/vv/slides.docx', 'docs/vv/showcase/slides.pdf', True),
     ]
     for source, word, pdf, slides in specs:

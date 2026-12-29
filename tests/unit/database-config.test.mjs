@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseConfig } from '../database.mjs';
+import { databaseConfig } from '../../backend/database.mjs';
 test('missing database config cannot silently connect to default local postgres', () => {
   assert.throws(() => databaseConfig({}), /required/);
 });

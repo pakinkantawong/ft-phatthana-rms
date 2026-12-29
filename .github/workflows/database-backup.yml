@@ -53,7 +53,7 @@ jobs:
           RESTORE_HOST: restore
           RESTORE_PASSWORD: isolated-ephemeral-restore-only
           BACKUP_OUTPUT: backup-output
-        run: python3 scripts/cloud_backup.py
+        run: python3 tools/cloud-backup/scripts/cloud_backup.py
       - name: Store only encrypted archive and verification manifest
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

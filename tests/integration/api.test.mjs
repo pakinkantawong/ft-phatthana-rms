@@ -11,21 +11,21 @@ import { once } from 'node:events';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { WebSocket } from 'ws';
-import { createApp, API_VERSION, MIN_APP, OUTDATED, vatOf, ISSUER, RECEIPT_TITLE, insertSale } from '../app.mjs';
-import { visitorAddress } from '../auth.mjs';
-import { migrate } from '../migrate.mjs';
-import { applyViews } from '../migration-runner.mjs';
-import { runMigrations } from '../migration-runner.mjs';
-import { setupShopUsers, accounts } from '../scripts/setup-shop-users.mjs';
-import { setPassword } from '../scripts/set-password.mjs';
-import { clearData, summary } from '../scripts/clear-test-data.mjs';
-import { missingOpening, writeOpening } from '../scripts/opening-balance.mjs';
-import { reconcile } from '../scripts/reconcile.mjs';
-import { labelCode } from '../labels.mjs';
-import { parseCsv, readProposal, importProducts } from '../scripts/import-products.mjs';
-import { stockForms, readCounts, importOpening } from '../scripts/opening-stock.mjs';
-import { setAlertPoints } from '../scripts/set-alert-points.mjs';
-import { clock } from '../app.mjs';
+import { createApp, API_VERSION, MIN_APP, OUTDATED, vatOf, ISSUER, RECEIPT_TITLE, insertSale } from '../../backend/app.mjs';
+import { visitorAddress } from '../../backend/auth.mjs';
+import { migrate } from '../../backend/migrate.mjs';
+import { applyViews } from '../../backend/migration-runner.mjs';
+import { runMigrations } from '../../backend/migration-runner.mjs';
+import { setupShopUsers, accounts } from '../../backend/scripts/setup-shop-users.mjs';
+import { setPassword } from '../../backend/scripts/set-password.mjs';
+import { clearData, summary } from '../../backend/scripts/clear-test-data.mjs';
+import { missingOpening, writeOpening } from '../../backend/scripts/opening-balance.mjs';
+import { reconcile } from '../../backend/scripts/reconcile.mjs';
+import { labelCode } from '../../backend/labels.mjs';
+import { parseCsv, readProposal, importProducts } from '../../backend/scripts/import-products.mjs';
+import { stockForms, readCounts, importOpening } from '../../backend/scripts/opening-stock.mjs';
+import { setAlertPoints } from '../../backend/scripts/set-alert-points.mjs';
+import { clock } from '../../backend/app.mjs';
 
 // Never use DATABASE_URL: every run owns a fresh loopback-only PostgreSQL cluster.
 let directory, database, pool, server, wss, base, staff, manager;
@@ -561,7 +561,7 @@ test('legacy upgrade and repeat preserve receipt, stock, request and sequence; d
   const c = await pool.connect();
   try {
     await c.query(`SET search_path TO ${schema}`);
-    await c.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
+    await c.query(await readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8'));
     const uid = randomUUID(),
       sid = randomUUID(),
       key = randomUUID();
@@ -2109,8 +2109,8 @@ test('stock that stays after a clear starts the new ledger; stock without histor
 });
 
 test('every module the service loads is named in the files the cloud image is built from', async () => {
-  const { serviceModules, modulesNotInImage } = await import('../image-files.mjs');
-  const folder = fileURLToPath(new URL('..', import.meta.url));
+  const { serviceModules, modulesNotInImage } = await import('../../backend/image-files.mjs');
+  const folder = fileURLToPath(new URL('../../backend/', import.meta.url));
   const loaded = await serviceModules(folder);
   // The check follows the imports: it sees the modules that make up the service today.
   for (const f of ['server.mjs', 'app.mjs', 'operations.mjs', 'exchanges.mjs', 'transfers.mjs'])

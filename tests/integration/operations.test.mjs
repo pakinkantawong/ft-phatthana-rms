@@ -13,11 +13,11 @@ import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { WebSocket } from 'ws';
-import { createApp, MIN_APP, clock, roundOf, closesAt } from '../app.mjs';
-import { migrate } from '../migrate.mjs';
-import { reconcile } from '../scripts/reconcile.mjs';
-import { amountQr, storeQrProblem } from '../transfers.mjs';
-import { retention, MASK } from '../scripts/retention.mjs';
+import { createApp, MIN_APP, clock, roundOf, closesAt } from '../../backend/app.mjs';
+import { migrate } from '../../backend/migrate.mjs';
+import { reconcile } from '../../backend/scripts/reconcile.mjs';
+import { amountQr, storeQrProblem } from '../../backend/transfers.mjs';
+import { retention, MASK } from '../../backend/scripts/retention.mjs';
 
 // Own loopback cluster, like api.test.mjs; never reads DATABASE_URL.
 let directory, database, pool, server, base, staff, manager, staff2, wss;

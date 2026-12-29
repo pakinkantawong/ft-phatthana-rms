@@ -11,7 +11,7 @@
 - หน่วยงานที่ร่วมโครงงาน: ร้าน F.T. พัฒนา เป็นแหล่งความต้องการและกลุ่มผู้ใช้เป้าหมายสำหรับ UAT
 - สถานะ ณ 14 ธันวาคม 2569: API รุ่น `2.19.0` มี source และชุดทดสอบแล้ว มีชุดแผน/ออกแบบ/รายงาน V&V และผล CI ล่าสุด; หลักฐานไม่ได้กำหนดหมายเลข Sprint ผล inspection ข้ามทีมและ UAT ยังรอเก็บจริง
 - ระบบที่ deploy แล้ว: **[เปิดเว็บโปรเจค](https://ft-phatthana-rms.onrender.com/)** บน Render; หน้าเว็บตอบ HTTP 200 เมื่อ 14 ธันวาคม 2569 การเปิดหน้าเว็บได้ยังไม่ใช่ผลผ่าน UAT
-- ข้อกำหนดปัจจุบัน: **[SRS-T02.docx](docs/srs/SRS-T02.docx)** และ [PDF](docs/srs/SRS-T02.pdf) ฉบับ 1.1 วันที่ 10 ธันวาคม 2569 ([tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1)); [บันทึก baseline ของฉบับ 1.0 เดิม](docs/vv/srs-current-baseline.md)
+- ข้อกำหนดปัจจุบัน: **[SRS-T02.docx](docs/srs/SRS-T02.docx)** และ [PDF](docs/srs/SRS-T02.pdf) ฉบับ 1.1 วันที่ 10 ธันวาคม 2569 ([tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1)); [บันทึก baseline ของฉบับ 1.0 เดิม](docs/srs/v1.0/README.md)
 
 **ส่วนที่ต้องปรับให้ตรงกัน:** โค้ดรุ่น 2.19.0 ใช้ QR ของร้านที่มียอดของรายการและให้พนักงานตรวจสลิป ตาม SRS 1.2 และไม่มี Omise adapter/webhook แล้ว แต่เอกสาร V&V บางส่วนยังอ้างรุ่น 2.16.12 และ Omise จึงต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ จุดที่ต้องปรับจากโค้ดจริงอยู่ใต้ตารางที่ 3 ของ [SDD 0.1](docs/design/SDD-T02.pdf) ส่วน [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md) เป็นบันทึกก่อนเปลี่ยนรุ่น
 
@@ -62,7 +62,7 @@ npm run migrate
 npm start
 ```
 
-เปิด [http://127.0.0.1:3200](http://127.0.0.1:3200) เว็บใช้ build ใน `web/` ส่วน source อยู่ใน `app/` ตัวแปรคลาวด์ดู [.env.cloud.example](.env.cloud.example) และขั้นตอนสำรองข้อมูลดู [คู่มือปฏิบัติการ](docs/OPERATIONS.md)
+เปิด [http://127.0.0.1:3200](http://127.0.0.1:3200) เว็บใช้ build ใน `web/` ส่วน source อยู่ใน `app/` ตัวแปรคลาวด์ดู [.env.cloud.example](.env.cloud.example) และขั้นตอนสำรองข้อมูลดู [คู่มือปฏิบัติการ](docs/ops/OPERATIONS.md)
 
 รันชุดทดสอบ:
 
@@ -78,7 +78,18 @@ flutter test --coverage
 
 API/integration tests ใช้ PostgreSQL ชั่วคราวและข้อมูลสังเคราะห์ ผล UAT บนอุปกรณ์จริงต้องเก็บแยกจาก automated tests รายงาน coverage อยู่ใน CI artifacts และ `docs/vv/cp3/`
 
-โครงสร้าง source: `*.mjs` คือ API, `migrations/` และ `views/` คือฐานข้อมูล, `app/` คือ Flutter, `web/` คือเว็บ build, `test/` คือ Node tests และ `tests/` คือจุดเรียกชุดทดสอบ V&V เมื่อแก้ Flutter ต้อง build และอัปเดต `web/` จาก `app/build/web/` พร้อมตรวจรุ่น API/client ก่อน deploy
+โครงสร้าง repo:
+
+| โฟลเดอร์ | คืออะไร |
+|---|---|
+| `backend/` | API (Node.js), ฐานข้อมูล (`migrations/`, `views/`, `schema.sql`) และสคริปต์ดูแลระบบ (`scripts/`) |
+| `app/` | source หน้าเว็บ Flutter และ widget tests |
+| `web/` | หน้าเว็บที่ build แล้ว Render ใช้ชุดนี้ ไม่แก้ด้วยมือ |
+| `tests/` | `unit/` และ `integration/` ของ backend |
+| `docs/` | เอกสารส่งงาน: `srs/`, `design/`, `vv/` และคู่มือดูแลระบบใน `ops/` |
+| `tools/` | เครื่องมือตรวจชุดส่งงาน (`vv/`) และงานสำรองฐานข้อมูล (`cloud-backup/`) |
+
+`Dockerfile`, `render.yaml` และ `package.json` อยู่ที่รากเพราะ Render และ npm อ่านจากตรงนั้น เมื่อแก้ Flutter ต้อง build และอัปเดต `web/` จาก `app/build/web/` พร้อมตรวจรุ่น API/client ก่อน deploy
 
 ## 4. เอกสารของโครงงาน
 
@@ -99,11 +110,10 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 | CP4 ผล integration/system/UAT/NFR | [cp4/](docs/vv/cp4/) | [Execution report](docs/vv/cp4/test-execution-report.md); ผลอุปกรณ์/UAT ไม่รวมในรอบนี้ |
 | CP5 สรุป V&V | [cp5/](docs/vv/cp5/) | [Completion report](docs/vv/cp5/test-completion-report.md) เทียบ exit criteria; NO-GO ต่อการรับรองทั้งระบบ |
 | D10/D11 กรณีทดสอบปัจจุบัน | [test-cases/](docs/vv/test-cases/), [RTM](docs/vv/rtm-srs-v1.1.md) | 20 D10 subcases และ GWT/state cases ตาม SRS 1.1 |
-| ประวัติกรณีทดสอบและ RTM เดิม | [62 ข้อเดิม](docs/vv/archive/requirements-cases-legacy.md), [rtm.csv](docs/vv/rtm.csv) | เก็บเพื่อย้อนตรวจ ไม่ใช่ coverage ของ SRS 1.1 |
+| เอกสารรุ่นเก่าที่เอาออก | [tag before-tidy-2026-12-29](https://github.com/pakinkantawong/ft-phatthana-rms/tree/before-tidy-2026-12-29) | ภาพของ repo ก่อนจัดโครงสร้าง 29 ธ.ค. 2569 |
 | ข้อมูลทดสอบและแผน UAT | [test-data-plan.md](docs/vv/test-data-plan.md), [uat-plan.md](docs/vv/uat-plan.md) | แผน รอปรับตาม SRS 1.1 และรันทดสอบ |
 | RCA และ Showcase | [rca.md](docs/vv/rca.md), [showcase/](docs/vv/showcase/) | RCA 3 defect ชุดส่งงานที่ตรวจพบจริง; Showcase PDF ยังเป็นร่างเดิม |
-| คู่มือและหลักฐานระบบเดิม | [OPERATIONS.md](docs/OPERATIONS.md), [UAT-PLAN.md](docs/UAT-PLAN.md), [SECURITY-VERIFICATION.md](docs/SECURITY-VERIFICATION.md), [AUTOMATIC-OMISE.md](docs/AUTOMATIC-OMISE.md) | เอกสาร implementation/ผลเก่า อ่านร่วมกับสถานะเทียบ SRS |
-| คู่มือรูปเล่ม | [thesis-handbook.pdf](docs/reference/thesis-handbook.pdf) | เอกสารอ้างอิง |
+| คู่มือดูแลระบบและข้อกำหนดเพิ่มเติม | [OPERATIONS.md](docs/ops/OPERATIONS.md), [SECURITY-VERIFICATION.md](docs/ops/SECURITY-VERIFICATION.md), [REQUIREMENTS-ADDENDUM.md](docs/ops/REQUIREMENTS-ADDENDUM.md) | คู่มือและผลตรวจรุ่น 2.16.11 อ่านร่วมกับสถานะเทียบ SRS |
 
 ## 5. การทำงานร่วมกันและการแจ้งข้อบกพร่อง
 
