@@ -6,8 +6,8 @@
 
 | เอกสาร | ไฟล์ | ฉบับ/สถานะ |
 |---|---|---|
-| SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.2 วันที่ 14 ธ.ค. 2569; [บันทึกฉบับ 1.0](srs/v1.0/README.md) |
-| RTM | [RTM-T02.csv](srs/RTM-T02.csv) | ทะเบียนตาม SRS 1.2 รอผลทดสอบ |
+| SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.1 วันที่ 27 ธ.ค. 2569; [บันทึกฉบับ 1.0](srs/v1.0/README.md) |
+| RTM | [RTM-T02.csv](srs/RTM-T02.csv) | 163 ข้อตาม SRS 1.1 วันที่ 27 ธ.ค. 2569 รอผลทดสอบ |
 | การเทียบขอบเขตใหม่กับของเดิม | [srs-v1.1-alignment.md](vv/srs-v1.1-alignment.md) | QR ร้าน/ตรวจสลิปด้วยคนต่างจาก Omise ในโค้ดเดิม |
 | SDD | [Word](design/SDD-T02.docx), [PDF](design/SDD-T02.pdf) | 0.1 วันที่ 14 ธ.ค. 2569 (D08-A); [SDD 1.0 เดิม](design/v1.0/SDD-T02.md) |
 | สถาปัตยกรรม/ER/API | [design/](design/) | แผนภาพและ OpenAPI บางส่วน |
