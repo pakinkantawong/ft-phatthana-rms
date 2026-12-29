@@ -13,7 +13,7 @@
 - ระบบที่ deploy แล้ว: **[เปิดเว็บโปรเจค](https://ft-phatthana-rms.onrender.com/)** บน Render; หน้าเว็บตอบ HTTP 200 เมื่อ 14 ธันวาคม 2569 การเปิดหน้าเว็บได้ยังไม่ใช่ผลผ่าน UAT
 - ข้อกำหนดปัจจุบัน: **[SRS-T02.docx](docs/srs/SRS-T02.docx)** และ [PDF](docs/srs/SRS-T02.pdf) ฉบับ 1.1 วันที่ 27 ธันวาคม 2569 (ชุดที่ส่ง CP1 วันที่ 10 ธันวาคมอยู่ที่ [tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1)); [บันทึก baseline ของฉบับ 1.0 เดิม](docs/srs/v1.0/README.md)
 
-**ส่วนที่ต้องปรับให้ตรงกัน:** โค้ดรุ่น 2.19.0 ใช้ QR ของร้านที่มียอดของรายการและให้พนักงานตรวจสลิป ตาม SRS และไม่มี Omise adapter/webhook แล้ว แต่เอกสาร V&V บางส่วนยังอ้างรุ่น 2.16.12 และ Omise จึงต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ จุดที่ต้องปรับจากโค้ดจริงอยู่ใต้ตารางที่ 3 ของ [SDD 0.1](docs/design/SDD-T02.pdf) ส่วน [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md) เป็นบันทึกก่อนเปลี่ยนรุ่น
+**ส่วนที่ต้องปรับให้ตรงกัน:** โค้ดรุ่น 2.19.0 ใช้ QR ของร้านที่มียอดของรายการและให้พนักงานตรวจสลิป ตาม SRS และไม่มี Omise adapter/webhook แล้ว แต่เอกสาร V&V บางส่วนยังอ้างรุ่น 2.16.12 และ Omise จึงต้องเทียบขอบเขตใหม่ก่อนรับรองระบบ จุดที่ต้องปรับจากโค้ดจริงอยู่ใต้ตารางที่ 3 ของ [SDD 0.1](https://github.com/pakinkantawong/ft-phatthana-rms/blob/before-tidy-2026-12-29/docs/design/SDD-T02.pdf) ส่วน [สถานะเทียบ SRS กับระบบ](docs/vv/srs-v1.1-alignment.md) เป็นบันทึกก่อนเปลี่ยนรุ่น
 
 ## 2. ทีมและหน้าที่
 
@@ -99,7 +99,7 @@ API/integration tests ใช้ PostgreSQL ชั่วคราวและข�
 | D05 แบบเสนอโครงงาน SE02 | [proposal.pdf](docs/srs/proposal.pdf), [proposal.docx](docs/srs/proposal.docx) | ฉบับสมบูรณ์ล่าสุดที่เจ้าของส่งให้ 6 ธ.ค. 2569; ใช้ไฟล์ต้นฉบับโดยไม่แปลงหรือแก้เนื้อหา |
 | SRS และ RTM ปัจจุบัน | [SRS-T02.docx](docs/srs/SRS-T02.docx), [PDF](docs/srs/SRS-T02.pdf), [RTM หลัก](docs/srs/RTM-T02.csv) | 1.1 วันที่ 27 ธ.ค. 2569; 116 FR, 16 NFR และ 31 DR/UI/SI; ชุดที่ส่ง CP1 อยู่ที่ [tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1) |
 | สถานะเทียบ SRS กับระบบ | [srs-v1.1-alignment.md](docs/vv/srs-v1.1-alignment.md) | ขอบเขต QR/สลิปและงานก่อนรับรอง |
-| เอกสารออกแบบ | [docs/design/](docs/design/) | SDD ฉบับ 0.1 วันที่ 14 ธ.ค. 2569 ตาม SRS 1.2 เดิม (ขอบเขต D08-A) ยังไม่ปรับตาม SRS 1.1 วันที่ 27 ธ.ค.; บท 4–8 และ OpenAPI ฉบับเต็มรอ D08-B และ D08-C |
+| เอกสารออกแบบ | [SDD-T02.docx](docs/design/SDD-T02.docx), [PDF](docs/design/SDD-T02.pdf), [openapi.yaml](docs/design/openapi.yaml) | ฉบับ 1.0 (D08-B) ตาม SRS 1.1 วันที่ 27 ธ.ค. 2569; มีคำถามค้าง 14 ข้อ และยังไม่ใส่ tag |
 | V&V Profile | [00-vv-profile.md](docs/vv/00-vv-profile.md) | 1.1 วันที่ 6 ธ.ค. 2569 |
 | ใบงานกรณีศึกษา | [01-case-analysis.pdf](docs/vv/01-case-analysis.pdf) | D03 ใบงานที่มีอยู่ใน repo |
 | Issue tracker | [d04-issue-tracker.md](docs/vv/d04-issue-tracker.md) | D04 วิธีบันทึกข้อบกพร่อง |

@@ -1,0 +1,872 @@
+﻿Table,Column,Data type,Nullable,Default,Constraints
+users,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+users,username,varchar(50),NO,—,NOT NULL; UNIQUE (username)
+users,full_name,varchar(150),NO,—,NOT NULL
+users,password_hash,varchar(255),NO,—,NOT NULL
+users,role,varchar(20),NO,—,"NOT NULL; CHECK (role IN ('MANAGER', 'ACCOUNTANT', 'SALES'))"
+users,is_active,boolean,NO,TRUE,"NOT NULL; CHECK (is_active,disabled_at | ระงับใช้ต้องระบุเวลา)"
+users,last_login_at,timestamptz,YES,—,
+users,disabled_at,timestamptz,YES,—,"CHECK (disabled_at,disabled_by | ระบุคู่กัน)"
+users,disabled_by,bigint,YES,—,FOREIGN KEY (disabled_by) REFERENCES users(id)
+users,privacy_notice_id,bigint,YES,—,"FOREIGN KEY (privacy_notice_id) REFERENCES privacy_notices(id); CHECK (privacy_notice_id,privacy_ack_at | ระบุคู่กัน)"
+users,privacy_ack_at,timestamptz,YES,—,
+users,version,integer,NO,1,NOT NULL; CHECK (version>0)
+users,created_by,bigint,YES,—,FOREIGN KEY (created_by) REFERENCES users(id)
+users,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+users,updated_at,timestamptz,NO,—,NOT NULL
+sessions,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+sessions,user_id,bigint,NO,—,NOT NULL; FOREIGN KEY (user_id) REFERENCES users(id)
+sessions,token_hash,varchar(128),NO,—,NOT NULL; UNIQUE (token_hash)
+sessions,csrf_token_hash,varchar(128),NO,—,NOT NULL
+sessions,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+sessions,last_seen_at,timestamptz,NO,—,NOT NULL; CHECK (last_seen_at>=created_at)
+sessions,expires_at,timestamptz,NO,—,NOT NULL; CHECK (expires_at>created_at)
+sessions,revoked_at,timestamptz,YES,—,"CHECK (revoked_at>=created_at); CHECK (revoked_at,revoke_reason | ระบุคู่กัน)"
+sessions,revoke_reason,text,YES,—,
+requests,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+requests,request_key,uuid,NO,—,NOT NULL
+requests,user_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (user_id) REFERENCES users(id); UNIQUE (user_id,operation,request_key)"
+requests,operation,varchar(80),NO,—,NOT NULL
+requests,payload_hash,varchar(128),NO,—,NOT NULL
+requests,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PROCESSING', 'COMMITTED', 'FAILED'))"
+requests,response_code,integer,YES,—,"CHECK (response_code,100,599 | 100 ถึง 599)"
+requests,response_data,jsonb,YES,—,
+requests,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+requests,completed_at,timestamptz,YES,—,CHECK (completed_at>=created_at)
+login_failures,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+login_failures,account_key_hash,varchar(128),NO,—,"NOT NULL; UNIQUE (account_key_hash,ip_key_hash)"
+login_failures,ip_key_hash,varchar(128),NO,—,NOT NULL
+login_failures,user_id,bigint,YES,—,FOREIGN KEY (user_id) REFERENCES users(id)
+login_failures,attempt_count,integer,NO,—,NOT NULL; CHECK (attempt_count>0)
+login_failures,window_started_at,timestamptz,NO,—,NOT NULL
+login_failures,last_attempt_at,timestamptz,NO,—,NOT NULL; CHECK (last_attempt_at>=window_started_at)
+audit_logs,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+audit_logs,event_id,uuid,NO,—,NOT NULL; UNIQUE (event_id)
+audit_logs,event_group,varchar(10),NO,—,"NOT NULL; CHECK (event_group IN ('AL-01', 'AL-02', 'AL-03', 'AL-04', 'AL-05', 'AL-06', 'AL-07', 'AL-08', 'AL-09', 'AL-10'))"
+audit_logs,actor_type,varchar(15),NO,—,"NOT NULL; CHECK (actor_type IN ('USER', 'SYSTEM')); CHECK (actor_type,actor_id | งานระบบเว้นผู้ทำได้)"
+audit_logs,actor_id,bigint,YES,—,FOREIGN KEY (actor_id) REFERENCES users(id)
+audit_logs,action,varchar(100),NO,—,NOT NULL
+audit_logs,entity_type,varchar(80),NO,—,NOT NULL
+audit_logs,entity_reference,varchar(120),NO,—,NOT NULL
+audit_logs,request_id,bigint,YES,—,FOREIGN KEY (request_id) REFERENCES requests(id)
+audit_logs,result,varchar(20),NO,—,"NOT NULL; CHECK (result IN ('SUCCESS', 'REJECTED', 'FAILED'))"
+audit_logs,before_data,jsonb,YES,—,
+audit_logs,after_data,jsonb,YES,—,
+audit_logs,reason,text,YES,—,
+audit_logs,approved_by,bigint,YES,—,FOREIGN KEY (approved_by) REFERENCES users(id)
+audit_logs,occurred_at,timestamptz,NO,—,NOT NULL
+privacy_notices,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+privacy_notices,notice_type,varchar(30),NO,—,"NOT NULL; UNIQUE (notice_type,version); CHECK (notice_type IN ('INTERNAL', 'SLIP_NOTICE'))"
+privacy_notices,version,varchar(20),NO,—,NOT NULL
+privacy_notices,body,text,NO,—,NOT NULL; CHECK (body | ห้ามว่าง)
+privacy_notices,effective_at,timestamptz,NO,—,NOT NULL
+privacy_notices,retired_at,timestamptz,YES,—,CHECK (retired_at>effective_at)
+privacy_notices,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+privacy_notices,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+product_categories,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+product_categories,code,varchar(20),NO,—,NOT NULL; UNIQUE (code); CHECK (code | ห้ามว่าง)
+product_categories,name,varchar(100),NO,—,NOT NULL; UNIQUE (name); CHECK (name | ห้ามว่าง)
+product_categories,is_active,boolean,NO,TRUE,NOT NULL
+product_categories,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+product_categories,updated_at,timestamptz,NO,—,NOT NULL
+brands,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+brands,code,varchar(30),NO,—,NOT NULL; UNIQUE (code); CHECK (code | ห้ามว่าง)
+brands,name,varchar(120),NO,—,NOT NULL; UNIQUE (name); CHECK (name | ห้ามว่าง)
+brands,is_active,boolean,NO,TRUE,NOT NULL
+brands,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+brands,updated_at,timestamptz,NO,—,NOT NULL
+product_models,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+product_models,store_code,varchar(50),NO,—,NOT NULL; UNIQUE (store_code); CHECK (store_code | ห้ามว่าง); CHECK (store_code | ห้ามขึ้นต้นด้วย BOX:)
+product_models,name,varchar(200),NO,—,NOT NULL; CHECK (name | ห้ามว่าง)
+product_models,model_name,varchar(150),YES,—,
+product_models,category_id,bigint,NO,—,NOT NULL; FOREIGN KEY (category_id) REFERENCES product_categories(id)
+product_models,brand_id,bigint,NO,—,NOT NULL; FOREIGN KEY (brand_id) REFERENCES brands(id)
+product_models,image_file_id,bigint,YES,—,FOREIGN KEY (image_file_id) REFERENCES stored_files(id)
+product_models,is_active,boolean,NO,TRUE,NOT NULL
+product_models,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+product_models,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+product_models,updated_at,timestamptz,NO,—,NOT NULL
+products,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+products,sku_code,varchar(50),NO,—,NOT NULL; UNIQUE (sku_code); CHECK (sku_code | ห้ามว่าง); CHECK (sku_code | ห้ามขึ้นต้นด้วย BOX:)
+products,model_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (model_id) REFERENCES product_models(id); UNIQUE (model_id,color,size)"
+products,color,varchar(60),NO,—,NOT NULL; CHECK (color | ห้ามว่าง)
+products,size,varchar(40),NO,—,NOT NULL; CHECK (size | ห้ามว่าง)
+products,unit,varchar(30),NO,—,NOT NULL
+products,retail_price,"numeric(14,2)",YES,—,CHECK (retail_price>=0)
+products,price_confirmed_by,bigint,YES,—,"FOREIGN KEY (price_confirmed_by) REFERENCES users(id); CHECK (price_confirmed_by,price_confirmed_at | ระบุคู่กัน); CHECK (price_confirmed_by,retail_price | ถ้าระบุต้องมี retail_price)"
+products,price_confirmed_at,timestamptz,YES,—,
+products,is_active,boolean,NO,TRUE,NOT NULL
+products,version,integer,NO,1,NOT NULL; CHECK (version>0)
+products,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+products,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+products,updated_at,timestamptz,NO,—,NOT NULL
+product_barcodes,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+product_barcodes,product_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id); UNIQUE (product_id,barcode); UNIQUE (product_id) WHERE barcode_type = 'INTERNAL'"
+product_barcodes,barcode,varchar(100),NO,—,NOT NULL; UNIQUE (barcode) WHERE barcode_type = 'INTERNAL'; CHECK (barcode | ห้ามว่าง); CHECK (barcode | ห้ามขึ้นต้นด้วย BOX:)
+product_barcodes,barcode_type,varchar(15),NO,—,"NOT NULL; CHECK (barcode_type IN ('FACTORY', 'INTERNAL'))"
+product_barcodes,is_active,boolean,NO,TRUE,"NOT NULL; CHECK (is_active,disabled_at | ระงับใช้ต้องระบุเวลา)"
+product_barcodes,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+product_barcodes,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+product_barcodes,disabled_at,timestamptz,YES,—,
+price_tiers,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+price_tiers,product_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id); UNIQUE (product_id,min_quantity) WHERE is_active"
+price_tiers,min_quantity,integer,NO,—,NOT NULL; CHECK (min_quantity>0)
+price_tiers,unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (unit_price>=0)
+price_tiers,confirmed_by,bigint,NO,—,NOT NULL; FOREIGN KEY (confirmed_by) REFERENCES users(id)
+price_tiers,confirmed_at,timestamptz,NO,—,NOT NULL
+price_tiers,is_active,boolean,NO,TRUE,NOT NULL
+price_tiers,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+price_tiers,updated_at,timestamptz,NO,—,NOT NULL
+price_history,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+price_history,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+price_history,price_type,varchar(15),NO,—,"NOT NULL; CHECK (price_type IN ('RETAIL', 'WHOLESALE')); CHECK (price_type,old_min_quantity,new_min_quantity | ระบุเกณฑ์จำนวนเฉพาะราคาส่ง)"
+price_history,old_min_quantity,integer,YES,—,CHECK (old_min_quantity>0)
+price_history,new_min_quantity,integer,YES,—,CHECK (new_min_quantity>0)
+price_history,old_price,"numeric(14,2)",YES,—,CHECK (old_price>=0)
+price_history,new_price,"numeric(14,2)",YES,—,CHECK (new_price>=0)
+price_history,action,varchar(15),NO,—,"NOT NULL; CHECK (action IN ('CREATE', 'UPDATE', 'DISABLE')); CHECK (action,old_price,new_price | สร้างใช้ราคาใหม่ แก้ใช้ทั้งคู่ ยุติใช้ราคาเดิม)"
+price_history,reason,text,YES,—,
+price_history,changed_by,bigint,NO,—,NOT NULL; FOREIGN KEY (changed_by) REFERENCES users(id)
+price_history,changed_at,timestamptz,NO,—,NOT NULL
+locations,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+locations,parent_location_id,bigint,YES,—,FOREIGN KEY (parent_location_id) REFERENCES locations(id); CHECK (parent_location_id<>id)
+locations,location_type,varchar(20),NO,—,"NOT NULL; CHECK (location_type IN ('SALES_FLOOR', 'UPSTAIRS', 'SHELF', 'BOX', 'OTHER')); CHECK (location_type,box_code | ใช้กับกล่องเท่านั้น)"
+locations,name,varchar(120),NO,—,NOT NULL; CHECK (name | ห้ามว่าง)
+locations,location_code,varchar(50),YES,—,UNIQUE (location_code)
+locations,box_code,varchar(50),YES,—,UNIQUE (box_code)
+locations,is_active,boolean,NO,TRUE,NOT NULL
+locations,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+locations,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+locations,updated_at,timestamptz,NO,—,NOT NULL
+stock,product_id,bigint,NO,—,"NOT NULL; PRIMARY KEY (product_id, location_id); FOREIGN KEY (product_id) REFERENCES products(id)"
+stock,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+stock,quantity,integer,NO,0,NOT NULL; CHECK (quantity>=0)
+stock,version,integer,NO,1,NOT NULL; CHECK (version>0)
+stock,updated_at,timestamptz,NO,—,NOT NULL
+stock_thresholds,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_thresholds,product_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id); UNIQUE (product_id,location_id)"
+stock_thresholds,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+stock_thresholds,threshold_quantity,integer,NO,—,NOT NULL; CHECK (threshold_quantity>=0)
+stock_thresholds,updated_by,bigint,NO,—,NOT NULL; FOREIGN KEY (updated_by) REFERENCES users(id)
+stock_thresholds,updated_at,timestamptz,NO,—,NOT NULL
+stock_holds,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_holds,product_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (product_id, location_id) REFERENCES stock(product_id, location_id)"
+stock_holds,location_id,bigint,NO,—,NOT NULL
+stock_holds,hold_type,varchar(25),NO,—,"NOT NULL; CHECK (hold_type IN ('INSPECTION', 'DAMAGED', 'CLAIM', 'DISPLAY')); CHECK (hold_type,sale_allowed | ขายได้เฉพาะของโชว์ที่อนุญาต)"
+stock_holds,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+stock_holds,sale_allowed,boolean,NO,—,NOT NULL
+stock_holds,receipt_item_id,bigint,YES,—,"FOREIGN KEY (receipt_item_id) REFERENCES goods_receipt_items(id); CHECK (receipt_item_id,return_item_id,replacement_id | เลือกได้ไม่เกินหนึ่งช่อง)"
+stock_holds,return_item_id,bigint,YES,—,FOREIGN KEY (return_item_id) REFERENCES return_items(id)
+stock_holds,replacement_id,bigint,YES,—,FOREIGN KEY (replacement_id) REFERENCES claim_replacements(id)
+stock_holds,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+stock_holds,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('ACTIVE', 'RELEASED', 'CONSUMED'))"
+stock_holds,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+stock_holds,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+stock_holds,released_by,bigint,YES,—,"FOREIGN KEY (released_by) REFERENCES users(id); CHECK (released_by,released_at | ระบุคู่กัน)"
+stock_holds,released_at,timestamptz,YES,—,
+stock_holds,release_reason,text,YES,—,
+stock_reservations,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_reservations,school_order_item_id,bigint,YES,—,"FOREIGN KEY (school_order_item_id) REFERENCES school_order_items(id); UNIQUE (school_order_item_id,location_id) WHERE status = 'HELD' AND school_order_item_id IS NOT NULL; CHECK (school_order_item_id,exchange_new_item_id | เลือกหนึ่งช่อง)"
+stock_reservations,exchange_new_item_id,bigint,YES,—,"FOREIGN KEY (exchange_new_item_id) REFERENCES exchange_new_items(id); UNIQUE (exchange_new_item_id,location_id) WHERE status = 'HELD' AND exchange_new_item_id IS NOT NULL"
+stock_reservations,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+stock_reservations,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+stock_reservations,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('HELD', 'RELEASED', 'CONSUMED')); CHECK (status,released_at,consumed_at | ปล่อยหรือใช้ยอดกันให้ระบุเวลาให้ตรงสถานะ)"
+stock_reservations,reserved_by,bigint,NO,—,NOT NULL; FOREIGN KEY (reserved_by) REFERENCES users(id)
+stock_reservations,reserved_at,timestamptz,NO,—,NOT NULL
+stock_reservations,released_by,bigint,YES,—,"FOREIGN KEY (released_by) REFERENCES users(id); CHECK (released_by,released_at | ระบุคู่กัน)"
+stock_reservations,released_at,timestamptz,YES,—,
+stock_reservations,release_reason,text,YES,—,
+stock_reservations,consumed_at,timestamptz,YES,—,
+movements,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+movements,event_key,uuid,NO,—,NOT NULL; UNIQUE (event_key)
+movements,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+movements,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+movements,movement_type,varchar(30),NO,—,"NOT NULL; CHECK (movement_type,opening_unit_cost | ใช้เฉพาะยอดตั้งต้น); CHECK (movement_type IN ('OPENING', 'RECEIVE', 'SALE', 'TRANSFER_IN', 'TRANSFER_OUT', 'RETURN', 'EXCHANGE_OUT', 'SCHOOL_DELIVERY', 'COUNT_ADJUST', 'CLAIM_OUT', 'REPLACEMENT_IN')); CHECK (movement_type,quantity_delta | รับเข้าเป็นบวก จ่ายออกเป็นลบ ปรับได้ทั้งสองทิศ); CHECK (movement_type,opening_request_id,receipt_item_id,transfer_item_id,sale_pick_id,return_item_id,reservation_id,adjustment_id,claim_item_id,replacement_id | อ้างต้นทางให้ตรงประเภทการเคลื่อนไหว)"
+movements,quantity_delta,integer,NO,—,NOT NULL; CHECK (quantity_delta<>0)
+movements,opening_request_id,bigint,YES,—,"FOREIGN KEY (opening_request_id) REFERENCES requests(id); UNIQUE (opening_request_id,product_id,location_id); CHECK (opening_request_id,receipt_item_id,transfer_item_id,sale_pick_id,return_item_id,reservation_id,adjustment_id,claim_item_id,replacement_id | เลือกหนึ่งช่อง)"
+movements,opening_unit_cost,"numeric(14,4)",YES,—,CHECK (opening_unit_cost>=0)
+movements,receipt_item_id,bigint,YES,—,FOREIGN KEY (receipt_item_id) REFERENCES goods_receipt_items(id); UNIQUE (receipt_item_id)
+movements,transfer_item_id,bigint,YES,—,"FOREIGN KEY (transfer_item_id) REFERENCES stock_transfer_items(id); UNIQUE (transfer_item_id,movement_type)"
+movements,sale_pick_id,bigint,YES,—,FOREIGN KEY (sale_pick_id) REFERENCES sale_item_picks(id); UNIQUE (sale_pick_id)
+movements,return_item_id,bigint,YES,—,FOREIGN KEY (return_item_id) REFERENCES return_items(id); UNIQUE (return_item_id)
+movements,reservation_id,bigint,YES,—,FOREIGN KEY (reservation_id) REFERENCES stock_reservations(id); UNIQUE (reservation_id)
+movements,adjustment_id,bigint,YES,—,FOREIGN KEY (adjustment_id) REFERENCES stock_adjustments(id); UNIQUE (adjustment_id)
+movements,claim_item_id,bigint,YES,—,FOREIGN KEY (claim_item_id) REFERENCES supplier_claim_items(id); UNIQUE (claim_item_id)
+movements,replacement_id,bigint,YES,—,FOREIGN KEY (replacement_id) REFERENCES claim_replacements(id); UNIQUE (replacement_id)
+movements,actor_id,bigint,NO,—,NOT NULL; FOREIGN KEY (actor_id) REFERENCES users(id)
+movements,occurred_at,timestamptz,NO,—,NOT NULL
+movements,recorded_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+stock_transfers,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_transfers,number,varchar(40),NO,—,NOT NULL; UNIQUE (number); CHECK (number | ห้ามว่าง)
+stock_transfers,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+stock_transfers,note,text,YES,—,
+stock_transfers,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+stock_transfers,transferred_at,timestamptz,NO,—,NOT NULL
+stock_transfers,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+stock_transfer_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_transfer_items,transfer_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (transfer_id) REFERENCES stock_transfers(id); UNIQUE (transfer_id,product_id,from_location_id,to_location_id)"
+stock_transfer_items,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+stock_transfer_items,from_location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (from_location_id) REFERENCES locations(id); CHECK (from_location_id<>to_location_id)
+stock_transfer_items,to_location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (to_location_id) REFERENCES locations(id)
+stock_transfer_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+suppliers,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+suppliers,code,varchar(30),NO,—,NOT NULL; UNIQUE (code); CHECK (code | ห้ามว่าง)
+suppliers,name,varchar(200),NO,—,NOT NULL; CHECK (name | ห้ามว่าง)
+suppliers,contact_name,varchar(150),YES,—,
+suppliers,phone,varchar(30),YES,—,
+suppliers,address,text,YES,—,
+suppliers,is_active,boolean,NO,TRUE,"NOT NULL; CHECK (is_active,deactivated_at | ระงับใช้ต้องระบุเวลา)"
+suppliers,deactivated_at,timestamptz,YES,—,
+suppliers,version,integer,NO,1,NOT NULL; CHECK (version>0)
+suppliers,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+suppliers,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+suppliers,updated_at,timestamptz,NO,—,NOT NULL
+goods_receipts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+goods_receipts,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+goods_receipts,supplier_id,bigint,YES,—,"FOREIGN KEY (supplier_id) REFERENCES suppliers(id); UNIQUE (supplier_id,supplier_invoice_no)"
+goods_receipts,supplier_invoice_no,varchar(100),YES,—,
+goods_receipts,original_receipt_id,bigint,YES,—,"FOREIGN KEY (original_receipt_id) REFERENCES goods_receipts(id); UNIQUE (original_receipt_id,delivery_reference); CHECK (original_receipt_id<>id); CHECK (original_receipt_id,supplier_id,supplier_invoice_no,delivery_reference | ใบแรกระบุผู้ขายและเลขเอกสาร รับเพิ่มอ้างใบแรก)"
+goods_receipts,delivery_reference,varchar(100),YES,—,
+goods_receipts,document_date,date,NO,—,NOT NULL
+goods_receipts,received_at,timestamptz,NO,—,NOT NULL
+goods_receipts,business_date,date,NO,—,NOT NULL
+goods_receipts,received_by,bigint,NO,—,NOT NULL; FOREIGN KEY (received_by) REFERENCES users(id)
+goods_receipts,checked_by,bigint,YES,—,"FOREIGN KEY (checked_by) REFERENCES users(id); CHECK (checked_by,checked_at | ระบุคู่กัน)"
+goods_receipts,checked_at,timestamptz,YES,—,
+goods_receipts,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+goods_receipts,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('DRAFT', 'PARTIAL', 'COMPLETED', 'CANCELLED'))"
+goods_receipts,note,text,YES,—,
+goods_receipts,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+goods_receipts,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+goods_receipt_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+goods_receipt_items,receipt_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (receipt_id) REFERENCES goods_receipts(id); UNIQUE (receipt_id,line_no)"
+goods_receipt_items,line_no,integer,NO,—,NOT NULL; CHECK (line_no>0)
+goods_receipt_items,original_item_id,bigint,YES,—,"FOREIGN KEY (original_item_id) REFERENCES goods_receipt_items(id); CHECK (original_item_id<>id); CHECK (original_item_id,product_id | เลือกหนึ่งช่อง); CHECK (original_item_id,accepted_quantity,inspection_quantity,document_quantity | รับเพิ่มต้องมียอดรับจริง ใบแรกไม่เกินยอดเอกสาร)"
+goods_receipt_items,product_id,bigint,YES,—,"FOREIGN KEY (product_id) REFERENCES products(id); CHECK (product_id,document_quantity | ระบุคู่กัน)"
+goods_receipt_items,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+goods_receipt_items,document_quantity,integer,YES,—,CHECK (document_quantity>0)
+goods_receipt_items,accepted_quantity,integer,NO,—,NOT NULL; CHECK (accepted_quantity>=0)
+goods_receipt_items,inspection_quantity,integer,NO,—,NOT NULL; CHECK (inspection_quantity>=0)
+goods_receipt_items,unit_cost,"numeric(14,4)",NO,—,NOT NULL; CHECK (unit_cost>=0)
+goods_receipt_items,note,text,YES,—,
+supplier_payments,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+supplier_payments,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+supplier_payments,receipt_id,bigint,NO,—,NOT NULL; FOREIGN KEY (receipt_id) REFERENCES goods_receipts(id)
+supplier_payments,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+supplier_payments,method,varchar(15),NO,—,"NOT NULL; CHECK (method IN ('CASH', 'TRANSFER'))"
+supplier_payments,paid_from,varchar(20),NO,—,"NOT NULL; CHECK (paid_from IN ('DRAWER', 'STORE_BANK', 'MANAGER'))"
+supplier_payments,reference_no,varchar(100),YES,—,
+supplier_payments,evidence_file_id,bigint,NO,—,NOT NULL; FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+supplier_payments,paid_at,timestamptz,NO,—,NOT NULL
+supplier_payments,business_date,date,NO,—,NOT NULL
+supplier_payments,recorded_by,bigint,NO,—,NOT NULL; FOREIGN KEY (recorded_by) REFERENCES users(id)
+supplier_payments,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+supplier_payments,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+supplier_payments,cancelled_by,bigint,YES,—,"FOREIGN KEY (cancelled_by) REFERENCES users(id); CHECK (cancelled_by,cancelled_at,cancel_reason | ระบุครบชุดหรือเว้นทั้งชุด)"
+supplier_payments,cancelled_at,timestamptz,YES,—,
+supplier_payments,cancel_reason,text,YES,—,
+stock_counts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_counts,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+stock_counts,round_code,varchar(40),NO,—,NOT NULL
+stock_counts,brand_id,bigint,NO,—,NOT NULL; FOREIGN KEY (brand_id) REFERENCES brands(id)
+stock_counts,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('COUNTING', 'SUBMITTED', 'APPROVED', 'REJECTED', 'CANCELLED')); CHECK (status,decided_by,decision_reason | เมื่อปฏิเสธต้องระบุผู้ตัดสินและเหตุผล)"
+stock_counts,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+stock_counts,started_at,timestamptz,NO,—,NOT NULL
+stock_counts,submitted_at,timestamptz,YES,—,CHECK (submitted_at>=started_at)
+stock_counts,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+stock_counts,decided_at,timestamptz,YES,—,
+stock_counts,decision_reason,text,YES,—,
+stock_counts,cancelled_by,bigint,YES,—,"FOREIGN KEY (cancelled_by) REFERENCES users(id); CHECK (cancelled_by,cancelled_at | ระบุคู่กัน)"
+stock_counts,cancelled_at,timestamptz,YES,—,
+stock_counts,note,text,YES,—,
+stock_count_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_count_items,count_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (count_id) REFERENCES stock_counts(id); UNIQUE (count_id,product_id,location_id)"
+stock_count_items,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+stock_count_items,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+stock_count_items,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'RECOUNT', 'COUNTED', 'LOCKED'))"
+stock_count_items,note,text,YES,—,
+stock_count_attempts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_count_attempts,count_item_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (count_item_id) REFERENCES stock_count_items(id); UNIQUE (count_item_id,attempt_no); UNIQUE (count_item_id) WHERE is_selected"
+stock_count_attempts,attempt_no,integer,NO,—,NOT NULL; CHECK (attempt_no>0)
+stock_count_attempts,system_quantity,integer,NO,—,NOT NULL; CHECK (system_quantity>=0)
+stock_count_attempts,counted_quantity,integer,NO,—,NOT NULL; CHECK (counted_quantity>=0)
+stock_count_attempts,stock_version,integer,NO,—,NOT NULL; CHECK (stock_version>0)
+stock_count_attempts,counted_by,bigint,NO,—,NOT NULL; FOREIGN KEY (counted_by) REFERENCES users(id)
+stock_count_attempts,counted_at,timestamptz,NO,—,NOT NULL
+stock_count_attempts,reason,text,YES,—,
+stock_count_attempts,is_valid,boolean,NO,TRUE,NOT NULL
+stock_count_attempts,is_selected,boolean,NO,FALSE,"NOT NULL; CHECK (is_selected,is_valid | เลือกได้เฉพาะผลที่ใช้ได้)"
+stock_adjustments,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stock_adjustments,attempt_id,bigint,NO,—,NOT NULL; FOREIGN KEY (attempt_id) REFERENCES stock_count_attempts(id); UNIQUE (attempt_id)
+stock_adjustments,quantity_before,integer,NO,—,"NOT NULL; CHECK (quantity_before>=0); CHECK (quantity_before,quantity_delta | ผลรวม ≥ 0)"
+stock_adjustments,quantity_delta,integer,NO,—,NOT NULL; CHECK (quantity_delta<>0)
+stock_adjustments,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+stock_adjustments,approved_by,bigint,NO,—,NOT NULL; FOREIGN KEY (approved_by) REFERENCES users(id)
+stock_adjustments,approved_at,timestamptz,NO,—,NOT NULL
+stock_adjustments,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id)
+sales,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+sales,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+sales,sale_source,varchar(30),NO,—,"NOT NULL; CHECK (sale_source IN ('ONLINE', 'NOTEBOOK')); CHECK (sale_source,manual_reference | ลงจากสมุดต้องมีเลขอ้างอิง)"
+sales,manual_reference,varchar(100),YES,—,UNIQUE (manual_reference)
+sales,seller_id,bigint,NO,—,NOT NULL; FOREIGN KEY (seller_id) REFERENCES users(id)
+sales,recorded_by,bigint,NO,—,NOT NULL; FOREIGN KEY (recorded_by) REFERENCES users(id)
+sales,sold_at,timestamptz,NO,—,NOT NULL
+sales,recorded_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+sales,business_date,date,NO,—,NOT NULL
+sales,payment_method,varchar(15),YES,—,"CHECK (payment_method IN ('CASH', 'TRANSFER'))"
+sales,receipt_requested,boolean,YES,—,
+sales,status,varchar(25),NO,—,"NOT NULL; CHECK (status IN ('DRAFT', 'PAYMENT_PENDING', 'PAID_UNRESOLVED', 'COMPLETED', 'CANCELLED')); CHECK (status,payment_method,receipt_requested | บิลสำเร็จต้องระบุวิธีจ่ายและการขอใบเสร็จ); CHECK (status,failure_reason | รับเงินแล้วขายไม่สำเร็จให้ระบุเหตุ)"
+sales,failure_reason,text,YES,—,
+sales,version,integer,NO,1,NOT NULL; CHECK (version>0)
+sales,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+sale_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+sale_items,sale_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (sale_id) REFERENCES sales(id); UNIQUE (sale_id,line_no); UNIQUE (sale_id,product_id) WHERE voided_at IS NULL"
+sale_items,line_no,integer,NO,—,NOT NULL; CHECK (line_no>0)
+sale_items,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+sale_items,product_name_snapshot,varchar(200),NO,—,NOT NULL
+sale_items,color_snapshot,varchar(60),NO,—,NOT NULL
+sale_items,size_snapshot,varchar(40),NO,—,NOT NULL
+sale_items,brand_id_snapshot,bigint,NO,—,NOT NULL; FOREIGN KEY (brand_id_snapshot) REFERENCES brands(id)
+sale_items,category_id_snapshot,bigint,NO,—,NOT NULL; FOREIGN KEY (category_id_snapshot) REFERENCES product_categories(id)
+sale_items,cost_source_receipt_item_id,bigint,YES,—,FOREIGN KEY (cost_source_receipt_item_id) REFERENCES goods_receipt_items(id)
+sale_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+sale_items,price_tier_id,bigint,YES,—,FOREIGN KEY (price_tier_id) REFERENCES price_tiers(id)
+sale_items,original_unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (original_unit_price>=0)
+sale_items,discount_amount,"numeric(14,2)",NO,—,"NOT NULL; CHECK (discount_amount>=0); CHECK (discount_amount,quantity,original_unit_price | ส่วนลดไม่เกินจำนวนคูณราคาเดิม)"
+sale_items,unit_cost_snapshot,"numeric(14,4)",YES,—,CHECK (unit_cost_snapshot>=0)
+sale_items,added_by_adjustment_id,bigint,YES,—,FOREIGN KEY (added_by_adjustment_id) REFERENCES sale_adjustment_items(id); UNIQUE (added_by_adjustment_id)
+sale_items,voided_at,timestamptz,YES,—,
+sale_item_picks,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+sale_item_picks,sale_item_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (sale_item_id) REFERENCES sale_items(id); UNIQUE (sale_item_id,location_id)"
+sale_item_picks,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+sale_item_picks,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+sale_item_picks,picked_by,bigint,NO,—,NOT NULL; FOREIGN KEY (picked_by) REFERENCES users(id)
+sale_item_picks,picked_at,timestamptz,NO,—,NOT NULL
+sale_adjustments,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+sale_adjustments,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+sale_adjustments,sale_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (sale_id) REFERENCES sales(id); UNIQUE (sale_id,sale_version) WHERE status = 'APPLIED'"
+sale_adjustments,sale_version,integer,NO,—,NOT NULL; CHECK (sale_version>0)
+sale_adjustments,adjustment_type,varchar(30),NO,—,"NOT NULL; CHECK (adjustment_type IN ('EDIT', 'CANCEL')); CHECK (adjustment_type,proposed_total | ยกเลิกให้เสนอยอดศูนย์)"
+sale_adjustments,original_total,"numeric(14,2)",NO,—,NOT NULL; CHECK (original_total>=0)
+sale_adjustments,proposed_total,"numeric(14,2)",NO,—,NOT NULL; CHECK (proposed_total>=0)
+sale_adjustments,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+sale_adjustments,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'APPLIED')); CHECK (status,applied_at | ปรับแล้วต้องมีเวลาที่มีผล)"
+sale_adjustments,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+sale_adjustments,requested_at,timestamptz,NO,—,NOT NULL
+sale_adjustments,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+sale_adjustments,decided_at,timestamptz,YES,—,
+sale_adjustments,decision_reason,text,YES,—,
+sale_adjustments,applied_at,timestamptz,YES,—,
+sale_adjustments,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+sale_adjustment_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+sale_adjustment_items,adjustment_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (adjustment_id) REFERENCES sale_adjustments(id); UNIQUE (adjustment_id,sale_item_id); UNIQUE (adjustment_id,new_product_id) WHERE sale_item_id IS NULL"
+sale_adjustment_items,sale_item_id,bigint,YES,—,"FOREIGN KEY (sale_item_id) REFERENCES sale_items(id); CHECK (sale_item_id,new_product_id,old_quantity,new_quantity | เพิ่มสินค้าใหม่ต้องระบุ SKU แก้ของเดิมต้องอ้างรายการเดิม); CHECK (sale_item_id,new_product_id,old_quantity,new_quantity,old_unit_price,new_unit_price,old_net_amount,new_net_amount | ต้องเปลี่ยน SKU จำนวน ราคา หรือยอดสุทธิ)"
+sale_adjustment_items,new_product_id,bigint,YES,—,FOREIGN KEY (new_product_id) REFERENCES products(id)
+sale_adjustment_items,old_quantity,integer,NO,—,NOT NULL; CHECK (old_quantity>=0)
+sale_adjustment_items,new_quantity,integer,NO,—,NOT NULL; CHECK (new_quantity>=0)
+sale_adjustment_items,old_unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (old_unit_price>=0)
+sale_adjustment_items,new_unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (new_unit_price>=0)
+sale_adjustment_items,old_net_amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (old_net_amount>=0)
+sale_adjustment_items,new_net_amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (new_net_amount>=0)
+sale_adjustment_items,reason,text,YES,—,
+discount_requests,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+discount_requests,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+discount_requests,sale_id,bigint,NO,—,NOT NULL; FOREIGN KEY (sale_id) REFERENCES sales(id); UNIQUE (sale_id) WHERE status = 'PENDING'
+discount_requests,sale_version,integer,NO,—,NOT NULL; CHECK (sale_version>0)
+discount_requests,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'INVALIDATED'))"
+discount_requests,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+discount_requests,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+discount_requests,requested_at,timestamptz,NO,—,NOT NULL
+discount_requests,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+discount_requests,decided_at,timestamptz,YES,—,
+discount_requests,decision_reason,text,YES,—,
+discount_requests,invalidated_at,timestamptz,YES,—,
+discount_request_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+discount_request_items,discount_request_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (discount_request_id) REFERENCES discount_requests(id); UNIQUE (discount_request_id,sale_item_id)"
+discount_request_items,sale_item_id,bigint,NO,—,NOT NULL; FOREIGN KEY (sale_item_id) REFERENCES sale_items(id)
+discount_request_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+discount_request_items,original_unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (original_unit_price>=0)
+discount_request_items,requested_price,"numeric(14,2)",NO,—,"NOT NULL; CHECK (requested_price,0,original_unit_price | 0 ถึง original_unit_price)"
+discount_request_items,approved_price,"numeric(14,2)",YES,—,"CHECK (approved_price,0,original_unit_price | 0 ถึง original_unit_price)"
+receipts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+receipts,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+receipts,receipt_type,varchar(15),NO,—,"NOT NULL; CHECK (receipt_type IN ('RETAIL', 'SCHOOL')); CHECK (receipt_type,sale_id,payment_allocation_id | หน้าร้านอ้างบิล โรงเรียนอ้างงวดรับเงิน)"
+receipts,sale_id,bigint,YES,—,FOREIGN KEY (sale_id) REFERENCES sales(id); UNIQUE (sale_id) WHERE status = 'ISSUED'
+receipts,payment_allocation_id,bigint,YES,—,FOREIGN KEY (payment_allocation_id) REFERENCES payment_allocations(id); UNIQUE (payment_allocation_id) WHERE status = 'ISSUED'
+receipts,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+receipts,issued_by,bigint,NO,—,NOT NULL; FOREIGN KEY (issued_by) REFERENCES users(id)
+receipts,first_issued_at,timestamptz,NO,—,NOT NULL
+receipts,document_date,date,NO,—,NOT NULL
+receipts,document_file_id,bigint,YES,—,FOREIGN KEY (document_file_id) REFERENCES stored_files(id)
+receipts,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('ISSUED', 'VOID'))"
+schools,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+schools,code,varchar(30),NO,—,NOT NULL; UNIQUE (code); CHECK (code | ห้ามว่าง)
+schools,name,varchar(200),NO,—,NOT NULL; CHECK (name | ห้ามว่าง)
+schools,address,text,NO,—,NOT NULL; CHECK (address | ห้ามว่าง)
+schools,contact_name,varchar(150),YES,—,
+schools,phone,varchar(30),YES,—,
+schools,fax,varchar(30),YES,—,
+schools,is_active,boolean,NO,TRUE,NOT NULL
+schools,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+schools,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+schools,updated_at,timestamptz,NO,—,NOT NULL
+quotations,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+quotations,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+quotations,school_id,bigint,NO,—,NOT NULL; FOREIGN KEY (school_id) REFERENCES schools(id)
+quotations,school_name_snapshot,varchar(200),NO,—,NOT NULL; CHECK (school_name_snapshot | ห้ามว่าง)
+quotations,school_address_snapshot,text,NO,—,NOT NULL; CHECK (school_address_snapshot | ห้ามว่าง)
+quotations,phone_snapshot,varchar(30),YES,—,
+quotations,fax_snapshot,varchar(30),YES,—,
+quotations,document_date,date,NO,—,NOT NULL
+quotations,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('DRAFT', 'ISSUED', 'ACCEPTED', 'CANCELLED'))"
+quotations,note,text,YES,—,
+quotations,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+quotations,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+quotations,updated_at,timestamptz,NO,—,NOT NULL
+quotation_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+quotation_items,quotation_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (quotation_id) REFERENCES quotations(id); UNIQUE (quotation_id,line_no)"
+quotation_items,line_no,integer,NO,—,NOT NULL; CHECK (line_no>0)
+quotation_items,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+quotation_items,description,text,NO,—,NOT NULL
+quotation_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+quotation_items,unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (unit_price>=0)
+school_orders,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+school_orders,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+school_orders,quotation_id,bigint,NO,—,NOT NULL; FOREIGN KEY (quotation_id) REFERENCES quotations(id); UNIQUE (quotation_id) WHERE status <> 'CANCELLED'
+school_orders,order_date,date,NO,—,NOT NULL
+school_orders,agreed_deposit,"numeric(14,2)",NO,—,NOT NULL; CHECK (agreed_deposit>0)
+school_orders,agreement_note,text,YES,—,
+school_orders,status,varchar(25),NO,—,"NOT NULL; CHECK (status IN ('CONFIRMED', 'DELIVERED', 'COMPLETED', 'CANCELLED')); CHECK (status,cancel_decision,deposit_refund | ยกเลิกเมื่ออนุมัติและระบุยอดคืนตามข้อตกลง)"
+school_orders,confirmed_by,bigint,NO,—,NOT NULL; FOREIGN KEY (confirmed_by) REFERENCES users(id)
+school_orders,confirmed_at,timestamptz,NO,—,NOT NULL
+school_orders,cancel_decision,varchar(15),YES,—,"CHECK (cancel_decision IN ('APPROVED', 'REJECTED')); CHECK (cancel_decision,cancel_reason,cancel_decided_by,cancel_decided_at | ระบุครบชุดหรือเว้นทั้งชุด)"
+school_orders,cancel_reason,text,YES,—,
+school_orders,deposit_refund,"numeric(14,2)",YES,—,CHECK (deposit_refund>=0)
+school_orders,cancel_decided_by,bigint,YES,—,FOREIGN KEY (cancel_decided_by) REFERENCES users(id)
+school_orders,cancel_decided_at,timestamptz,YES,—,
+school_orders,closed_at,timestamptz,YES,—,
+school_orders,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+school_order_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+school_order_items,school_order_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (school_order_id) REFERENCES school_orders(id); UNIQUE (school_order_id,line_no); UNIQUE (school_order_id,quotation_item_id)"
+school_order_items,quotation_item_id,bigint,NO,—,NOT NULL; FOREIGN KEY (quotation_item_id) REFERENCES quotation_items(id)
+school_order_items,line_no,integer,NO,—,NOT NULL; CHECK (line_no>0)
+delivery_notes,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+delivery_notes,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+delivery_notes,school_order_id,bigint,NO,—,NOT NULL; FOREIGN KEY (school_order_id) REFERENCES school_orders(id); UNIQUE (school_order_id) WHERE status <> 'VOID'
+delivery_notes,school_name_snapshot,varchar(200),NO,—,NOT NULL
+delivery_notes,school_address_snapshot,text,NO,—,NOT NULL
+delivery_notes,document_date,date,NO,—,NOT NULL
+delivery_notes,subtotal_ex_vat,"numeric(14,2)",NO,—,NOT NULL; CHECK (subtotal_ex_vat>=0)
+delivery_notes,vat_rate,"numeric(5,2)",NO,—,"NOT NULL; CHECK (vat_rate,0,100 | 0 ถึง 100)"
+delivery_notes,vat_amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (vat_amount>=0)
+delivery_notes,sender_name,varchar(150),YES,—,
+delivery_notes,receiver_name,varchar(150),YES,—,
+delivery_notes,issued_by,bigint,NO,—,NOT NULL; FOREIGN KEY (issued_by) REFERENCES users(id)
+delivery_notes,issued_at,timestamptz,NO,—,NOT NULL
+delivery_notes,delivered_by,bigint,YES,—,FOREIGN KEY (delivered_by) REFERENCES users(id)
+delivery_notes,delivered_at,timestamptz,YES,—,CHECK (delivered_at>=issued_at)
+delivery_notes,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('ISSUED', 'DELIVERED', 'VOID')); CHECK (status,delivered_by,delivered_at | ส่งจริงต้องมีผู้ส่งและเวลา)"
+delivery_notes,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+delivery_note_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+delivery_note_items,delivery_note_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (delivery_note_id) REFERENCES delivery_notes(id); UNIQUE (delivery_note_id,line_no); UNIQUE (delivery_note_id,school_order_item_id)"
+delivery_note_items,school_order_item_id,bigint,NO,—,NOT NULL; FOREIGN KEY (school_order_item_id) REFERENCES school_order_items(id)
+delivery_note_items,line_no,integer,NO,—,NOT NULL; CHECK (line_no>0)
+delivery_note_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+delivery_note_items,unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (unit_price>=0)
+delivery_note_items,unit_cost_snapshot,"numeric(14,4)",YES,—,CHECK (unit_cost_snapshot>=0)
+delivery_note_items,cost_source_receipt_item_id,bigint,YES,—,FOREIGN KEY (cost_source_receipt_item_id) REFERENCES goods_receipt_items(id)
+delivery_note_items,brand_id_snapshot,bigint,NO,—,NOT NULL; FOREIGN KEY (brand_id_snapshot) REFERENCES brands(id)
+delivery_note_items,category_id_snapshot,bigint,NO,—,NOT NULL; FOREIGN KEY (category_id_snapshot) REFERENCES product_categories(id)
+payment_attempts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+payment_attempts,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+payment_attempts,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+payment_attempts,sale_id,bigint,YES,—,FOREIGN KEY (sale_id) REFERENCES sales(id)
+payment_attempts,school_order_id,bigint,YES,—,FOREIGN KEY (school_order_id) REFERENCES school_orders(id)
+payment_attempts,exchange_id,bigint,YES,—,FOREIGN KEY (exchange_id) REFERENCES exchanges(id)
+payment_attempts,purpose,varchar(25),NO,—,"NOT NULL; CHECK (purpose IN ('SALE', 'DEPOSIT', 'INSTALLMENT', 'EXCHANGE', 'EXCESS')); CHECK (purpose,sale_id,school_order_id,exchange_id | อ้างบิล คำสั่ง หรือการเปลี่ยนตามวัตถุประสงค์)"
+payment_attempts,method,varchar(15),NO,—,"NOT NULL; CHECK (method IN ('CASH', 'TRANSFER'))"
+payment_attempts,expected_amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (expected_amount>0)
+payment_attempts,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('OPEN', 'CONFIRMED', 'FAILED', 'CANCELLED'))"
+payment_attempts,failure_reason,text,YES,—,
+payment_attempts,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+payment_attempts,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+payment_attempts,finished_at,timestamptz,YES,—,CHECK (finished_at>=created_at)
+payment_records,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+payment_records,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+payment_records,attempt_id,bigint,NO,—,NOT NULL; FOREIGN KEY (attempt_id) REFERENCES payment_attempts(id); UNIQUE (attempt_id)
+payment_records,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+payment_records,cash_tendered,"numeric(14,2)",YES,—,CHECK (cash_tendered>=amount)
+payment_records,payment_source,varchar(30),NO,—,"NOT NULL; CHECK (payment_source IN ('ONLINE', 'NOTEBOOK')); CHECK (payment_source,manual_reference | ลงจากสมุดต้องมีเลขอ้างอิง)"
+payment_records,manual_reference,varchar(100),YES,—,UNIQUE (manual_reference)
+payment_records,received_by,bigint,NO,—,NOT NULL; FOREIGN KEY (received_by) REFERENCES users(id)
+payment_records,received_at,timestamptz,NO,—,NOT NULL
+payment_records,confirmed_at,timestamptz,NO,—,NOT NULL
+payment_records,business_date,date,NO,—,NOT NULL
+payment_records,recorded_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+payment_records,followup_reason,text,YES,—,
+payment_records,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+payment_allocations,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+payment_allocations,payment_id,bigint,NO,—,NOT NULL; FOREIGN KEY (payment_id) REFERENCES payment_records(id)
+payment_allocations,sale_id,bigint,YES,—,"FOREIGN KEY (sale_id) REFERENCES sales(id); CHECK (sale_id,school_order_id,exchange_id | เลือกหนึ่งช่อง)"
+payment_allocations,school_order_id,bigint,YES,—,"FOREIGN KEY (school_order_id) REFERENCES school_orders(id); UNIQUE (school_order_id,installment_no) WHERE allocation_type IN ('DEPOSIT', 'INSTALLMENT')"
+payment_allocations,exchange_id,bigint,YES,—,FOREIGN KEY (exchange_id) REFERENCES exchanges(id)
+payment_allocations,allocation_type,varchar(25),NO,—,"NOT NULL; CHECK (allocation_type IN ('SALE', 'DEPOSIT', 'INSTALLMENT', 'EXCHANGE', 'REVERSAL')); CHECK (allocation_type,reverses_id | กลับยอดต้องอ้างรายการเดิม); CHECK (allocation_type,sale_id,school_order_id,exchange_id,installment_no | อ้างปลายทางตามประเภทและระบุงวดเมื่อรับเงินโรงเรียน)"
+payment_allocations,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+payment_allocations,installment_no,integer,YES,—,CHECK (installment_no>0)
+payment_allocations,allocated_by,bigint,NO,—,NOT NULL; FOREIGN KEY (allocated_by) REFERENCES users(id)
+payment_allocations,allocated_at,timestamptz,NO,—,NOT NULL
+payment_allocations,reverses_id,bigint,YES,—,FOREIGN KEY (reverses_id) REFERENCES payment_allocations(id); UNIQUE (reverses_id); CHECK (reverses_id<>id)
+payment_allocations,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id)
+transfer_payments,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+transfer_payments,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+transfer_payments,attempt_id,bigint,NO,—,NOT NULL; FOREIGN KEY (attempt_id) REFERENCES payment_attempts(id); UNIQUE (attempt_id)
+transfer_payments,verified_amount,"numeric(14,2)",YES,—,CHECK (verified_amount>0)
+transfer_payments,recipient_name,varchar(200),YES,—,
+transfer_payments,transferred_at,timestamptz,YES,—,
+transfer_payments,bank_reference,varchar(120),YES,—,UNIQUE (bank_reference) WHERE status = 'CONFIRMED'
+transfer_payments,verification_source,varchar(100),YES,—,
+transfer_payments,verification_reference,varchar(200),YES,—,
+transfer_payments,no_slip_reason,text,YES,—,"CHECK (no_slip_reason,verification_reference | ถ้าระบุต้องมี verification_reference)"
+transfer_payments,status,varchar(25),NO,—,"NOT NULL; CHECK (status IN ('AWAITING_EVIDENCE', 'PENDING_REVIEW', 'CORRECTION_REQUIRED', 'CONFIRMED', 'CANCELLED')); CHECK (status,verified_amount,recipient_name,transferred_at,verification_source,confirmed_by,confirmed_at | ยืนยันเมื่อมีผู้รับ ยอด เวลาโอน แหล่งตรวจ ผู้ตรวจและเวลายืนยัน); CHECK (status,cancelled_by,cancelled_at,cancel_reason | ยกเลิกต้องมีผู้ทำ เวลา และเหตุผล)"
+transfer_payments,confirmed_by,bigint,YES,—,FOREIGN KEY (confirmed_by) REFERENCES users(id)
+transfer_payments,confirmed_at,timestamptz,YES,—,
+transfer_payments,cancelled_by,bigint,YES,—,FOREIGN KEY (cancelled_by) REFERENCES users(id)
+transfer_payments,cancelled_at,timestamptz,YES,—,
+transfer_payments,cancel_reason,text,YES,—,
+transfer_payments,created_by,bigint,NO,—,NOT NULL; FOREIGN KEY (created_by) REFERENCES users(id)
+transfer_payments,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+transfer_slips,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+transfer_slips,transfer_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (transfer_id) REFERENCES transfer_payments(id); UNIQUE (transfer_id,file_id); UNIQUE (transfer_id) WHERE review_result = 'PASSED'"
+transfer_slips,file_id,bigint,NO,—,NOT NULL; FOREIGN KEY (file_id) REFERENCES stored_files(id)
+transfer_slips,amount,"numeric(14,2)",YES,—,CHECK (amount>0)
+transfer_slips,transferred_at,timestamptz,YES,—,
+transfer_slips,bank_reference,varchar(120),YES,—,
+transfer_slips,uploaded_by,bigint,NO,—,NOT NULL; FOREIGN KEY (uploaded_by) REFERENCES users(id)
+transfer_slips,uploaded_at,timestamptz,NO,—,NOT NULL
+transfer_slips,review_result,varchar(20),NO,—,"NOT NULL; CHECK (review_result IN ('PENDING', 'PASSED', 'FAILED', 'SUPERSEDED')); CHECK (review_result,checked_by,checked_at,review_reason | ตรวจแล้วระบุผู้ตรวจและเวลา ไม่ผ่านให้ระบุเหตุผล)"
+transfer_slips,checked_by,bigint,YES,—,FOREIGN KEY (checked_by) REFERENCES users(id)
+transfer_slips,checked_at,timestamptz,YES,—,CHECK (checked_at>=uploaded_at)
+transfer_slips,review_reason,text,YES,—,
+payment_corrections,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+payment_corrections,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+payment_corrections,payment_id,bigint,NO,—,NOT NULL; FOREIGN KEY (payment_id) REFERENCES payment_records(id); UNIQUE (payment_id) WHERE status = 'PENDING'
+payment_corrections,amount_before,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount_before>=0); CHECK (amount_before<>amount_after)
+payment_corrections,amount_after,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount_after>=0)
+payment_corrections,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+payment_corrections,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+payment_corrections,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'APPLIED')); CHECK (status,applied_at | ปรับแล้วต้องมีเวลาที่มีผล)"
+payment_corrections,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+payment_corrections,requested_at,timestamptz,NO,—,NOT NULL
+payment_corrections,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+payment_corrections,decided_at,timestamptz,YES,—,
+payment_corrections,decision_reason,text,YES,—,
+payment_corrections,applied_at,timestamptz,YES,—,
+payment_corrections,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+refunds,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+refunds,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+refunds,refund_type,varchar(30),NO,—,"NOT NULL; CHECK (refund_type IN ('UNALLOCATED', 'SALE_CANCEL', 'EXCHANGE_DIFFERENCE', 'NO_SIZE', 'SCHOOL_RETURN', 'DEPOSIT_RETURN', 'DUPLICATE_TRANSFER')); CHECK (refund_type,payment_id,duplicate_payment_id,sale_adjustment_id,exchange_id,return_id,school_order_id | อ้างต้นทางตามเหตุคืน โอนซ้ำต้องเทียบเงินเข้าสองครั้ง)"
+refunds,payment_id,bigint,YES,—,FOREIGN KEY (payment_id) REFERENCES payment_records(id); CHECK (payment_id<>duplicate_payment_id)
+refunds,duplicate_payment_id,bigint,YES,—,FOREIGN KEY (duplicate_payment_id) REFERENCES payment_records(id); UNIQUE (duplicate_payment_id) WHERE status = 'APPROVED'
+refunds,sale_adjustment_id,bigint,YES,—,FOREIGN KEY (sale_adjustment_id) REFERENCES sale_adjustments(id)
+refunds,exchange_id,bigint,YES,—,FOREIGN KEY (exchange_id) REFERENCES exchanges(id)
+refunds,return_id,bigint,YES,—,FOREIGN KEY (return_id) REFERENCES returns(id)
+refunds,school_order_id,bigint,YES,—,FOREIGN KEY (school_order_id) REFERENCES school_orders(id)
+refunds,requested_amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (requested_amount>0)
+refunds,approved_amount,"numeric(14,2)",YES,—,"CHECK (approved_amount,0,requested_amount | 0 ถึง requested_amount)"
+refunds,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+refunds,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+refunds,status,varchar(25),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')); CHECK (status,approved_amount,decided_by,decided_at | อนุมัติต้องมียอด ผู้ตัดสิน และเวลา)"
+refunds,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+refunds,requested_at,timestamptz,NO,—,NOT NULL
+refunds,decided_by,bigint,YES,—,FOREIGN KEY (decided_by) REFERENCES users(id)
+refunds,decided_at,timestamptz,YES,—,
+refunds,decision_reason,text,YES,—,
+refunds,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+refund_payouts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+refund_payouts,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+refund_payouts,refund_id,bigint,NO,—,NOT NULL; FOREIGN KEY (refund_id) REFERENCES refunds(id)
+refund_payouts,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+refund_payouts,paid_from,varchar(20),NO,—,"NOT NULL; CHECK (paid_from IN ('DRAWER', 'MANAGER')); CHECK (paid_from,manager_id | จ่ายแทนต้องระบุผู้จัดการ)"
+refund_payouts,evidence_file_id,bigint,NO,—,NOT NULL; FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+refund_payouts,manager_id,bigint,YES,—,FOREIGN KEY (manager_id) REFERENCES users(id)
+refund_payouts,paid_by,bigint,NO,—,NOT NULL; FOREIGN KEY (paid_by) REFERENCES users(id)
+refund_payouts,paid_at,timestamptz,NO,—,NOT NULL
+refund_payouts,business_date,date,NO,—,NOT NULL
+refund_payouts,recorded_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+refund_payouts,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+item_entitlements,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+item_entitlements,sale_item_id,bigint,YES,—,"FOREIGN KEY (sale_item_id) REFERENCES sale_items(id); UNIQUE (sale_item_id); CHECK (sale_item_id,exchange_new_item_id | เลือกหนึ่งช่อง)"
+item_entitlements,exchange_new_item_id,bigint,YES,—,FOREIGN KEY (exchange_new_item_id) REFERENCES exchange_new_items(id); UNIQUE (exchange_new_item_id)
+item_entitlements,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+exchanges,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+exchanges,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+exchanges,receipt_id,bigint,NO,—,NOT NULL; FOREIGN KEY (receipt_id) REFERENCES receipts(id)
+exchanges,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'RESERVED', 'COMPLETED', 'REJECTED', 'CANCELLED'))"
+exchanges,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+exchanges,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+exchanges,requested_at,timestamptz,NO,—,NOT NULL
+exchanges,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+exchanges,decided_at,timestamptz,YES,—,
+exchanges,decision_reason,text,YES,—,
+exchanges,completed_by,bigint,YES,—,"FOREIGN KEY (completed_by) REFERENCES users(id); CHECK (completed_by,completed_at | ระบุคู่กัน)"
+exchanges,completed_at,timestamptz,YES,—,
+exchanges,cancelled_at,timestamptz,YES,—,"CHECK (cancelled_at,cancel_reason | ระบุคู่กัน)"
+exchanges,cancel_reason,text,YES,—,
+exchanges,business_date,date,NO,—,NOT NULL
+exchanges,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+exchange_new_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+exchange_new_items,exchange_id,bigint,NO,—,NOT NULL; FOREIGN KEY (exchange_id) REFERENCES exchanges(id)
+exchange_new_items,product_id,bigint,NO,—,NOT NULL; FOREIGN KEY (product_id) REFERENCES products(id)
+exchange_new_items,source_entitlement_id,bigint,NO,—,NOT NULL; FOREIGN KEY (source_entitlement_id) REFERENCES item_entitlements(id)
+exchange_new_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+exchange_new_items,unit_price,"numeric(14,2)",NO,—,NOT NULL; CHECK (unit_price>=0)
+exchange_new_items,unit_cost_snapshot,"numeric(14,4)",YES,—,CHECK (unit_cost_snapshot>=0)
+exchange_new_items,cost_source_receipt_item_id,bigint,YES,—,FOREIGN KEY (cost_source_receipt_item_id) REFERENCES goods_receipt_items(id)
+exchange_new_items,brand_id_snapshot,bigint,NO,—,NOT NULL; FOREIGN KEY (brand_id_snapshot) REFERENCES brands(id)
+exchange_new_items,category_id_snapshot,bigint,NO,—,NOT NULL; FOREIGN KEY (category_id_snapshot) REFERENCES product_categories(id)
+exchange_new_items,chosen_at,timestamptz,NO,—,NOT NULL
+exchange_new_items,removed_at,timestamptz,YES,—,CHECK (removed_at>=chosen_at)
+returns,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+returns,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+returns,return_type,varchar(25),NO,—,"NOT NULL; CHECK (return_type IN ('EXCHANGE', 'NO_SIZE', 'SCHOOL', 'SALE_REVERSAL')); CHECK (return_type,receipt_id,exchange_id,delivery_note_id,sale_adjustment_id | เปลี่ยนอ้างคำขอ ไม่มีไซซ์อ้างใบเสร็จ โรงเรียนอ้างใบส่งของ ยกเลิกอ้างรายการปรับ)"
+returns,receipt_id,bigint,YES,—,FOREIGN KEY (receipt_id) REFERENCES receipts(id)
+returns,exchange_id,bigint,YES,—,FOREIGN KEY (exchange_id) REFERENCES exchanges(id); UNIQUE (exchange_id) WHERE status = 'RECEIVED'
+returns,delivery_note_id,bigint,YES,—,FOREIGN KEY (delivery_note_id) REFERENCES delivery_notes(id)
+returns,sale_adjustment_id,bigint,YES,—,FOREIGN KEY (sale_adjustment_id) REFERENCES sale_adjustments(id); UNIQUE (sale_adjustment_id) WHERE status = 'RECEIVED'
+returns,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+returns,verified_payment_id,bigint,YES,—,FOREIGN KEY (verified_payment_id) REFERENCES payment_records(id)
+returns,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+returns,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'RECEIVED', 'CANCELLED'))"
+returns,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+returns,requested_at,timestamptz,NO,—,NOT NULL
+returns,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+returns,decided_at,timestamptz,YES,—,
+returns,decision_reason,text,YES,—,
+returns,received_by,bigint,YES,—,"FOREIGN KEY (received_by) REFERENCES users(id); CHECK (received_by,received_at | ระบุคู่กัน)"
+returns,received_at,timestamptz,YES,—,
+returns,business_date,date,NO,—,NOT NULL
+returns,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+return_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+return_items,return_id,bigint,NO,—,NOT NULL; FOREIGN KEY (return_id) REFERENCES returns(id)
+return_items,entitlement_id,bigint,YES,—,"FOREIGN KEY (entitlement_id) REFERENCES item_entitlements(id); CHECK (entitlement_id,delivery_note_item_id,sale_adjustment_item_id | เลือกหนึ่งช่อง)"
+return_items,delivery_note_item_id,bigint,YES,—,FOREIGN KEY (delivery_note_item_id) REFERENCES delivery_note_items(id)
+return_items,sale_adjustment_item_id,bigint,YES,—,FOREIGN KEY (sale_adjustment_item_id) REFERENCES sale_adjustment_items(id)
+return_items,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+return_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+return_items,net_amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (net_amount>=0)
+return_items,condition_result,varchar(20),NO,—,"NOT NULL; CHECK (condition_result IN ('SELLABLE', 'DAMAGED', 'INSPECTION'))"
+return_items,condition_note,text,YES,—,
+return_items,inspected_by,bigint,NO,—,NOT NULL; FOREIGN KEY (inspected_by) REFERENCES users(id)
+return_items,inspected_at,timestamptz,NO,—,NOT NULL
+supplier_claims,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+supplier_claims,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+supplier_claims,receipt_id,bigint,NO,—,NOT NULL; FOREIGN KEY (receipt_id) REFERENCES goods_receipts(id)
+supplier_claims,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+supplier_claims,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'SHIPPED', 'CLOSED'))"
+supplier_claims,requested_by,bigint,NO,—,NOT NULL; FOREIGN KEY (requested_by) REFERENCES users(id)
+supplier_claims,requested_at,timestamptz,NO,—,NOT NULL
+supplier_claims,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+supplier_claims,decided_at,timestamptz,YES,—,
+supplier_claims,decision_reason,text,YES,—,
+supplier_claims,shipped_by,bigint,YES,—,"FOREIGN KEY (shipped_by) REFERENCES users(id); CHECK (shipped_by,shipped_at | ระบุคู่กัน)"
+supplier_claims,shipped_at,timestamptz,YES,—,
+supplier_claims,closed_by,bigint,YES,—,"FOREIGN KEY (closed_by) REFERENCES users(id); CHECK (closed_by,closed_at | ระบุคู่กัน)"
+supplier_claims,closed_at,timestamptz,YES,—,CHECK (closed_at>=shipped_at)
+supplier_claims,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+supplier_claims,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+supplier_claim_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+supplier_claim_items,claim_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (claim_id) REFERENCES supplier_claims(id); UNIQUE (claim_id,stock_hold_id)"
+supplier_claim_items,receipt_item_id,bigint,NO,—,NOT NULL; FOREIGN KEY (receipt_item_id) REFERENCES goods_receipt_items(id)
+supplier_claim_items,sale_item_id,bigint,YES,—,"FOREIGN KEY (sale_item_id) REFERENCES sale_items(id); CHECK (sale_item_id,delivery_note_item_id,exchange_new_item_id | เลือกหนึ่งช่อง)"
+supplier_claim_items,delivery_note_item_id,bigint,YES,—,FOREIGN KEY (delivery_note_item_id) REFERENCES delivery_note_items(id)
+supplier_claim_items,exchange_new_item_id,bigint,YES,—,FOREIGN KEY (exchange_new_item_id) REFERENCES exchange_new_items(id)
+supplier_claim_items,stock_hold_id,bigint,NO,—,NOT NULL; FOREIGN KEY (stock_hold_id) REFERENCES stock_holds(id)
+supplier_claim_items,quantity,integer,NO,—,NOT NULL; CHECK (quantity>0)
+supplier_claim_items,shipped_quantity,integer,NO,0,"NOT NULL; CHECK (shipped_quantity,0,quantity | 0 ถึง quantity)"
+supplier_claim_items,rejected_quantity,integer,NO,0,"NOT NULL; CHECK (rejected_quantity,0,shipped_quantity | 0 ถึง shipped_quantity); CHECK (rejected_quantity,resolution_reason,resolved_by,resolved_at | ผู้ขายปฏิเสธให้บันทึกข้อยุติ ผู้ทำ และเวลา)"
+supplier_claim_items,resolution_reason,text,YES,—,
+supplier_claim_items,resolved_by,bigint,YES,—,FOREIGN KEY (resolved_by) REFERENCES users(id)
+supplier_claim_items,resolved_at,timestamptz,YES,—,
+supplier_claim_items,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+claim_replacements,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+claim_replacements,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+claim_replacements,claim_item_id,bigint,NO,—,NOT NULL; FOREIGN KEY (claim_item_id) REFERENCES supplier_claim_items(id)
+claim_replacements,location_id,bigint,NO,—,NOT NULL; FOREIGN KEY (location_id) REFERENCES locations(id)
+claim_replacements,accepted_quantity,integer,NO,—,"NOT NULL; CHECK (accepted_quantity>=0); CHECK (accepted_quantity,inspection_quantity | ผลรวม > 0)"
+claim_replacements,inspection_quantity,integer,NO,—,NOT NULL; CHECK (inspection_quantity>=0)
+claim_replacements,received_by,bigint,NO,—,NOT NULL; FOREIGN KEY (received_by) REFERENCES users(id)
+claim_replacements,received_at,timestamptz,NO,—,NOT NULL
+claim_replacements,inspection_note,text,YES,—,
+claim_replacements,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+claim_replacements,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+cash_movements,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+cash_movements,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+cash_movements,movement_type,varchar(25),NO,—,"NOT NULL; CHECK (movement_type IN ('OPENING', 'CASH_RECEIPT', 'EXPENSE', 'SUPPLIER_PAYMENT', 'REFUND', 'TOP_UP', 'HANDOVER', 'SETTLEMENT', 'REVERSAL')); CHECK (movement_type,amount | ยอดยกมา ≥ 0 ที่เหลือ > 0); CHECK (movement_type,payment_id,refund_payout_id,supplier_payment_id,settlement_id,weekly_summary_id,reverses_id | เลือกเอกสารต้นทางให้ตรงกับประเภทเงิน ห้ามลงซ้ำ); CHECK (movement_type,expense_category,evidence_file_id,no_evidence_reason | รายจ่ายต้องมีหมวดและหลักฐานหรือเหตุผลที่ไม่มี)"
+cash_movements,expense_category,varchar(100),YES,—,
+cash_movements,fund_source,varchar(20),NO,—,"NOT NULL; CHECK (fund_source IN ('DRAWER', 'MANAGER', 'STORE_BANK')); CHECK (fund_source,manager_id | จ่ายแทนต้องระบุผู้จัดการ)"
+cash_movements,amount,"numeric(14,2)",NO,—,NOT NULL
+cash_movements,reason,text,NO,—,NOT NULL
+cash_movements,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+cash_movements,no_evidence_reason,text,YES,—,
+cash_movements,payment_id,bigint,YES,—,FOREIGN KEY (payment_id) REFERENCES payment_records(id); UNIQUE (payment_id)
+cash_movements,refund_payout_id,bigint,YES,—,FOREIGN KEY (refund_payout_id) REFERENCES refund_payouts(id); UNIQUE (refund_payout_id)
+cash_movements,supplier_payment_id,bigint,YES,—,FOREIGN KEY (supplier_payment_id) REFERENCES supplier_payments(id); UNIQUE (supplier_payment_id)
+cash_movements,settlement_id,bigint,YES,—,FOREIGN KEY (settlement_id) REFERENCES manager_settlements(id); UNIQUE (settlement_id)
+cash_movements,weekly_summary_id,bigint,YES,—,FOREIGN KEY (weekly_summary_id) REFERENCES weekly_summaries(id); UNIQUE (weekly_summary_id)
+cash_movements,reverses_id,bigint,YES,—,FOREIGN KEY (reverses_id) REFERENCES cash_movements(id); UNIQUE (reverses_id); CHECK (reverses_id<>id)
+cash_movements,manager_id,bigint,YES,—,FOREIGN KEY (manager_id) REFERENCES users(id)
+cash_movements,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'CONFIRMED', 'REJECTED'))"
+cash_movements,occurred_at,timestamptz,NO,—,NOT NULL
+cash_movements,business_date,date,NO,—,NOT NULL; UNIQUE (business_date) WHERE movement_type = 'OPENING'
+cash_movements,recorded_by,bigint,NO,—,NOT NULL; FOREIGN KEY (recorded_by) REFERENCES users(id)
+cash_movements,confirmed_by,bigint,YES,—,"FOREIGN KEY (confirmed_by) REFERENCES users(id); CHECK (confirmed_by,confirmed_at | ระบุคู่กัน)"
+cash_movements,confirmed_at,timestamptz,YES,—,
+cash_movements,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id)
+cash_movements,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+manager_settlements,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+manager_settlements,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+manager_settlements,advance_movement_id,bigint,NO,—,NOT NULL; FOREIGN KEY (advance_movement_id) REFERENCES cash_movements(id)
+manager_settlements,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+manager_settlements,settlement_method,varchar(15),NO,—,"NOT NULL; CHECK (settlement_method IN ('PAYMENT', 'OFFSET')); CHECK (settlement_method,paid_from,weekly_summary_id | หักกลบต้องอ้างยอดส่งมอบของสัปดาห์)"
+manager_settlements,paid_from,varchar(20),NO,—,"NOT NULL; CHECK (paid_from IN ('DRAWER', 'STORE_BANK', 'HANDOVER'))"
+manager_settlements,weekly_summary_id,bigint,YES,—,FOREIGN KEY (weekly_summary_id) REFERENCES weekly_summaries(id)
+manager_settlements,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+manager_settlements,settled_by,bigint,NO,—,NOT NULL; FOREIGN KEY (settled_by) REFERENCES users(id)
+manager_settlements,settled_at,timestamptz,NO,—,NOT NULL
+manager_settlements,business_date,date,NO,—,NOT NULL
+manager_settlements,note,text,YES,—,
+manager_settlements,request_id,bigint,NO,—,NOT NULL; FOREIGN KEY (request_id) REFERENCES requests(id); UNIQUE (request_id)
+daily_closes,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+daily_closes,business_date,date,NO,—,NOT NULL; UNIQUE (business_date)
+daily_closes,cutoff_at,timestamptz,NO,—,NOT NULL
+daily_closes,opening_cash,"numeric(14,2)",NO,—,NOT NULL; CHECK (opening_cash>=0)
+daily_closes,expected_cash,"numeric(14,2)",NO,—,NOT NULL
+daily_closes,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING_CONFIRM', 'CONFIRMED')); CHECK (status,confirmed_by,confirmed_at | ยืนยันแล้วต้องมีผู้ยืนยันและเวลา)"
+daily_closes,closed_at,timestamptz,NO,—,NOT NULL; CHECK (closed_at>=cutoff_at)
+daily_closes,confirmed_by,bigint,YES,—,FOREIGN KEY (confirmed_by) REFERENCES users(id)
+daily_closes,confirmed_at,timestamptz,YES,—,
+daily_closes,note,text,YES,—,
+daily_close_items,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+daily_close_items,close_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (close_id) REFERENCES daily_closes(id); UNIQUE (close_id,category,method)"
+daily_close_items,category,varchar(30),NO,—,NOT NULL; CHECK (category | ห้ามว่าง)
+daily_close_items,method,varchar(15),NO,—,"NOT NULL; CHECK (method IN ('CASH', 'TRANSFER', 'OTHER'))"
+daily_close_items,transaction_count,integer,NO,—,NOT NULL; CHECK (transaction_count>=0)
+daily_close_items,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>=0)
+cash_count_attempts,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+cash_count_attempts,close_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (close_id) REFERENCES daily_closes(id); UNIQUE (close_id,attempt_no); UNIQUE (close_id) WHERE is_selected"
+cash_count_attempts,attempt_no,integer,NO,—,NOT NULL; CHECK (attempt_no>0)
+cash_count_attempts,counted_cash,"numeric(14,2)",NO,—,NOT NULL; CHECK (counted_cash>=0)
+cash_count_attempts,counted_at,timestamptz,NO,—,NOT NULL
+cash_count_attempts,cash_in_after_cutoff,"numeric(14,2)",NO,—,NOT NULL; CHECK (cash_in_after_cutoff>=0)
+cash_count_attempts,cash_out_after_cutoff,"numeric(14,2)",NO,—,NOT NULL; CHECK (cash_out_after_cutoff>=0)
+cash_count_attempts,reason,text,YES,—,
+cash_count_attempts,counted_by,bigint,NO,—,NOT NULL; FOREIGN KEY (counted_by) REFERENCES users(id)
+cash_count_attempts,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+cash_count_attempts,is_selected,boolean,NO,FALSE,NOT NULL
+close_adjustments,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+close_adjustments,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+close_adjustments,close_id,bigint,NO,—,"NOT NULL; FOREIGN KEY (close_id) REFERENCES daily_closes(id); UNIQUE (close_id,category,sale_id); UNIQUE (close_id,category,sale_adjustment_id); UNIQUE (close_id,category,payment_id); UNIQUE (close_id,category,payment_correction_id); UNIQUE (close_id,category,refund_payout_id); UNIQUE (close_id,category,cash_movement_id); UNIQUE (close_id,category,delivery_note_id); UNIQUE (close_id,category,return_id); UNIQUE (close_id,category,exchange_id)"
+close_adjustments,sale_id,bigint,YES,—,"FOREIGN KEY (sale_id) REFERENCES sales(id); CHECK (sale_id,sale_adjustment_id,payment_id,payment_correction_id,refund_payout_id,cash_movement_id,delivery_note_id,return_id,exchange_id | เลือกหนึ่งช่อง)"
+close_adjustments,sale_adjustment_id,bigint,YES,—,FOREIGN KEY (sale_adjustment_id) REFERENCES sale_adjustments(id)
+close_adjustments,payment_id,bigint,YES,—,FOREIGN KEY (payment_id) REFERENCES payment_records(id)
+close_adjustments,payment_correction_id,bigint,YES,—,FOREIGN KEY (payment_correction_id) REFERENCES payment_corrections(id)
+close_adjustments,refund_payout_id,bigint,YES,—,FOREIGN KEY (refund_payout_id) REFERENCES refund_payouts(id)
+close_adjustments,cash_movement_id,bigint,YES,—,FOREIGN KEY (cash_movement_id) REFERENCES cash_movements(id)
+close_adjustments,delivery_note_id,bigint,YES,—,FOREIGN KEY (delivery_note_id) REFERENCES delivery_notes(id)
+close_adjustments,return_id,bigint,YES,—,FOREIGN KEY (return_id) REFERENCES returns(id)
+close_adjustments,exchange_id,bigint,YES,—,FOREIGN KEY (exchange_id) REFERENCES exchanges(id)
+close_adjustments,category,varchar(30),NO,—,NOT NULL
+close_adjustments,method,varchar(15),NO,—,"NOT NULL; CHECK (method IN ('CASH', 'TRANSFER', 'OTHER'))"
+close_adjustments,amount_delta,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount_delta<>0)
+close_adjustments,reason,text,NO,—,NOT NULL; CHECK (reason | ห้ามว่าง)
+close_adjustments,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED'))"
+close_adjustments,requested_by,bigint,YES,—,FOREIGN KEY (requested_by) REFERENCES users(id)
+close_adjustments,requested_at,timestamptz,NO,—,NOT NULL
+close_adjustments,decided_by,bigint,YES,—,"FOREIGN KEY (decided_by) REFERENCES users(id); CHECK (decided_by,decided_at | ระบุคู่กัน)"
+close_adjustments,decided_at,timestamptz,YES,—,
+close_adjustments,decision_reason,text,YES,—,
+weekly_summaries,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+weekly_summaries,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+weekly_summaries,week_start,date,NO,—,NOT NULL; UNIQUE (week_start); CHECK (week_start | ต้องเป็นวันอาทิตย์)
+weekly_summaries,total_sales,"numeric(14,2)",NO,—,NOT NULL
+weekly_summaries,total_cost,"numeric(14,2)",YES,—,
+weekly_summaries,cash_receipts,"numeric(14,2)",NO,—,NOT NULL
+weekly_summaries,transfer_receipts,"numeric(14,2)",NO,—,NOT NULL
+weekly_summaries,total_expenses,"numeric(14,2)",NO,—,NOT NULL
+weekly_summaries,total_refunds,"numeric(14,2)",NO,—,NOT NULL
+weekly_summaries,opening_change_fund,"numeric(14,2)",NO,—,NOT NULL; CHECK (opening_change_fund>=0)
+weekly_summaries,target_change_fund,"numeric(14,2)",NO,10000.00,NOT NULL; CHECK (target_change_fund>=0)
+weekly_summaries,actual_top_up,"numeric(14,2)",NO,—,NOT NULL; CHECK (actual_top_up>=0)
+weekly_summaries,expected_handover,"numeric(14,2)",NO,—,NOT NULL
+weekly_summaries,handed_amount,"numeric(14,2)",YES,—,CHECK (handed_amount>=0)
+weekly_summaries,received_by,bigint,YES,—,"FOREIGN KEY (received_by) REFERENCES users(id); CHECK (received_by,handed_by,handed_at,handed_amount | ระบุครบชุดหรือเว้นทั้งชุด)"
+weekly_summaries,handed_by,bigint,YES,—,FOREIGN KEY (handed_by) REFERENCES users(id)
+weekly_summaries,handed_at,timestamptz,YES,—,
+weekly_summaries,confirmed_by,bigint,YES,—,"FOREIGN KEY (confirmed_by) REFERENCES users(id); CHECK (confirmed_by,confirmed_at | ระบุคู่กัน)"
+weekly_summaries,confirmed_at,timestamptz,YES,—,CHECK (confirmed_at>=handed_at)
+weekly_summaries,status,varchar(25),NO,—,"NOT NULL; CHECK (status IN ('AWAITING_HANDOVER', 'HANDED_OVER', 'CONFIRMED'))"
+weekly_summaries,note,text,YES,—,
+weekly_summaries,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+bank_deposits,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+bank_deposits,number,varchar(40),NO,—,NOT NULL; UNIQUE (number)
+bank_deposits,weekly_summary_id,bigint,NO,—,NOT NULL; FOREIGN KEY (weekly_summary_id) REFERENCES weekly_summaries(id)
+bank_deposits,amount,"numeric(14,2)",NO,—,NOT NULL; CHECK (amount>0)
+bank_deposits,deposited_at,timestamptz,NO,—,NOT NULL
+bank_deposits,reference_no,varchar(100),YES,—,
+bank_deposits,evidence_file_id,bigint,YES,—,FOREIGN KEY (evidence_file_id) REFERENCES stored_files(id)
+bank_deposits,recorded_by,bigint,NO,—,NOT NULL; FOREIGN KEY (recorded_by) REFERENCES users(id)
+bank_deposits,recorded_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+bank_deposits,note,text,YES,—,
+bank_deposits,cancelled_by,bigint,YES,—,"FOREIGN KEY (cancelled_by) REFERENCES users(id); CHECK (cancelled_by,cancelled_at,cancel_reason | ระบุครบชุดหรือเว้นทั้งชุด)"
+bank_deposits,cancelled_at,timestamptz,YES,—,
+bank_deposits,cancel_reason,text,YES,—,
+stored_files,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+stored_files,file_key,uuid,NO,—,NOT NULL; UNIQUE (file_key)
+stored_files,object_key,varchar(500),NO,—,NOT NULL; UNIQUE (object_key)
+stored_files,file_type,varchar(30),NO,—,"NOT NULL; CHECK (file_type IN ('PRODUCT_IMAGE', 'TRANSFER_SLIP', 'PURCHASE_EVIDENCE', 'EXPENSE_EVIDENCE', 'REFUND_EVIDENCE', 'CLAIM_EVIDENCE', 'RETURN_EVIDENCE', 'RECEIPT', 'OTHER_EVIDENCE')); CHECK (file_type,file_size | หลักฐานไม่เกิน 5 MiB); CHECK (file_type,mime_type | สลิปใช้ JPEG หรือ PNG หลักฐานทั่วไปใช้ PDF ได้ด้วย)"
+stored_files,mime_type,varchar(100),NO,—,NOT NULL
+stored_files,file_size,bigint,NO,—,NOT NULL; CHECK (file_size>0)
+stored_files,sha256,varchar(64),NO,—,NOT NULL; CHECK (sha256 | เลขฐานสิบหก 64 ตัว)
+stored_files,uploaded_by,bigint,NO,—,NOT NULL; FOREIGN KEY (uploaded_by) REFERENCES users(id)
+stored_files,uploaded_at,timestamptz,NO,—,NOT NULL
+stored_files,retention_group,varchar(30),NO,—,NOT NULL
+stored_files,reviewed_by,bigint,YES,—,"FOREIGN KEY (reviewed_by) REFERENCES users(id); CHECK (reviewed_by,reviewed_at | ระบุคู่กัน)"
+stored_files,reviewed_at,timestamptz,YES,—,
+stored_files,delete_approved_by,bigint,YES,—,"FOREIGN KEY (delete_approved_by) REFERENCES users(id); CHECK (delete_approved_by,delete_approved_at | ระบุคู่กัน)"
+stored_files,delete_approved_at,timestamptz,YES,—,
+stored_files,erased_by,bigint,YES,—,"FOREIGN KEY (erased_by) REFERENCES users(id); CHECK (erased_by,erased_at | ระบุคู่กัน)"
+stored_files,erased_at,timestamptz,YES,—,
+stored_files,status,varchar(25),NO,—,"NOT NULL; CHECK (status IN ('ACTIVE', 'PENDING_DELETE', 'APPROVED_DELETE', 'ERASED')); CHECK (status,reviewed_at,delete_approved_at,erased_at | ตรวจโดยบัญชีและอนุมัติโดยผู้จัดการก่อนลบตามลำดับ)"
+backup_outbox,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+backup_outbox,event_id,uuid,NO,—,NOT NULL; UNIQUE (event_id)
+backup_outbox,sequence_no,bigint,NO,—,NOT NULL; UNIQUE (sequence_no); CHECK (sequence_no>0)
+backup_outbox,request_id,bigint,YES,—,FOREIGN KEY (request_id) REFERENCES requests(id)
+backup_outbox,transaction_group,uuid,NO,—,NOT NULL
+backup_outbox,event_type,varchar(50),NO,—,NOT NULL
+backup_outbox,change_set,jsonb,NO,—,NOT NULL
+backup_outbox,file_references,jsonb,YES,—,
+backup_outbox,payload_hash,varchar(128),NO,—,NOT NULL; CHECK (payload_hash | เลขฐานสิบหก 64 ตัว)
+backup_outbox,previous_hash,varchar(64),YES,—,CHECK (previous_hash | เลขฐานสิบหก 64 ตัว)
+backup_outbox,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'SENDING', 'VERIFIED', 'FAILED')); CHECK (status,verified_at,remote_object_id | ผ่านต้องมีเวลาตรวจและรหัสสำเนา)"
+backup_outbox,retry_count,integer,NO,0,NOT NULL; CHECK (retry_count>=0)
+backup_outbox,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL
+backup_outbox,last_attempt_at,timestamptz,YES,—,
+backup_outbox,verified_at,timestamptz,YES,—,
+backup_outbox,remote_object_id,varchar(250),YES,—,
+backup_outbox,last_error_code,varchar(80),YES,—,
+backup_checkpoints,id,bigint,NO,IDENTITY,NOT NULL; PRIMARY KEY (id)
+backup_checkpoints,checkpoint_key,uuid,NO,—,NOT NULL; UNIQUE (checkpoint_key)
+backup_checkpoints,checkpoint_type,varchar(20),NO,—,"NOT NULL; CHECK (checkpoint_type IN ('BASE', 'INCREMENTAL', 'DAILY')); CHECK (checkpoint_type,base_checkpoint_id | ชุดต่อเนื่องต้องอ้างชุดฐาน)"
+backup_checkpoints,base_checkpoint_id,bigint,YES,—,FOREIGN KEY (base_checkpoint_id) REFERENCES backup_checkpoints(id); CHECK (base_checkpoint_id<>id)
+backup_checkpoints,first_sequence_no,bigint,NO,—,NOT NULL; CHECK (first_sequence_no>=0)
+backup_checkpoints,last_sequence_no,bigint,NO,—,NOT NULL; CHECK (last_sequence_no>=first_sequence_no)
+backup_checkpoints,remote_manifest_id,varchar(250),NO,—,NOT NULL
+backup_checkpoints,manifest_hash,varchar(64),NO,—,NOT NULL; CHECK (manifest_hash | เลขฐานสิบหก 64 ตัว)
+backup_checkpoints,transaction_count,bigint,NO,—,NOT NULL; CHECK (transaction_count>=0)
+backup_checkpoints,file_count,bigint,NO,—,NOT NULL; CHECK (file_count>=0)
+backup_checkpoints,total_bytes,bigint,NO,—,NOT NULL; CHECK (total_bytes>=0)
+backup_checkpoints,recovery_point_at,timestamptz,NO,—,NOT NULL
+backup_checkpoints,verified_at,timestamptz,YES,—,
+backup_checkpoints,status,varchar(20),NO,—,"NOT NULL; CHECK (status IN ('PENDING', 'VERIFIED', 'FAILED')); CHECK (status,verified_at,failure_reason | ผ่านต้องมีเวลาตรวจ ไม่ผ่านต้องมีเหตุผล)"
+backup_checkpoints,failure_reason,text,YES,—,
+backup_checkpoints,created_at,timestamptz,NO,CURRENT_TIMESTAMP,NOT NULL

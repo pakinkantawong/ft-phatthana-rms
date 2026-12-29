@@ -10,7 +10,7 @@
 | แผนภาพ | [figures/](figures/) ต้นฉบับ draw.io อยู่ที่ [SRS-diagrams.drawio](figures/drawio/SRS-diagrams.drawio) |
 | แบบเสนอโครงงาน | [Word](proposal.docx) · [PDF](proposal.pdf) |
 
-RTM อ้างหัวข้อของ SDD และรหัส `OP-…` ของสัญญา API ชุดใหม่ ซึ่งยังไม่อยู่ใน repo นี้ ไฟล์ใน [docs/design](../design/) ยังเป็น SDD 0.1
+RTM อ้างหัวข้อของ [SDD](../design/SDD-T02.pdf) และรหัส `OP-…` ใน [openapi.yaml](../design/openapi.yaml)
 
 ## ฉบับก่อนหน้า
 

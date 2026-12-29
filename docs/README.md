@@ -9,8 +9,8 @@
 | SRS | [SRS-T02.docx](srs/SRS-T02.docx), [PDF](srs/SRS-T02.pdf) | 1.1 วันที่ 27 ธ.ค. 2569; [บันทึกฉบับ 1.0](srs/v1.0/README.md) |
 | RTM | [RTM-T02.csv](srs/RTM-T02.csv) | 163 ข้อตาม SRS 1.1 วันที่ 27 ธ.ค. 2569 รอผลทดสอบ |
 | การเทียบขอบเขตใหม่กับของเดิม | [srs-v1.1-alignment.md](vv/srs-v1.1-alignment.md) | QR ร้าน/ตรวจสลิปด้วยคนต่างจาก Omise ในโค้ดเดิม |
-| SDD | [Word](design/SDD-T02.docx), [PDF](design/SDD-T02.pdf) | 0.1 วันที่ 14 ธ.ค. 2569 (D08-A); [SDD 1.0 เดิม](design/v1.0/SDD-T02.md) |
-| สถาปัตยกรรม/ER/API | [design/](design/) | แผนภาพและ OpenAPI บางส่วน |
+| SDD | [Word](design/SDD-T02.docx), [PDF](design/SDD-T02.pdf) | ฉบับ 1.0 (D08-B) ยังไม่ใส่ tag; [SDD 1.0 เดิม](design/v1.0/SDD-T02.md) |
+| สถาปัตยกรรม/ER/API | [design/](design/) | แผนภาพและ [สัญญา API](design/openapi.yaml) 149 รายการ |
 
 D05 ใช้ [SE02 ฉบับสมบูรณ์ PDF](srs/proposal.pdf) และ [ต้นฉบับ Word](srs/proposal.docx) ที่เจ้าของส่งให้วันที่ 6 ธันวาคม 2569 ส่วน SRS 1.1 เป็นชุด D07 แยกต่างหาก ประวัติชุดเดิมดู [บันทึกการเทียบขอบเขต](vv/srs-v1.1-alignment.md)
 
@@ -25,7 +25,7 @@ D05 ใช้ [SE02 ฉบับสมบูรณ์ PDF](srs/proposal.pdf) แ
 | D07 | [SRS](srs/SRS-T02.docx), [RTM](srs/RTM-T02.csv) | ฉบับ 1.0 อยู่ที่ tag `srs-v1.0` ฉบับ CP1 อยู่ที่ tag `srs-v1.1` |
 | D06 | [V&V Strategy](vv/02-vv-strategy.md) | 1.1 แผนทดสอบตามความเสี่ยง |
 | CP1 | [Inspection SRS](vv/cp1/) | มีโครงตามแม่แบบ รอผลตรวจจากทีมคู่ |
-| D08 | [เอกสารออกแบบ](design/) | ส่ง D08-A แล้ว (0.1); D08-B ยังไม่ส่ง |
+| D08 | [เอกสารออกแบบ](design/) | ส่ง D08-A แล้ว; D08-B เตรียมไฟล์แล้ว รอยืนยันและใส่ tag |
 | D09/D15 | [Quality workflow](../.github/workflows/quality.yml) | มี syntax/analyzer และ tests; ยังต้องเก็บ PR review จริงสำหรับ D09 |
 | CP2 | [แผนการทดสอบหลัก](vv/cp2/) | [แผนหลัก 1.0](vv/cp2/master-test-plan.md) มี risk/entry/exit/PERT |
 | D10/D11/CP3 | [กรณีทดสอบ](vv/test-cases/), [CP3](vv/cp3/) | มี [D10/D11](vv/test-cases/) และ [TDS](vv/cp3/test-design-specification.md); [ผล CI 6 ธ.ค.](vv/cp3/verification-2026-12-06.md) แยกจาก execution cases ใหม่ |
