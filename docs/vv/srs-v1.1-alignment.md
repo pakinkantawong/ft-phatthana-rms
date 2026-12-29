@@ -14,7 +14,7 @@
 
 | ส่วน | หลักฐานปัจจุบัน | สิ่งที่ต้องดำเนินการ | ผู้รับผิดชอบตาม README | สถานะ |
 |---|---|---|---|---|
-| รับโอน/QR | server.mjs ยังเรียก configuredGateway; gateway.mjs/omise.mjs และเอกสาร AUTOMATIC-OMISE ยังเป็น implementation เดิม | เทียบ flow ตั้งค่า QR, แนบ/เปลี่ยน/ยกเลิกสลิป, ตรวจยอดด้วยคน, สิทธิ์ และป้องกันยืนยันซ้ำกับ FR-08.01–17 | ภาคิน: API/ข้อมูล; ธวัชชัย: UX/ผู้ใช้ | ต้องทบทวนและปรับ implementation |
+| รับโอน/QR | server.mjs ยังเรียก configuredGateway; gateway.mjs/omise.mjs ยังเป็น implementation เดิม | เทียบ flow ตั้งค่า QR, แนบ/เปลี่ยน/ยกเลิกสลิป, ตรวจยอดด้วยคน, สิทธิ์ และป้องกันยืนยันซ้ำกับ FR-08.01–17 | ภาคิน: API/ข้อมูล; ธวัชชัย: UX/ผู้ใช้ | ต้องทบทวนและปรับ implementation |
 | SDD/OpenAPI | SDD 1.0 อธิบายโค้ดเดิม; OpenAPI มี health/login | ปรับ C2/deployment/ER/sequence/ADR และสัญญา API ให้ตรง SRS ใหม่ รวมการเชื่อม RTM | ภาคิน; ธวัชชัยทบทวน flow | ยังไม่ครบ D08 |
 | Traceability | CSV/REQ-TC เดิมมี 62 ข้อ แต่ SRS ปัจจุบันมี 139 รายการ | ใช้ RTM จาก SRS เป็นรายการตั้งต้น จัดทำกรณี TC รายละเอียด และเชื่อม source/test/ผลจริงทีละข้อ | ภาคิน; ธวัชชัยทบทวนกรณีใช้ | ถอดทะเบียนแล้ว รอ mapping และ execution |
 | CP1 | มี SRS 1.1 และ self-review เดิม แต่ยังไม่มีหลักฐานตรวจไขว้ทีมในคาบ | กรอก review-given/review-received จากกิจกรรมจริง เปิด issue ตาม findings และบันทึกผลรอบ AI หลังได้รับ review | ทั้งสองสมาชิกตาม CP1 | รอหลักฐานจากทีมคู่ |

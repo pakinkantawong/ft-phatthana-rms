@@ -1,6 +1,6 @@
 # การออกแบบระบบ F T พัฒนา
 
-> SDD 1.0 อธิบาย implementation เดิมที่มี Omise; ยังไม่ตรงขอบเขต QR ร้าน/ตรวจสลิปด้วยคนของ [SRS 1.1](../srs/SRS-T02.docx) ดู [งานปรับให้ตรงกัน](../vv/srs-v1.1-alignment.md)
+> SDD 1.0 อธิบาย implementation เดิมที่มี Omise; ยังไม่ตรงขอบเขต QR ร้าน/ตรวจสลิปด้วยคนของ [SRS 1.1](../../srs/SRS-T02.docx) ดู [งานปรับให้ตรงกัน](../../vv/srs-v1.1-alignment.md)
 
 
 ฉบับ 1.0 วันที่ 1 ธันวาคม 2569 ทีม T02 baseline โค้ด 2.16.12
@@ -14,7 +14,7 @@
 Flutter Web ติดต่อ Node.js Express ผ่าน HTTPS API และ WebSocket
 บริการ backend เดียวเสิร์ฟเว็บและใบเสร็จลูกค้า ฐานข้อมูล PostgreSQL เก็บข้อมูลธุรกิจและ session
 Render รัน Docker ส่วน PostgreSQL บน Neon ตาม README ไม่เก็บ connection string ในเอกสาร
-ดูภาพ `figures/architecture.mmd` และ API เริ่มต้น `openapi.yaml`
+ดูภาพ `figures/architecture.mmd` และ API เริ่มต้น `../openapi.yaml`
 
 ## โมดูลและข้อมูล
 
@@ -45,7 +45,7 @@ API ต้องส่ง X-App-Version; session ใช้ cookie ft_session แ
 
 ใช้ npm ci และ npm run check ที่ราก repository; Flutter ใช้ pub get, analyze และ test
 workflow quality.yml แยก backend กับ Flutter เก็บ LCOV เป็น artifact
-การขึ้นคลาวด์ใช้กระบวนการ backup, restore verification และ reconciliation ตาม docs/OPERATIONS.md
+การขึ้นคลาวด์ใช้กระบวนการ backup, restore verification และ reconciliation ตาม docs/ops/OPERATIONS.md
 งานเอกสารครั้งนี้ไม่รัน migration หรือคำสั่งแก้ข้อมูลร้าน; push main อาจกระตุ้น Render ตามการตั้งค่าเดิม
 
 ## สิ่งที่ต้องทบทวน

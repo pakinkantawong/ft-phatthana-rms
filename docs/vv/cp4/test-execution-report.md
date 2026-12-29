@@ -8,9 +8,9 @@
 |---|---|---|---|---|
 | Integration/API | node tests/run.mjs integration --coverage; ไม่มี fail | 111 ผ่าน 0 fail | [CI run](https://github.com/pakinkantawong/ft-phatthana-rms/actions/runs/47617532969), backend job | Assertions ของโค้ดเดิม |
 | Component/frontend | Node unit + Flutter widget tests ไม่มี fail | 19 และ 274 ผ่าน | [รายงาน CP3](../cp3/verification-2026-12-06.md) | ไม่ใช่ browser E2E/UAT |
-| Security: session/CSRF | NFR-17 test ตรวจ flags, cross-origin, CSRF, timeout/logout; assertion ทั้งหมดผ่าน | test ผ่านใน suite 111 | test/api.test.mjs test `NFR-17 HttpOnly cookies, CSRF, idle timeout, absolute expiry, logout and revoked accounts` | กรณีที่ assertion ครอบคลุม; ไม่ยืนยัน role matrix ทั้ง SRS |
-| Security: login limit | NFR-18 ผิด 5 ครั้ง/บัญชี/IP ภายใน 5 นาทีและ parallel requests | สอง named tests ผ่านใน suite 111 | test/api.test.mjs NFR-18 tests | HTTP 429/การแยก IP ตาม assertions |
-| Security: evidence | NFR-21 รับ PDF 4 MiB, ปฏิเสธ spoofed/เกิน 5 MiB และ unauthenticated read | named test ผ่าน | test/api.test.mjs NFR-21 test | หลักฐานทั่วไป; ไม่รับรอง PDF ในช่องสลิปหรือไฟล์ทุก boundary ใหม่ |
+| Security: session/CSRF | NFR-17 test ตรวจ flags, cross-origin, CSRF, timeout/logout; assertion ทั้งหมดผ่าน | test ผ่านใน suite 111 | tests/integration/api.test.mjs test `NFR-17 HttpOnly cookies, CSRF, idle timeout, absolute expiry, logout and revoked accounts` | กรณีที่ assertion ครอบคลุม; ไม่ยืนยัน role matrix ทั้ง SRS |
+| Security: login limit | NFR-18 ผิด 5 ครั้ง/บัญชี/IP ภายใน 5 นาทีและ parallel requests | สอง named tests ผ่านใน suite 111 | tests/integration/api.test.mjs NFR-18 tests | HTTP 429/การแยก IP ตาม assertions |
+| Security: evidence | NFR-21 รับ PDF 4 MiB, ปฏิเสธ spoofed/เกิน 5 MiB และ unauthenticated read | named test ผ่าน | tests/integration/api.test.mjs NFR-21 test | หลักฐานทั่วไป; ไม่รับรอง PDF ในช่องสลิปหรือไฟล์ทุก boundary ใหม่ |
 | Reliability: transaction | concurrency, replay และ injected database failure | named tests ผ่านใน suite 111 | `concurrent sales cannot oversell the last item`, `replaying a sale key concurrently creates only one receipt`, `database failure after writes rolls back sale, stock, audit and request` | invariant ที่ assertions ทดสอบใน implementation เดิม |
 
 Security และ Reliability เป็นสองคุณลักษณะที่มีหลักฐาน automated จริง แต่รายการเหล่านี้ไม่แทนผล NFR ครบทุกข้อของ SRS การนับ named test ว่าผ่านหมายถึง assertions ใน test นั้นผ่านทั้งหมด ไม่ใช่คะแนนความปลอดภัยระบบ 100%

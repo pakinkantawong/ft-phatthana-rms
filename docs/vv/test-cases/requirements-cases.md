@@ -97,4 +97,4 @@ Precondition: PAY-001 ผ่านผลตรวจด้วยคน; เช�
 |---|---|---|---|---|---|---|
 | ทั้ง 20 subcases | SRS 1.1 | ฐานทดลองตามแผน | ไม่ได้ execute ในรอบจัดทำเอกสาร | NOT RUN | ไม่มี execution log | ไม่อ้างผลของผู้ตรวจที่ยังไม่ได้ทำ |
 
-[Acceptance/state cases D11](acceptance-state-cases.md), [Test Design Specification](../cp3/test-design-specification.md) และ [กรณีฐานเดิม 62 ข้อ](../archive/requirements-cases-legacy.md)
+[Acceptance/state cases D11](acceptance-state-cases.md) และ [Test Design Specification](../cp3/test-design-specification.md)

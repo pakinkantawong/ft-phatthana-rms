@@ -27,10 +27,9 @@
 
 - SRS ฉบับ 1.0 วันที่ 7 ธันวาคม 2569 จากไฟล์ first-reviewed ล่าสุดที่เจ้าของให้: [SRS-T02.docx](../srs/SRS-T02.docx) ใช้ QR ของร้านและการตรวจสลิปด้วยคน
 - จำนวนความต้องการ: FR 99 ข้อ, NFR 25 ข้อ และ DR/UI/SI 15 ข้อ รวม RTM 139 รายการ
-- RTM ปัจจุบัน: ตารางใน SRS และ [ฉบับ Markdown ปัจจุบัน](rtm-current.md); CSV เดิม 62 แถวต้องทำ mapping ใหม่ ไม่ใช่ผล coverage ปัจจุบัน
+- RTM ปัจจุบัน: ตารางใน SRS และ [RTM-T02.csv](../srs/RTM-T02.csv)
 - สถาปัตยกรรม/ER/API: [docs/design/](../design/) เป็นชุด 1.0 อธิบายโค้ดเดิม OpenAPI มี health/login รอขยายและเทียบ SRS 1.1
 - แบบเสนอโครงงาน D05: [proposal.pdf](../srs/proposal.pdf), [proposal.docx](../srs/proposal.docx) ใช้ SE02 ฉบับสมบูรณ์จากเจ้าของ อัปเดต 6 ธันวาคม 2569
-- คู่มือรูปเล่ม: [thesis-handbook.pdf](../reference/thesis-handbook.pdf)
 - ความต่างกับ implementation และหลักฐานเดิม: [srs-v1.1-alignment.md](srs-v1.1-alignment.md)
 
 ## 4. สถานะตอนนี้
@@ -57,4 +56,4 @@
 
 แหล่งแม่แบบ: https://github.com/se-rmutl/se-rmutl.github.io/blob/main/engse601/handouts/vv-profile-template.md
 
-อัปเดต SRS วันที่ 7 ธันวาคม 2569: ข้อความข้อกำหนดเปลี่ยน 7 รหัสจากชุดก่อน ดู [บันทึก baseline ปัจจุบัน](srs-current-baseline.md) ผลทดสอบเดิมไม่ถือเป็นผลรับรองชุดใหม่นี้
+อัปเดต SRS วันที่ 7 ธันวาคม 2569: ข้อความข้อกำหนดเปลี่ยน 7 รหัสจากชุดก่อน ดู [บันทึก baseline ปัจจุบัน](../srs/v1.0/README.md) ผลทดสอบเดิมไม่ถือเป็นผลรับรองชุดใหม่นี้
