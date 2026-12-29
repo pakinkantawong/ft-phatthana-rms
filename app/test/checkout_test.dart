@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ft_rms/main.dart';
+import 'package:ft_rms/ui/checkout.dart';
 import 'package:ft_rms/store.dart';
 
 import 'helpers/fakes.dart';
@@ -25,6 +26,16 @@ void main() {
           switch (request.path) {
             case '/api/auth/login':
               return reply({'csrf_token': 'test-token', 'user': user});
+            case '/print/test-receipt/pdf':
+              expect(request.method, 'GET');
+              expect(request.headers['X-CSRF-Token'], 'test-token');
+              return ResponseBody.fromString(
+                '%PDF-1.7',
+                200,
+                headers: {
+                  'content-type': ['application/pdf'],
+                },
+              );
             case '/api/state':
               return reply({
                 'products': [
@@ -86,6 +97,9 @@ void main() {
     await tester.tap(find.byKey(const Key('login')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ขายสินค้า').last);
+    expect(find.text('ยังไม่ได้เลือกสินค้า'), findsOneWidget);
+    expect(find.text('฿0'), findsNothing);
+    expect(find.textContaining('ในกล่อง 0'), findsNothing);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('เพิ่ม SKU1'));
     await tester.pumpAndSettle();
@@ -96,6 +110,7 @@ void main() {
       '200.00',
     );
     await tester.tap(find.text('ยืนยันขาย'));
+    await tester.tap(find.text('ยืนยันขาย'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
@@ -104,11 +119,12 @@ void main() {
     expect(writes.single.data['received'], 20000);
     expect(writes.single.data['location'], 'shelf');
     expect(writes.single.headers['Idempotency-Key'], isNotEmpty);
-    expect(find.textContaining('ใบเสร็จรับเงิน'), findsOneWidget);
+    expect(find.text('FT-00001'), findsOneWidget);
     expect(store.product('SKU1')['shelf'], 2);
     expect(store.pending, isNull);
     // The receipt says the sale is done, shows the change, and leads back to selling.
     expect(find.text('ขายสำเร็จ'), findsOneWidget);
+    expect(find.textContaining('บันทึกการขายแล้ว'), findsNothing);
     expect(find.text('ทอนเงิน ฿20'), findsOneWidget);
     expect(find.text('กลับไปขายสินค้า'), findsOneWidget);
     await tester.tap(find.byKey(const Key('receipt-close')));
@@ -116,6 +132,21 @@ void main() {
     await tester.tap(find.text('บิลขาย').last);
     await tester.pumpAndSettle();
     expect(find.text('FT-00001'), findsOneWidget);
+    final previous = saveReceiptFile;
+    addTearDown(() => saveReceiptFile = previous);
+    final saved = <String>[];
+    saveReceiptFile = (bytes, name) async {
+      expect(String.fromCharCodes(bytes), '%PDF-1.7');
+      saved.add(name);
+      return true;
+    };
+    await tester.ensureVisible(find.text('สร้างไฟล์ใบเสร็จ PDF'));
+    await tester.tap(find.text('สร้างไฟล์ใบเสร็จ PDF'));
+    await tester.pumpAndSettle();
+    expect(saved, ['FT-00001.pdf']);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(writes, hasLength(1));
     // Signing out lives at the end of the shop hub, away from the refresh button.
     await tester.tap(find.text('งานร้าน').last);
     await tester.pumpAndSettle();

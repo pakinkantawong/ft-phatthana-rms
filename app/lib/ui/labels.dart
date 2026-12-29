@@ -242,7 +242,7 @@ class _LabelsPageState extends State<LabelsPage> {
                   'กรอกผิด: ${wrong[p['id']]} ป้ายต่อสินค้า (เว้นว่างหรือ 0 คือไม่พิมพ์)',
                   key: Key('labels-error-${p['id']}'),
                   style: const TextStyle(
-                    color: Color(0xFFB32323),
+                    color: dangerInk,
                     fontSize: 15,
                   ),
                 ),

@@ -70,7 +70,12 @@ class _UsersPageState extends State<UsersPage> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(
-            child: LoadFailed('${snapshot.error}', onRetry: reload),
+            child: SingleChildScrollView(
+              child: LoadFailed(
+                'โหลดรายชื่อพนักงานไม่ได้ กรุณาตรวจสอบการเชื่อมต่อ',
+                onRetry: reload,
+              ),
+            ),
           );
         }
         if (!snapshot.hasData) {
@@ -200,7 +205,15 @@ class _UserEditorState extends State<UserEditor> with FormMemory {
       problem = usernameText;
       at = 'username';
     } else if (widget.initial == null || secret.isNotEmpty) {
-      problem = passwordProblem(secret, login);
+      problem = passwordProblem(secret, login, role == 'manager');
+      at = 'password';
+    }
+    if (problem == null &&
+        secret.isEmpty &&
+        role == 'manager' &&
+        widget.initial?['role'] == 'staff') {
+      problem =
+          'ตั้งรหัสผ่านใหม่ $managerDigits หลักขึ้นไปด้วย เมื่อเปลี่ยนเป็นผู้จัดการ';
       at = 'password';
     }
     if (problem != null) {
@@ -257,7 +270,7 @@ class _UserEditorState extends State<UserEditor> with FormMemory {
         children: [
           if (widget.initial?['locked'] == true)
             const InfoNote(
-              'บัญชีนี้พักชั่วคราวเพราะกดรหัสผ่านผิด 5 ครั้ง จะใช้ได้เองใน 5 นาที หรือตั้งรหัสผ่านใหม่เพื่อให้ใช้ได้ทันที',
+              'กดรหัสผ่านผิด 5 ครั้ง รอ 5 นาที หรือตั้งรหัสผ่านใหม่เพื่อใช้บัญชีทันที',
               icon: Icons.lock_clock_outlined,
             ),
           TextField(
@@ -298,14 +311,14 @@ class _UserEditorState extends State<UserEditor> with FormMemory {
             keyboardType: TextInputType.number,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(6),
+              LengthLimitingTextInputFormatter(maxDigits),
             ],
             decoration: InputDecoration(
               labelText: widget.initial == null
-                  ? 'รหัสผ่าน $passwordDigits หลัก'
-                  : 'รหัสผ่านใหม่ $passwordDigits หลัก (ไม่เปลี่ยนให้เว้นว่าง)',
+                  ? 'รหัสผ่าน'
+                  : 'รหัสผ่านใหม่ (ไม่เปลี่ยนให้เว้นว่าง)',
               helperText:
-                  'ตัวเลข $passwordDigits หลัก ไม่ใช้เลขเรียงหรือเลขซ้ำ',
+                  'ตัวเลข ${role == 'manager' ? managerDigits : passwordDigits} หลักขึ้นไป ไม่ใช้เลขเรียงหรือเลขซ้ำ',
               helperMaxLines: 2,
               errorText: errorAt == 'password' ? error : null,
               errorMaxLines: 3,
@@ -346,11 +359,126 @@ class _UserEditorState extends State<UserEditor> with FormMemory {
               child: Text(
                 error!,
                 key: const Key('user-error'),
-                style: const TextStyle(color: Colors.red, fontSize: 16),
+                style: formErrorStyle,
               ),
             ),
         ],
       ),
+    ),
+  );
+}
+
+// ▸ ━━ ส่วน: ข้อความแจ้งเรื่องข้อมูลส่วนบุคคล (ผู้จัดการแก้ได้) ━━
+/// The privacy notice (SRS T02 DR-04/DR-05): the text everyone reads once, who
+/// has read the newest one, and the manager's new version. Each new version is
+/// read again by everyone.
+class PrivacyNoticePage extends StatefulWidget {
+  const PrivacyNoticePage({super.key, required this.store});
+  final PosStore store;
+  @override
+  State<PrivacyNoticePage> createState() => _PrivacyNoticePageState();
+}
+
+class _PrivacyNoticePageState extends State<PrivacyNoticePage> {
+  final body = TextEditingController();
+  late Future<Json> data = load();
+  bool saving = false;
+
+  Future<Json> load() async {
+    final d = await widget.store.privacyHistory();
+    final rows = (d['rows'] as List).cast<Map>();
+    if (rows.isNotEmpty && body.text.isEmpty) {
+      body.text = '${rows.first['body']}';
+    }
+    return d;
+  }
+
+  @override
+  void dispose() {
+    body.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (body.text.trim().length < 20) {
+      toast(context, 'พิมพ์ข้อความอย่างน้อย 20 ตัวอักษร');
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      await widget.store.savePrivacy(body.text.trim());
+      if (!mounted) return;
+      toast(
+        context,
+        'บันทึกฉบับใหม่แล้ว ทุกคนจะเห็นข้อความนี้เมื่อเข้าสู่ระบบครั้งถัดไป',
+      );
+      setState(() => data = load());
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+    if (mounted) setState(() => saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => PageFrame(
+    title: 'ข้อความเรื่องข้อมูลส่วนบุคคล',
+    store: widget.store,
+    busy: saving,
+    bottom: FilledButton.icon(
+      key: const Key('privacy-save'),
+      onPressed: saving ? null : save,
+      icon: const Icon(Icons.save_outlined),
+      label: const Text('บันทึกเป็นฉบับใหม่'),
+    ),
+    child: FutureBuilder<Json>(
+      future: data,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(
+            child: LoadFailed(
+              '${snap.error}',
+              onRetry: () => setState(() => data = load()),
+            ),
+          );
+        }
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final rows = (snap.data!['rows'] as List).cast<Map>();
+        final acks = (snap.data!['acks'] as List).cast<Map>();
+        final newest = rows.isEmpty ? null : rows.first['version'];
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const InfoNote(
+              'ทุกคนต้องอ่านและกดรับทราบ หากแก้ข้อความ ทุกคนต้องกดรับทราบอีกครั้ง',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('privacy-editor'),
+              controller: body,
+              minLines: 8,
+              maxLines: 20,
+              maxLength: 4000,
+              decoration: const InputDecoration(labelText: 'ข้อความ'),
+            ),
+            const SectionLabel('ใครรับทราบฉบับล่าสุดแล้ว'),
+            for (final u in acks)
+              Text(
+                '${u['name']} · '
+                '${u['privacy_version'] == newest ? 'รับทราบแล้ว ${dateLabel('${u['privacy_ack_at']}')}' : 'ยังไม่รับทราบฉบับล่าสุด'}',
+                style: const TextStyle(fontSize: 16),
+              ),
+            const SectionLabel('ฉบับก่อนหน้า'),
+            for (final r in rows)
+              Text(
+                'ฉบับที่ ${r['version']} · ${dateLabel('${r['created_at']}')}'
+                '${r['created_by'] == null ? ' · ข้อความตั้งต้นของระบบ' : ' · ${r['created_by']}'}',
+                style: const TextStyle(fontSize: 15),
+              ),
+          ],
+        );
+      },
     ),
   );
 }

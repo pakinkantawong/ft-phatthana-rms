@@ -266,9 +266,9 @@ class _ProductPageState extends State<ProductPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: s,
     builder: (context, _) {
-      final products = s.products
-          .where((p) => p['model_id'] == widget.modelId)
-          .toList();
+      final products =
+          s.products.where((p) => p['model_id'] == widget.modelId).toList()
+            ..sort(compareVariants);
       if (products.isEmpty) {
         return PageFrame(
           title: 'สินค้า',
@@ -284,7 +284,7 @@ class _ProductPageState extends State<ProductPage> {
       final colors = products.map(colorOf).toSet();
       final sized = products.any((p) => sizeOf(p).isNotEmpty);
       return PageFrame(
-        title: 'สินค้า',
+        title: 'จัดการสินค้า',
         store: s,
         child: ListView(
           padding: const EdgeInsets.all(20),
@@ -293,58 +293,72 @@ class _ProductPageState extends State<ProductPage> {
               color: brand,
               child: DefaultTextStyle.merge(
                 style: const TextStyle(color: Colors.white),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ProductPhoto(s, first, size: 96),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            modelName(first),
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(color: Colors.white),
+                    Row(
+                      children: [
+                        ProductPhoto(
+                          s,
+                          first,
+                          size: largeText(context) ? 52 : 72,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                modelName(first),
+                                style: Theme.of(context).textTheme.titleLarge
+                                    ?.copyWith(color: Colors.white),
+                              ),
+                              Text(
+                                prices.isEmpty
+                                    ? 'รอผู้จัดการยืนยันราคา'
+                                    : prices.length == 1
+                                    ? baht(prices.first)
+                                    : '${baht(prices.first)} – ${baht(prices.last)}',
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                  color: cream,
+                                ),
+                              ),
+                              if (first['category'] != null)
+                                Text(
+                                  'หมวด ${first['category']}',
+                                  style: const TextStyle(
+                                    color: Color(0xFFD8E4EE),
+                                  ),
+                                ),
+                            ],
                           ),
-                          Text(
-                            prices.isEmpty
-                                ? 'รอผู้จัดการยืนยันราคา'
-                                : prices.length == 1
-                                ? baht(prices.first)
-                                : '${baht(prices.first)} – ${baht(prices.last)}',
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              color: cream,
-                            ),
-                          ),
-                          Text(
-                            'ขายได้จากเชลฟ์ ${products.fold(0, (n, p) => n + s.sellableShelf(p))} ชิ้น',
-                            key: const Key('model-sellable'),
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: cream,
-                            ),
-                          ),
-                          Text(
-                            'ในกล่อง ${products.fold(0, (n, p) => n + (p['box'] as int))} ชิ้น · ย้ายมาเชลฟ์ก่อนขาย',
-                          ),
-                          Text(
-                            products.length > 1
-                                ? 'เหลือรวมทุกสี/ไซซ์ $total ชิ้น (เชลฟ์ + กล่อง)'
-                                : 'เหลือรวม $total ชิ้น (เชลฟ์ + กล่อง)',
-                            style: const TextStyle(
-                              color: Color(0xFFD8E4EE),
-                              fontSize: 14,
-                            ),
-                          ),
-                          if (first['category'] != null)
-                            Text(
-                              'หมวด ${first['category']}',
-                              style: const TextStyle(color: Color(0xFFD8E4EE)),
-                            ),
-                        ],
+                        ),
+                      ],
+                    ),
+                    const Divider(color: Color(0xFF53728E), height: 24),
+                    Text(
+                      'ขายได้จากเชลฟ์ ${products.fold(0, (n, p) => n + s.sellableShelf(p))} ชิ้น',
+                      key: const Key('model-sellable'),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'ในกล่อง ${products.fold(0, (n, p) => n + (p['box'] as int))} ชิ้น · ย้ายมาเชลฟ์ก่อนขาย',
+                    ),
+                    const Divider(color: Color(0xFF53728E), height: 20),
+                    Text(
+                      products.length > 1
+                          ? 'เหลือรวมทุกสี/ไซซ์ $total ชิ้น (เชลฟ์ + กล่อง)'
+                          : 'เหลือรวม $total ชิ้น (เชลฟ์ + กล่อง)',
+                      style: const TextStyle(
+                        color: Color(0xFFD8E4EE),
+                        fontSize: 15,
                       ),
                     ),
                   ],
@@ -353,63 +367,10 @@ class _ProductPageState extends State<ProductPage> {
             ),
             if (products.any((p) => !priceReady(p)))
               const InfoNote('สินค้าใหม่รอผู้จัดการยืนยันก่อนขาย'),
-            ...[
-              const SizedBox(height: 12),
-              if (s.manager || products.any((p) => !priceReady(p)))
-                OutlinedButton.icon(
-                  key: const Key('edit-model'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                  ),
-                  onPressed: busy
-                      ? null
-                      : () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ModelEditPage(
-                              store: s,
-                              modelId: widget.modelId,
-                            ),
-                          ),
-                        ),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: Text(
-                    s.manager
-                        ? (products.any((p) => !priceReady(p))
-                              ? 'กำหนดและยืนยันราคา'
-                              : 'แก้ชื่อ ราคา หรือหมวด')
-                        : 'ใส่ราคาสินค้าใหม่',
-                  ),
-                ),
-              const SizedBox(height: 8),
+            const SizedBox(height: 12),
+            if (s.manager || products.any((p) => !priceReady(p)))
               OutlinedButton.icon(
-                key: const Key('change-photo'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                ),
-                onPressed: busy ? null : changePhoto,
-                icon: const Icon(Icons.photo_camera_outlined),
-                label: Text(
-                  first['image'] == null ? 'ใส่รูปสินค้า' : 'เปลี่ยนรูปสินค้า',
-                ),
-              ),
-              if (s.manager && first['image'] != null) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const Key('remove-photo'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                  ),
-                  onPressed: busy ? null : removePhoto,
-                  icon: const Icon(Icons.image_not_supported_outlined),
-                  label: const Text('เอารูปภาพออก'),
-                ),
-              ],
-            ],
-            ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                key: const Key('add-variant'),
+                key: const Key('edit-model'),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(52),
                 ),
@@ -419,11 +380,68 @@ class _ProductPageState extends State<ProductPage> {
                         context,
                         MaterialPageRoute(
                           builder: (_) =>
-                              ProductFormPage(store: s, model: first),
+                              ModelEditPage(store: s, modelId: widget.modelId),
                         ),
                       ),
-                icon: const Icon(Icons.add),
-                label: const Text('เพิ่มสีหรือไซซ์'),
+                icon: const Icon(Icons.edit_outlined),
+                label: Text(
+                  s.manager
+                      ? (products.any((p) => !priceReady(p))
+                            ? 'กำหนดและยืนยันราคา'
+                            : 'แก้ชื่อ ราคา หรือหมวด')
+                      : 'ใส่ราคาสินค้าใหม่',
+                ),
+              ),
+            const SizedBox(height: 8),
+            OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              spacing: 8,
+              overflowSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('add-variant'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 52),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                ProductFormPage(store: s, model: first),
+                          ),
+                        ),
+                  icon: const Icon(Icons.add),
+                  label: const Text('เพิ่มสีหรือไซซ์'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('change-photo'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 52),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: busy ? null : changePhoto,
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: Text(
+                    first['image'] == null
+                        ? 'ใส่รูปสินค้า'
+                        : 'เปลี่ยนรูปสินค้า',
+                  ),
+                ),
+              ],
+            ),
+            if (s.manager && first['image'] != null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('remove-photo'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+                onPressed: busy ? null : removePhoto,
+                icon: const Icon(Icons.image_not_supported_outlined),
+                label: const Text('เอารูปภาพออก'),
               ),
             ],
             for (final color in colors) ...[
@@ -431,7 +449,7 @@ class _ProductPageState extends State<ProductPage> {
                 colors.length > 1
                     ? (color.isEmpty ? 'ไม่ระบุสี' : 'สี$color')
                     : sized
-                    ? 'ไซซ์ที่มี'
+                    ? 'เลือกไซซ์เพื่อรับเข้าหรือย้ายสินค้า'
                     : 'ของที่เหลือ',
               ),
               for (final p in products.where((p) => colorOf(p) == color))
@@ -439,7 +457,7 @@ class _ProductPageState extends State<ProductPage> {
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Card(
                     clipBehavior: Clip.antiAlias,
-                    color: lowStock(p) ? warningTint : Colors.white,
+                    color: Colors.white,
                     child: InkWell(
                       key: Key('sku-${p['id']}'),
                       onTap: () => Navigator.push(
@@ -471,19 +489,24 @@ class _ProductPageState extends State<ProductPage> {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
+                                  const SizedBox(height: 4),
                                   Text(
-                                    'เชลฟ์ ${p['shelf']}'
-                                    '${p['shelf'] == 0
-                                        ? ' (หมด)'
-                                        : shelfLow(p)
-                                        ? ' (ใกล้หมด)'
-                                        : ''}'
-                                    ' · กล่อง ${p['box']}'
-                                    '${p['box'] == 0
-                                        ? ' (หมด)'
-                                        : boxLow(p)
-                                        ? ' (ใกล้หมด)'
-                                        : ''}',
+                                    dotted([
+                                      if (s.sellableShelf(p) != p['shelf'])
+                                        'เชลฟ์ ${p['shelf']}'
+                                            '${shelfLow(p) ? ' (ใกล้หมด)' : ''}'
+                                      else if (!needsOpening(p) &&
+                                          p['shelf'] == 0)
+                                        'เชลฟ์หมด'
+                                      else if (shelfLow(p))
+                                        'เชลฟ์ใกล้หมด',
+                                      'กล่อง ${p['box']}'
+                                          '${!needsOpening(p) && p['box'] == 0
+                                              ? ' (หมด)'
+                                              : boxLow(p)
+                                              ? ' (ใกล้หมด)'
+                                              : ''}',
+                                    ]),
                                     style: TextStyle(
                                       color: lowStock(p) ? amber : muted,
                                     ),
@@ -498,32 +521,38 @@ class _ProductPageState extends State<ProductPage> {
                               ),
                               decoration: BoxDecoration(
                                 color: s.sellableShelf(p) > 0
-                                    ? const Color(0xFFDEEEE4)
+                                    ? successTint
                                     : warningTint,
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  const Text(
-                                    'ขายได้',
-                                    style: TextStyle(fontSize: 15),
+                                  Text(
+                                    s.sellableShelf(p) == p['shelf']
+                                        ? 'ขายได้จากเชลฟ์'
+                                        : 'ขายได้',
+                                    style: const TextStyle(fontSize: 15),
                                   ),
                                   Text(
                                     '${s.sellableShelf(p)} ชิ้น',
                                     key: Key('sellable-${p['id']}'),
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 22,
                                       fontWeight: FontWeight.w700,
-                                      color: green,
+                                      color: s.sellableShelf(p) > 0
+                                          ? green
+                                          : amber,
                                     ),
                                   ),
                                   Text(
-                                    remaining(p) == 0
+                                    needsOpening(p)
+                                        ? 'ตรวจยอดตั้งต้น'
+                                        : remaining(p) == 0
                                         ? 'สินค้าหมด'
                                         : 'รวม ${remaining(p)} ชิ้น',
                                     style: const TextStyle(
-                                      fontSize: 14,
+                                      fontSize: 15,
                                       color: muted,
                                     ),
                                   ),
@@ -543,7 +572,7 @@ class _ProductPageState extends State<ProductPage> {
               TextButton.icon(
                 key: const Key('delete-model'),
                 style: TextButton.styleFrom(
-                  foregroundColor: Colors.red.shade700,
+                  foregroundColor: dangerInk,
                   minimumSize: const Size.fromHeight(52),
                 ),
                 onPressed: busy ? null : () => remove(products),
@@ -702,7 +731,7 @@ class _SaveBar extends StatelessWidget {
             error!,
             key: const Key('form-error'),
             style: const TextStyle(
-              color: Color(0xFFB3261E),
+              color: dangerInk,
               fontSize: 17,
               fontWeight: FontWeight.w600,
             ),
@@ -1061,6 +1090,7 @@ class _ProductFormPageState extends State<ProductFormPage> with FormMemory {
                     decoration: InputDecoration(
                       labelText: 'ไซซ์อื่น',
                       hintText: 'เช่น 36 หรือ เบอร์ 5',
+                      helperMaxLines: 3,
                       helperText: _typedSize == null
                           ? null
                           : 'ไซซ์ $_typedSize ที่พิมพ์ค้างไว้จะถูกบันทึกด้วย',

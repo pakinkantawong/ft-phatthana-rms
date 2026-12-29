@@ -108,11 +108,11 @@ void main() {
     await page(t, LowStockPage(store: f.store), '16-low-stock');
     // Shelf at or below 5: trousers (2), socks (4), track pants (0), ball (3).
     // The shirts have 8 and 10 on the shelf, so their boxes do not matter.
-    expect(find.text('เชลฟ์ใกล้หมด 4 รายการ ควรเติมจากกล่อง'), findsOneWidget);
+    expect(find.text('เติมจากกล่องได้ 2 · ต้องสั่งเพิ่ม 2'), findsOneWidget);
     expect(find.text('เชลฟ์ (4)'), findsOneWidget);
     // Box at or below 5: trousers (2), socks (0), track pants (0).
     expect(find.text('กล่อง (3)'), findsOneWidget);
-    expect(find.text('ในกล่องไม่มีของ'), findsWidgets);
+    expect(find.text('หมดทั้งร้าน · ควรสั่งเพิ่ม'), findsOneWidget);
     // Emptiest shelf first; rows further down are built when scrolled to.
     expect(find.byKey(const Key('refill-WW-PT-002-28')), findsOneWidget);
     expect(find.byKey(const Key('refill-WW-WM-004-L')), findsNothing);
@@ -450,7 +450,7 @@ void main() {
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     await t.enterText(find.byKey(const Key('counted-cash')), '5,860');
-    await t.pump();
+    await t.pumpAndSettle();
     await preview(t, '22e-count-step-1');
     await t.enterText(find.byKey(const Key('counted-cash')), '5,880');
     await t.pump();
@@ -674,23 +674,18 @@ void main() {
   testWidgets('report, check and guide pages', (t) async {
     final f = shop();
     f.routes['/api/reports/sales'] = (r) => {
-      ...report('2026-09-26', '2026-10-02'),
+      ...report('${r.queryParameters['from']}', '${r.queryParameters['to']}'),
       'days': [
-        for (final (i, v) in [
-          0,
-          84000,
-          126000,
-          0,
-          58000,
-          212000,
-          126000,
-        ].indexed)
+        for (final (i, v) in [0, 18000, 36000, 0, 22000, 26000, 24000].indexed)
           {
-            'date': '2026-${i < 5 ? '09-${26 + i}' : '10-0${i - 4}'}',
-            'bills': v == 0 ? 0 : v ~/ 21000,
+            'date': DateTime.parse('${r.queryParameters['from']}')
+                .add(Duration(days: i))
+                .toIso8601String()
+                .substring(0, 10),
+            'bills': v == 0 ? 0 : 1,
             'total': v,
-            'cash': v,
-            'promptpay': 0,
+            'cash': i == 2 ? 0 : v,
+            'promptpay': i == 2 ? v : 0,
           },
       ],
       'top': [

@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../product_search.dart';
 import '../store.dart';
 import 'theme.dart';
 import 'products.dart';
@@ -51,6 +52,7 @@ class SellingViewState extends State<SellingView> {
   // ▸ category = หมวดที่กรองอยู่ (null = ทุกหมวด)
   /// Only products of this category are listed; null lists them all.
   String? category;
+  bool readyOnly = false;
 
   /// What the last scan did, and whether it added a piece: said on the page
   /// under the scan button, where it stays until the next scan. A passing
@@ -162,12 +164,15 @@ class SellingViewState extends State<SellingView> {
     });
   }
 
-  // ▸ ล้างตะกร้า
+  // ▸ ล้างตะกร้าและคำค้นหลังขายเสร็จ ลูกค้าคนถัดไปจะเริ่มจากรายการเต็มทันที
+  /// After a sale: the cart and the search both start empty for the next one.
   void clear() {
     if (!mounted) return;
     setState(() {
       cart.clear();
       scanned = null;
+      search.clear();
+      query = '';
     });
   }
 
@@ -246,7 +251,7 @@ class SellingViewState extends State<SellingView> {
           final variants = [
             for (final p in s.products)
               if (ids.contains(p['id']) && priceReady(p)) p,
-          ];
+          ]..sort(compareVariants);
           if (variants.isEmpty) return const SizedBox.shrink();
           final colors = variants.map(colorOf).toSet();
           // Without sizes, the colours themselves are the choices.
@@ -353,12 +358,15 @@ class SellingViewState extends State<SellingView> {
                 ),
                 Text(
                   dotted([
-                    none && inCart == 0
+                    baht(p['price']),
+                    needsOpening(p)
+                        ? 'ตรวจยอดตั้งต้น'
+                        : none && inCart == 0
                         ? 'เชลฟ์หมด'
                         : 'เชลฟ์เหลือ ${left(p)} ชิ้น',
-                    'ในกล่อง ${p['box']}',
+                    if ((p['box'] as int) > 0) 'ในกล่อง ${p['box']}',
                   ]),
-                  style: TextStyle(fontSize: 14, color: none ? amber : muted),
+                  style: TextStyle(fontSize: 15, color: none ? amber : muted),
                 ),
               ],
             ),
@@ -420,7 +428,7 @@ class SellingViewState extends State<SellingView> {
           content: Text(
             '$label\nบนเชลฟ์มี ${p['shelf']} ชิ้น · ในกล่องมี ${p['box']} ชิ้น\n\n'
             'ร้านขายจากเชลฟ์เท่านั้น จึงยังไม่ได้เพิ่มในบิล '
-            'ถ้าจะขายของในกล่อง ให้ย้ายมาเชลฟ์ก่อน แล้วสแกนบาร์โค้ดที่ตัวสินค้า',
+            'ย้ายสินค้าจากกล่องไปที่เชลฟ์ก่อน แล้วสแกนบาร์โค้ดอีกครั้ง',
           ),
           actions: [
             TextButton(
@@ -488,17 +496,18 @@ class SellingViewState extends State<SellingView> {
   Widget build(BuildContext context) {
     // Group matching SKUs by model, so one product is one card whatever its
     // number of colours and sizes.
+    final models = displayModels(s.products);
+    final matchesSearch = productMatcher(query);
     final groups = <String, List<Json>>{};
     if (!s.categories.contains(category)) category = null;
     for (final p in s.products) {
-      if (!priceReady(p)) continue;
+      if (!priceReady(p) || (readyOnly && shelfFree(p) <= 0)) continue;
       if ((category == null || p['category'] == category) &&
-          '${p['id']} ${p['name']} ${p['supplier'] ?? ''} ${p['color']} ${p['size']}'
-              .toLowerCase()
-              .contains(query.toLowerCase())) {
-        groups.putIfAbsent('${p['model_id'] ?? p['name']}', () => []).add(p);
+          matchesSearch(p)) {
+        groups.putIfAbsent(displayKey(p, models), () => []).add(p);
       }
     }
+    bool ready(List<Json> group) => group.any((p) => shelfFree(p) > 0);
     _reconcile();
     // Keep the cart on the phone whenever it changes (after the old one was read).
     final now = jsonEncode(cart);
@@ -521,7 +530,10 @@ class SellingViewState extends State<SellingView> {
             onRefresh: s.refresh,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: MediaQuery.sizeOf(context).width < 390
+                  ? const EdgeInsets.fromLTRB(12, 8, 12, 20)
+                  : const EdgeInsets.fromLTRB(20, 12, 20, 20),
               controller: widget.scrollController,
               children: [
                 if (notices.isNotEmpty)
@@ -570,8 +582,21 @@ class SellingViewState extends State<SellingView> {
                         controller: search,
                         onChanged: (v) => setState(() => query = v.trim()),
                         decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search, size: 22),
-                          hintText: 'ค้นหาสินค้า',
+                          prefixIcon: IconButton(
+                            key: const Key('ready-only'),
+                            tooltip: 'เฉพาะสินค้าพร้อมขาย',
+                            isSelected: readyOnly,
+                            onPressed: () =>
+                                setState(() => readyOnly = !readyOnly),
+                            icon: const Icon(Icons.filter_alt_outlined),
+                            selectedIcon: const Icon(
+                              Icons.filter_alt,
+                              color: green,
+                            ),
+                          ),
+                          hintText: readyOnly
+                              ? 'ค้นหาเฉพาะพร้อมขาย'
+                              : 'ค้นหาสินค้า',
                           suffixIcon: query.isEmpty
                               ? null
                               : IconButton(
@@ -599,7 +624,7 @@ class SellingViewState extends State<SellingView> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(Icons.qr_code_scanner, size: 22),
-                            Text('สแกน', style: TextStyle(fontSize: 14)),
+                            Text('สแกน', style: TextStyle(fontSize: 15)),
                           ],
                         ),
                       ),
@@ -611,9 +636,7 @@ class SellingViewState extends State<SellingView> {
                     padding: const EdgeInsets.only(top: 10),
                     child: Panel(
                       key: const Key('scan-result'),
-                      color: scanned!.$2
-                          ? const Color(0xFFE6F2EC)
-                          : warningTint,
+                      color: scanned!.$2 ? successTint : warningTint,
                       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                       child: Row(
                         children: [
@@ -640,6 +663,14 @@ class SellingViewState extends State<SellingView> {
                   selected: category,
                   onChanged: (c) => setState(() => category = c),
                 ),
+                if (readyOnly)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: InputChip(
+                      label: const Text('พร้อมขายเท่านั้น'),
+                      onDeleted: () => setState(() => readyOnly = false),
+                    ),
+                  ),
                 if (groups.isEmpty)
                   EmptyState(
                     'ไม่พบสินค้า',
@@ -647,15 +678,19 @@ class SellingViewState extends State<SellingView> {
                     action: TextButton(
                       onPressed: () => setState(() {
                         search.clear();
+                        readyOnly = false;
                         query = '';
                         category = null;
                       }),
                       child: const Text('ล้างคำค้น'),
                     ),
                   ),
-                for (final group in groups.values)
+                for (final group in [
+                  ...groups.values.where(ready),
+                  ...groups.values.where((g) => !ready(g)),
+                ])
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.only(bottom: 14),
                     child: _modelCard(group),
                   ),
               ],
@@ -665,12 +700,13 @@ class SellingViewState extends State<SellingView> {
         // The bill stays out of the product list: this bar shows its size and
         // total, opens the items on tap, and goes to payment.
         Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 20, 10),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(top: BorderSide(color: line)),
+          padding: const EdgeInsets.fromLTRB(12, 6, 20, 6),
+          decoration: BoxDecoration(
+            color: cart.isEmpty ? Colors.white : successTint,
+            border: Border(top: BorderSide(color: cart.isEmpty ? line : green)),
           ),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: Padding(
@@ -690,25 +726,28 @@ class SellingViewState extends State<SellingView> {
                               : FontWeight.w600,
                         ),
                       ),
-                      Text(
-                        baht(total),
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                          height: 1.2,
+                      if (cart.isNotEmpty)
+                        Text(
+                          baht(total),
+                          style: const TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                          ),
                         ),
-                      ),
                       if (blocked)
                         const Text(
-                          'ของบนเชลฟ์เหลือน้อยกว่าที่เลือก กดดูตะกร้าเพื่อลดจำนวน',
-                          style: TextStyle(color: amber, fontSize: 14),
+                          'สินค้าไม่พอ กด “ดูหรือแก้ตะกร้า” เพื่อลดจำนวน',
+                          style: TextStyle(color: amber, fontSize: 15),
                         )
                       // Goods are chosen but paying is greyed out: say why.
                       else if (cart.isNotEmpty && !s.busy && !canEdit)
                         Text(
-                          !s.online ? 'ยังไม่เชื่อมต่อ จึงยังชำระเงินไม่ได้' : 'รายการก่อนหน้ายังไม่รู้ผล กด “ตรวจผลรายการ” ด้านบนก่อน',
+                          !s.online
+                              ? 'ยังไม่เชื่อมต่อ จึงยังชำระเงินไม่ได้'
+                              : 'กด “ตรวจผลรายการ” ก่อนชำระเงิน',
                           key: const Key('pay-reason'),
-                          style: const TextStyle(color: amber, fontSize: 14),
+                          style: const TextStyle(color: amber, fontSize: 15),
                         ),
                       // A button that looks like one: the line above reads as
                       // a summary, not as something to press.
@@ -716,7 +755,7 @@ class SellingViewState extends State<SellingView> {
                         OutlinedButton.icon(
                           key: const Key('open-cart'),
                           style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
+                            minimumSize: const Size(48, 48),
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
                           onPressed: openCart,
@@ -733,6 +772,10 @@ class SellingViewState extends State<SellingView> {
               FilledButton(
                 onPressed: !canEdit || cart.isEmpty || blocked ? null : pay,
                 key: const Key('checkout'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: green,
+                  minimumSize: const Size(120, 56),
+                ),
                 child: const Text('ชำระเงิน'),
               ),
             ],
@@ -755,6 +798,8 @@ class SellingViewState extends State<SellingView> {
     // Pieces kept aside for an exchange are on the shelf but not for sale.
     final stock = group.fold(0, (a, p) => a + shelfFree(p));
     final boxed = group.fold(0, (a, p) => a + (p['box'] as int));
+    final unchecked = group.every(needsOpening);
+    final merged = group.any((p) => p['model_id'] != first['model_id']);
     final exhausted = group.every((p) => remaining(p) == 0);
     final chosen = group.fold(0, (a, p) => a + (cart[p['id']] ?? 0));
     final sized = group.any((p) => sizeOf(p).isNotEmpty);
@@ -764,10 +809,11 @@ class SellingViewState extends State<SellingView> {
         ? increment(first)
         : chooseVariant([for (final p in group) p['id'] as String]);
     final button = TextButton.styleFrom(
-      backgroundColor: brandTint,
-      foregroundColor: brand,
-      disabledBackgroundColor: const Color(0xFFE3E4D8),
-      minimumSize: const Size(72, 48),
+      backgroundColor: actionBlue,
+      foregroundColor: Colors.white,
+      disabledBackgroundColor: disabledFill,
+      disabledForegroundColor: disabledInk,
+      minimumSize: const Size(88, 52),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     );
@@ -775,13 +821,20 @@ class SellingViewState extends State<SellingView> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         // Only the button adds a piece: a touch while scrolling adds nothing.
-        onTap: canEdit && !single && !exhausted ? open : null,
+        onTap: canEdit && !single && (!exhausted || merged) ? open : null,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ProductPhoto(s, first),
+              ProductPhoto(
+                s,
+                first,
+                size:
+                    largeText(context) || MediaQuery.sizeOf(context).width < 360
+                    ? 72
+                    : 88,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -806,7 +859,9 @@ class SellingViewState extends State<SellingView> {
                       ),
                     Pieces(
                       [
-                        exhausted
+                        exhausted && group.any(needsOpening)
+                            ? 'ตรวจยอดตั้งต้น'
+                            : exhausted
                             ? 'สินค้าหมด'
                             : stock == 0
                             ? 'เชลฟ์หมด'
@@ -823,16 +878,17 @@ class SellingViewState extends State<SellingView> {
                             : green,
                       ),
                     ),
-                    Text(
-                      refill
-                          ? 'ในกล่องมี $boxed ชิ้น ย้ายมาเชลฟ์ก่อนขาย'
-                          : 'ในกล่อง $boxed ชิ้น',
-                      key: Key('box-${first['id']}'),
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: refill ? amber : muted,
+                    if (boxed > 0)
+                      Text(
+                        refill
+                            ? 'ในกล่องมี $boxed ชิ้น ย้ายมาเชลฟ์ก่อนขาย'
+                            : 'ในกล่อง $boxed ชิ้น',
+                        key: Key('box-${first['id']}'),
+                        style: TextStyle(
+                          fontSize: 15,
+                          color: refill ? amber : muted,
+                        ),
                       ),
-                    ),
                     const SizedBox(height: 6),
                     SizedBox(
                       width: double.infinity,
@@ -845,9 +901,11 @@ class SellingViewState extends State<SellingView> {
                           Text(
                             prices.first == prices.last
                                 ? baht(prices.first)
-                                : '${baht(prices.first)}+',
-                            style: const TextStyle(
-                              fontSize: 20,
+                                : '${baht(prices.first)}–${baht(prices.last)}',
+                            style: TextStyle(
+                              fontSize: largeText(context) ? 20 : 24,
+                              fontFeatures: AppLayout.numbers,
+                              color: brand,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -891,12 +949,16 @@ class SellingViewState extends State<SellingView> {
                                 style: button,
                                 onPressed:
                                     !canEdit ||
-                                        exhausted ||
+                                        (exhausted && !merged) ||
                                         (single && !canAdd(first))
                                     ? null
                                     : open,
                                 child: Text(
-                                  exhausted
+                                  merged
+                                      ? 'เลือกไซซ์'
+                                      : unchecked
+                                      ? 'รอนับ'
+                                      : exhausted
                                       ? 'หมด'
                                       : !single
                                       ? (sized ? 'เลือกไซซ์' : 'เลือกสี')

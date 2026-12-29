@@ -355,7 +355,7 @@ void main() {
       expect(label(t, 'fund-need'), 'ต้องเติมเงินทอน | ฿500');
       expect(label(t, 'fund-owed'), contains('ค้างชดเชยรวม | ฿180'));
       expect(
-        find.textContaining('ระบบจำเป็นยอดที่ร้านค้างคืน'),
+        find.textContaining('ระบบบันทึกยอดที่ร้านต้องคืนผู้จัดการ'),
         findsOneWidget,
       );
       await t.tap(find.byKey(const Key('fund-top-up')));

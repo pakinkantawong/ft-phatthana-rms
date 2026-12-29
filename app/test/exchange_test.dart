@@ -453,14 +453,9 @@ void main() {
       addTearDown(f.store.dispose);
       Json qr(String status, {String exchange = 'approved'}) => {
         'id': 'q1',
-        'internal_ref': 'FTQ261009-00004',
+        'reference': 'TRF261209-00004',
         'amount': 2000,
         'status': status,
-        'qr_payload': 'SIM|FTQ261009-00004|2000',
-        'expires_at': DateTime.now()
-            .add(const Duration(minutes: 9))
-            .toUtc()
-            .toIso8601String(),
         'intent': {
           'exchange': 'x1',
           'document': 'EX-00001',
@@ -469,56 +464,90 @@ void main() {
         'exchange_id': 'x1',
         'exchange': 'EX-00001',
         'exchange_status': exchange,
+        'receiver_name': 'ร้าน เอฟ.ที. พัฒนา',
         'available': 0,
         'sale': null,
         'sale_error': null,
         'receipt': null,
-        'follow': status == 'PENDING' ? 'wait' : null,
+        'slips': [
+          if (status != 'AWAITING_SLIP')
+            {
+              'id': 's1',
+              'evidence_id': 'e1',
+              'amount': 2000,
+              'transferred_at': '2026-12-09T03:02:00Z',
+              'reference_no': '',
+              'uploaded_by': 'สมศรี',
+              'result': status == 'CONFIRMED' ? 'PASS' : 'PENDING',
+            },
+        ],
+        'follow': null,
       };
       var now = exchangeRow('approved', goods: [good('D', 20000)]);
       serve(f, () => now);
-      f.routes['/api/gateway/payments'] = (_) => qr('PENDING');
-      f.routes['/api/gateway/payments/q1'] = (_) => qr('PENDING');
+      f.routes['/api/transfers'] = (_) => qr('AWAITING_SLIP');
       await show(t, ExchangeDetailPage(store: f.store, id: 'x1'));
       await t.tap(find.byKey(const Key('exchange-qr')));
       await t.pumpAndSettle();
-      expect(bodyOf(f, '/api/gateway/payments'), {
+      expect(bodyOf(f, '/api/transfers'), {
         'exchange_id': 'x1',
         'difference': 2000,
       });
-      // The QR page says what the money is for.
+      // The transfer page says what the money is for.
       expect(t.widget<Text>(find.byKey(const Key('qr-amount'))).data, '฿20');
       expect(
         find.textContaining('ระบบจะบันทึกการเปลี่ยนสินค้า EX-00001 ให้เอง'),
         findsOneWidget,
       );
-      // The gateway confirms: the exchange was finished by the server; the page goes back to it.
+      await t.pageBack();
+      await t.pumpAndSettle();
+      // The slip came and is checked: the exchange is finished by the server.
+      f.routes['/api/transfers/q1'] = (_) => qr('TO_REVIEW');
+      now = exchangeRow(
+        'approved',
+        goods: [good('D', 20000)],
+        qrOpen: {
+          'id': 'q1',
+          'internal_ref': 'TRF261209-00004',
+          'status': 'TO_REVIEW',
+        },
+      );
+      await show(
+        t,
+        ExchangeDetailPage(key: UniqueKey(), store: f.store, id: 'x1'),
+      );
+      await t.tap(find.byKey(const Key('exchange-qr-open')));
+      await t.pumpAndSettle();
+      for (final k in ['receiver', 'amount', 'time', 'account']) {
+        await t.ensureVisible(find.byKey(Key('check-$k')));
+        await t.tap(find.byKey(Key('check-$k')));
+        await t.pumpAndSettle();
+      }
       now = exchangeRow(
         'completed',
         goods: [good('D', 20000, kept: 'CONSUMED')],
         method: 'พร้อมเพย์',
         received: 2000,
       );
-      f.routes['/api/gateway/payments/q1/check'] = (_) => {
-        ...qr('SUCCEEDED', exchange: 'completed'),
-        'answered': true,
-      };
-      await t.tap(find.byKey(const Key('qr-check')));
+      f.routes['/api/transfers/q1/review'] = (_) =>
+          qr('CONFIRMED', exchange: 'completed');
+      await t.ensureVisible(find.byKey(const Key('qr-pass')));
+      await t.tap(find.byKey(const Key('qr-pass')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('qr-amount')), findsNothing);
       expect(statusOf(t), 'เปลี่ยนเสร็จแล้ว');
       expect(
-        find.text('รับผ่าน QR (Payment Gateway ยืนยันแล้ว)'),
+        find.text('รับโอนผ่าน QR (ตรวจสลิปและยืนยันแล้ว)'),
         findsOneWidget,
       );
-      // ---- A QR whose result is not known: only the way to the QR is offered.
+      // ---- A transfer not finished: only the way to it is offered.
       now = exchangeRow(
         'approved',
         goods: [good('D', 20000)],
         qrOpen: {
           'id': 'q1',
-          'internal_ref': 'FTQ261009-00004',
-          'status': 'UNKNOWN',
+          'internal_ref': 'TRF261209-00004',
+          'status': 'AWAITING_SLIP',
         },
       );
       await show(
@@ -545,7 +574,7 @@ void main() {
         ExchangeDetailPage(key: UniqueKey(), store: f.store, id: 'x1'),
       );
       expect(find.byKey(const Key('exchange-cash')), findsNothing);
-      expect(find.text('ใช้เงิน QR ที่เข้าแล้ว ฿20'), findsOneWidget);
+      expect(find.text('ใช้เงินโอนที่ยืนยันแล้ว ฿20'), findsOneWidget);
       now = exchangeRow(
         'completed',
         goods: [good('D', 20000, kept: 'CONSUMED')],

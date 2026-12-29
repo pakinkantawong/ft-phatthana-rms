@@ -85,6 +85,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    s.slipArrivals.addListener(slipArrived);
   }
 
   // ▸ dispose: ทำตอน widget ถูกปิด ใช้คืนทรัพยากร (ตัวควบคุม ตัวจับเวลา)
@@ -93,8 +94,49 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     for (final controller in tabScrolls) {
       controller.dispose();
     }
+    s.slipArrivals.removeListener(slipArrived);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  // ▸ ตัวเลขงานที่รอบนไอคอนแท็บ "งานร้าน" (ตัวเลขขนาด 14 อ่านง่าย)
+  Widget _waiting(Widget icon) => Badge(
+    key: const Key('hub-waiting'),
+    isLabelVisible: s.waitingWork > 0,
+    label: Text('${s.waitingWork}'),
+    textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+    largeSize: 22,
+    backgroundColor: amber,
+    child: icon,
+  );
+
+  // ▸ มีสลิปใหม่รอตรวจจากเครื่องใดก็ได้: แจ้งทันทีพร้อมปุ่มเปิดดู ไม่ว่าจะอยู่หน้าไหน
+  /// A slip waits for its check: said on whatever page is open, with a
+  /// worded button that opens the follow-up list.
+  void slipArrived() {
+    // Already on a transfer page: it shows the slip itself, and the notice
+    // would cover its buttons.
+    if (!mounted || QrPages.open > 0) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const Key('slip-arrived'),
+          duration: const Duration(seconds: 10),
+          // Goes by itself; the number on the shop tab stays until it is done.
+          persist: false,
+          backgroundColor: amber,
+          content: Text(
+            'มีสลิปใหม่รอตรวจ (รอตรวจทั้งหมด ${s.qrReview} รายการ)',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          action: SnackBarAction(
+            label: 'เปิดดู',
+            textColor: Colors.white,
+            onPressed: () => go(QrFollowPage(store: s)),
+          ),
+        ),
+      );
   }
 
   // ▸ ถูกเรียกเมื่อแอปเปลี่ยนสถานะ (พับ กลับมา)
@@ -104,9 +146,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   // ▸ ออกจากระบบ (ถามยืนยันถ้ามีงานค้าง)
   // ▸ ↳ ถ้าตะกร้ามีสินค้า จะถามก่อนว่าจะเก็บตะกร้าไว้หรือทิ้ง
   Future<void> logout() async {
-    // With goods in the cart, the person says what becomes of them: the page
-    // does what its button says, and nothing else.
-    var keepCart = true;
+    // With goods in the cart, two choices only: stay, or go and keep the
+    // cart. Emptying it is done on the selling page.
     final lines = selling.currentState?.cart.length ?? 0;
     if (lines > 0) {
       final choice = await showDialog<String>(
@@ -115,8 +156,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           title: const Text('ออกจากระบบ?'),
           content: Text(
             'ตะกร้ามีสินค้า $lines รายการที่ยังไม่ได้ชำระเงิน\n\n'
-            'ถ้าเก็บไว้ ตะกร้าจะกลับมาเมื่อคุณเข้าสู่ระบบในเครื่องนี้อีกครั้ง คนอื่นที่ใช้เครื่องนี้จะไม่เห็น\n\n'
-            'บิลที่บันทึกแล้วยังอยู่ครบทั้งสองแบบ',
+            'ตะกร้าจะเก็บไว้ และกลับมาเมื่อคุณเข้าสู่ระบบในเครื่องนี้อีกครั้ง คนอื่นที่ใช้เครื่องนี้จะไม่เห็น\n\n'
+            'ถ้าไม่ต้องการแล้ว กด “ยังไม่ออก” แล้วล้างตะกร้าที่หน้าขายสินค้า',
           ),
           actions: [
             TextButton(
@@ -124,24 +165,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               onPressed: () => Navigator.pop(context),
               child: const Text('ยังไม่ออก'),
             ),
-            TextButton(
-              key: const Key('logout-clear'),
-              onPressed: () => Navigator.pop(context, 'clear'),
-              child: const Text('ออก และล้างตะกร้า'),
-            ),
             FilledButton(
               key: const Key('logout-keep'),
               onPressed: () => Navigator.pop(context, 'keep'),
-              child: const Text('ออก และเก็บตะกร้าไว้'),
+              child: const Text('ออก (เก็บตะกร้าไว้)'),
             ),
           ],
         ),
       );
       if (choice == null) return;
-      keepCart = choice == 'keep';
     }
     try {
-      await s.logout(keepCart: keepCart);
+      await s.logout(keepCart: true);
       if (mounted) setState(() => tab = 0);
     } catch (e) {
       if (mounted) toast(context, e);
@@ -189,8 +224,50 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   // ▸ เปิดหน้าใหม่ทับหน้าปัจจุบัน
   void go(Widget page) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => page));
-  // ▸ เปิดหน้าของใกล้หมด
-  void lowStockPage() => go(LowStockPage(store: s));
+
+  // ▸ ━━ ข้อความแจ้งเรื่องข้อมูลส่วนบุคคล (SRS T02 DR-04/DR-05) ━━
+  // ▸ ถามครั้งเดียวต่อผู้ใช้ที่เข้าสู่ระบบ ถ้ายังไม่รับทราบฉบับล่าสุด แสดงข้อความให้อ่านและกดรับทราบ
+  String? _privacyFor;
+  Future<void> checkPrivacy() async {
+    Json notice;
+    try {
+      notice = await s.privacy();
+    } catch (_) {
+      return; // Asked again at the next sign-in.
+    }
+    if (!mounted ||
+        notice['acknowledged'] != false ||
+        notice['version'] is! int) {
+      return;
+    }
+    final agreed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('ข้อมูลส่วนบุคคลที่ระบบเก็บ'),
+        content: SingleChildScrollView(
+          child: Text(
+            '${notice['body']}',
+            key: const Key('privacy-body'),
+            style: const TextStyle(fontSize: 16, height: 1.5),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            key: const Key('privacy-ack'),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('อ่านแล้ว รับทราบ'),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return;
+    try {
+      await s.ackPrivacy(notice['version'] as int);
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+  }
 
   // ▸ โหลดข้อมูลของร้านใหม่
   Future<void> reload() async {
@@ -207,12 +284,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     listenable: s,
     builder: (_, _) {
       if (s.user == null) {
+        _privacyFor = null;
         return LoginPage(store: s, onLogin: () => setState(() => tab = 0));
+      }
+      final who = '${s.user?['id'] ?? s.user?['name']}';
+      if (_privacyFor != who) {
+        _privacyFor = who;
+        WidgetsBinding.instance.addPostFrameCallback((_) => checkPrivacy());
       }
       return Scaffold(
         appBar: AppBar(
           centerTitle: false,
-          titleSpacing: 20,
+          titleSpacing: 16,
           title: Row(
             children: [
               const BrandLogo(width: 44),
@@ -235,12 +318,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     // Who is signed in, where the shop's second name used to
                     // be: one line less above the products.
                     Text(
-                      '${withHonorific('${s.user?['name'] ?? ''}')} · ${s.role}',
+                      '${personName(s.user?['name'])} · ${s.role}',
                       key: const Key('signed-in'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 14,
+                        fontSize: 15,
                         color: muted,
                         fontWeight: FontWeight.w400,
                       ),
@@ -272,7 +355,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                s.notice ?? 'ยังไม่เชื่อมต่อ ตรวจอินเทอร์เน็ตแล้วกด “ลองใหม่”',
+                                s.notice ?? 'ยังไม่เชื่อมต่อ เช็กอินเทอร์เน็ตแล้วกด “ลองใหม่”',
                                 style: const TextStyle(
                                   color: amber,
                                   fontSize: 15,
@@ -390,25 +473,27 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           child: NavigationBar(
             selectedIndex: tab,
             onDestinationSelected: selectTab,
-            destinations: const [
-              NavigationDestination(
+            destinations: [
+              const NavigationDestination(
                 icon: Icon(Icons.point_of_sale_outlined),
                 selectedIcon: Icon(Icons.point_of_sale),
                 label: 'ขายสินค้า',
               ),
-              NavigationDestination(
+              const NavigationDestination(
                 icon: Icon(Icons.inventory_2_outlined),
                 selectedIcon: Icon(Icons.inventory_2),
                 label: 'สต็อก',
               ),
-              NavigationDestination(
+              const NavigationDestination(
                 icon: Icon(Icons.receipt_long_outlined),
                 selectedIcon: Icon(Icons.receipt_long),
                 label: 'บิลขาย',
               ),
+              // Work waiting for someone shows on this tab from every page.
               NavigationDestination(
-                icon: Icon(Icons.grid_view_outlined),
-                selectedIcon: Icon(Icons.grid_view_rounded),
+                key: const Key('hub-tab'),
+                icon: _waiting(const Icon(Icons.grid_view_outlined)),
+                selectedIcon: _waiting(const Icon(Icons.grid_view_rounded)),
                 label: 'งานร้าน',
               ),
             ],
@@ -435,19 +520,24 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     final mark = Container(
       width: 48,
       height: 48,
-      decoration: const BoxDecoration(color: brandTint, shape: BoxShape.circle),
-      child: Icon(icon, color: brand, size: 25),
+      decoration: const BoxDecoration(
+        color: brandTint,
+        borderRadius: BorderRadius.all(Radius.circular(14)),
+      ),
+      child: Icon(icon, color: actionBlue, size: 28),
     );
     final badge = Badge(
       isLabelVisible: count > 0,
       label: Text('$count'),
+      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      largeSize: 22,
       backgroundColor: amber,
       child: mark,
     );
     final name = Text(
       title,
       textAlign: wide ? TextAlign.start : TextAlign.center,
-      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      style: TextStyle(fontSize: wide ? 17 : 18, fontWeight: FontWeight.w700),
     );
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -455,7 +545,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         onTap: onTap,
         child: Padding(
           padding: wide
-              ? const EdgeInsets.fromLTRB(14, 12, 10, 12)
+              ? const EdgeInsets.fromLTRB(14, 10, 10, 10)
               : const EdgeInsets.fromLTRB(8, 16, 8, 14),
           child: wide
               ? Row(
@@ -511,12 +601,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(child: tiles[i]),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: i + 1 < tiles.length
-                            ? tiles[i + 1]
-                            : const SizedBox(),
-                      ),
+                      if (i + 1 < tiles.length) ...[
+                        const SizedBox(width: 10),
+                        Expanded(child: tiles[i + 1]),
+                      ],
                     ],
                   ),
                 ),
@@ -527,7 +615,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   // ▸ สร้างหน้า "งานร้าน": เมนูของงานทั้งหมดและแถวแจ้งเตือน
   // ▸ ↳ คืน: Widget ของหน้า | เมนูของผู้จัดการ (อนุมัติ เงินทอน บัญชี ประวัติ รายงาน ตรวจข้อมูล) แสดงเมื่อ store.manager เป็นจริง
   Widget _hub() {
-    final low = s.products.where(lowStock).length;
     return RefreshIndicator(
       onRefresh: s.refresh,
       child: ListView(
@@ -546,9 +633,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 count: s.approvalCount,
               ),
               _tile(
-                'บัญชีพนักงาน',
-                Icons.manage_accounts_outlined,
-                () => go(UsersPage(store: s)),
+                'รายงานยอดขาย',
+                Icons.insights_outlined,
+                () => go(SalesReportPage(store: s)),
               ),
               _tile(
                 'ประวัติรายการ',
@@ -556,36 +643,22 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 () => go(ActivityPage(store: s)),
               ),
               _tile(
-                'รายงานยอดขาย',
-                Icons.insights_outlined,
-                () => go(SalesReportPage(store: s)),
+                'บัญชีพนักงาน',
+                Icons.manage_accounts_outlined,
+                () => go(UsersPage(store: s)),
               ),
             ]),
           ],
-          if (s.manager && s.approvalCount > 0) ...[
+          // Transfers confirmed after their round closed: the manager approves.
+          if (s.manager && s.closeAdjustmentsPending > 0) ...[
             Panel(
               color: warningTint,
               padding: EdgeInsets.zero,
               child: ActionRow(
-                'รออนุมัติ ${s.approvalCount} รายการ',
-                Icons.pending_actions,
-                () => go(ApprovalsPage(store: s)),
-                color: amber,
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          // A QR payment whose result is not known, or money that came in
-          // without a bill: said to everyone, only while something waits.
-          if (s.qrFollow > 0) ...[
-            Panel(
-              color: warningTint,
-              padding: EdgeInsets.zero,
-              child: ActionRow(
-                key: const Key('qr-follow-alert'),
-                'การชำระ QR ต้องติดตาม ${s.qrFollow} รายการ',
-                Icons.qr_code_2,
-                () => go(QrFollowPage(store: s)),
+                key: const Key('close-adjustment-alert'),
+                'ปรับปรุงรอบที่ปิดแล้ว รออนุมัติ ${s.closeAdjustmentsPending} รายการ',
+                Icons.fact_check_outlined,
+                () => go(CloseAdjustmentsPage(store: s)),
                 color: amber,
               ),
             ),
@@ -628,15 +701,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           // Everyday jobs first; the same for staff and manager.
           SectionLabel(s.manager ? 'งานประจำวัน' : 'งานของฉัน'),
           _grid([
+            // Transfers are everyday work: here, not at the bottom.
             _tile(
-              'รับสินค้าเข้า',
-              Icons.add_box_outlined,
-              () => go(BulkTransferPage(store: s, receive: true)),
-            ),
-            _tile(
-              'ย้ายสินค้า',
-              Icons.swap_horiz,
-              () => go(BulkTransferPage(store: s)),
+              'ติดตามรายการโอน',
+              Icons.qr_code_2,
+              () => go(QrFollowPage(store: s)),
+              count: s.qrFollow,
             ),
             _tile(
               'เปลี่ยนสินค้า',
@@ -654,21 +724,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SectionLabel('งานสินค้า'),
-              if (low > 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    'สินค้าใกล้หมด $low รายการ',
-                    style: const TextStyle(fontSize: 15, color: muted),
-                  ),
-                ),
               _grid([
-                _tile(
-                  'สินค้าใกล้หมด',
-                  Icons.warning_amber_rounded,
-                  lowStockPage,
-                  count: low,
-                ),
                 _tile(
                   'ตรวจนับสินค้า',
                   Icons.fact_check_outlined,
@@ -692,25 +748,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               ]),
             ],
           ),
-          const SizedBox(height: 4),
-          // Not every day: QR payments to follow up, with the money a late QR
-          // brought in.
-          Column(
-            key: const Key('more-jobs'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SectionLabel('เพิ่มเติม'),
-              _grid([
-                _tile(
-                  'ติดตามการชำระ QR',
-                  Icons.qr_code_2,
-                  () => go(QrFollowPage(store: s)),
-                  count: s.qrFollow,
-                ),
-              ]),
-            ],
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Panel(
             padding: EdgeInsets.zero,
             child: ActionRow(
@@ -720,50 +758,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(height: 12),
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 22,
-                      backgroundColor: brandTint,
-                      child: Icon(
-                        s.manager
-                            ? Icons.admin_panel_settings_outlined
-                            : Icons.person_outline,
-                        color: brand,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.user?['name'] ?? '',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 18,
-                            ),
-                          ),
-                          Text(
-                            s.role ?? '',
-                            style: const TextStyle(fontSize: 15, color: muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: s.busy ? null : logout,
-                  child: const Text('ออกจากระบบ'),
-                ),
-              ],
-            ),
+          OutlinedButton(
+            onPressed: s.busy ? null : logout,
+            child: const Text('ออกจากระบบ'),
           ),
         ],
       ),
@@ -816,9 +813,10 @@ class _LoginPageState extends State<LoginPage> {
   // ▸ ↳ ขั้นตอน: ตรวจว่ากรอกครบ → store.login → แสดงข้อผิดพลาดถ้าไม่สำเร็จ
   Future<void> login() async {
     if (!usernameRule.hasMatch(username.text) ||
-        password.text.length != passwordDigits) {
+        password.text.length < passwordDigits) {
       setState(
-        () => error = 'กรอกรหัสพนักงาน และรหัสผ่านให้ครบ $passwordDigits หลัก',
+        () => error =
+            'กรอกรหัสพนักงาน และรหัสผ่านให้ครบ อย่างน้อย $passwordDigits หลัก',
       );
       return;
     }
@@ -845,9 +843,9 @@ class _LoginPageState extends State<LoginPage> {
     final waiting = widget.store.busy || widget.store.restoring;
     // Both are digits, typed on the number pad and shown large.
     const big = TextStyle(fontSize: 24, letterSpacing: 3, color: ink);
-    final digits = [
+    List<TextInputFormatter> digits(int most) => [
       FilteringTextInputFormatter.digitsOnly,
-      LengthLimitingTextInputFormatter(6),
+      LengthLimitingTextInputFormatter(most),
     ];
     // ▸ ใช้ Scaffold ตรง ๆ เพราะหน้าเข้าสู่ระบบยังไม่มีผู้ใช้ จึงไม่ใช้โครง PageFrame ของหน้างาน
     return Scaffold(
@@ -862,7 +860,7 @@ class _LoginPageState extends State<LoginPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 8),
-                    const Center(child: BrandLogo(width: 196)),
+                    const Center(child: BrandLogo(width: 124)),
                     const SizedBox(height: 22),
                     const Text(
                       shopName,
@@ -884,12 +882,19 @@ class _LoginPageState extends State<LoginPage> {
                       key: const Key('username'),
                       controller: username,
                       enabled: !waiting,
+                      // The last number is remembered for the same person; a
+                      // tap selects it whole, so someone else types over it
+                      // instead of adding to it ("02" + "01" = "0201").
+                      onTap: () => username.selection = TextSelection(
+                        baseOffset: 0,
+                        extentOffset: username.text.length,
+                      ),
                       autocorrect: false,
                       enableSuggestions: false,
                       textInputAction: TextInputAction.next,
                       keyboardType: TextInputType.number,
                       autofillHints: const [AutofillHints.username],
-                      inputFormatters: digits,
+                      inputFormatters: digits(6),
                       style: big,
                       decoration: const InputDecoration(
                         labelText: 'รหัสพนักงาน',
@@ -906,13 +911,13 @@ class _LoginPageState extends State<LoginPage> {
                       enableSuggestions: false,
                       keyboardType: TextInputType.number,
                       autofillHints: const [AutofillHints.password],
-                      inputFormatters: digits,
+                      inputFormatters: digits(maxDigits),
                       style: big,
                       onSubmitted: (_) {
                         if (!waiting) login();
                       },
                       decoration: InputDecoration(
-                        labelText: 'รหัสผ่าน $passwordDigits หลัก',
+                        labelText: 'รหัสผ่าน',
                         prefixIcon: const Icon(Icons.key_outlined, size: 20),
                         // Worded, not an eye to guess at.
                         suffixIcon: TextButton(
@@ -959,14 +964,7 @@ class _LoginPageState extends State<LoginPage> {
                     const Text(
                       'เปิดระบบครั้งแรกของวันอาจต้องรอ 1–2 นาที',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: muted, height: 1.7),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'รุ่น $appVersion',
-                      key: Key('app-version'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: muted),
+                      style: TextStyle(fontSize: 15, color: muted, height: 1.7),
                     ),
                   ],
                 ),
@@ -978,6 +976,3 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 }
-
-/// Adds คุณ once: the shop saves some names with it already.
-String withHonorific(String name) => name.startsWith('คุณ') ? name : 'คุณ$name';

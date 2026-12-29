@@ -246,7 +246,7 @@ class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
                             color: canvas,
                             child: EmptyState(
                               'เปิดกล้องไม่สำเร็จ',
-                              'พิมพ์ค้นหาแทนได้เลย หรืออนุญาตให้เว็บนี้ใช้กล้อง: แตะรูปแม่กุญแจหน้าที่อยู่เว็บ → กล้อง → อนุญาต แล้วเปิดหน้านี้ใหม่',
+                              'พิมพ์ชื่อหรือรหัสแทนได้ หากต้องการสแกน ให้เปิดสิทธิ์กล้องในการตั้งค่าเว็บไซต์ แล้วเปิดหน้านี้ใหม่',
                               icon: Icons.no_photography_outlined,
                               action: FilledButton(
                                 key: const Key('scan-type-instead'),

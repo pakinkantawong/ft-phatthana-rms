@@ -49,14 +49,17 @@ void main() {
         ..['shelf'] = 0
         ..['box'] = 0;
       await show(t, Scaffold(body: InventoryView(store: f.store)));
+      expect(find.byKey(const Key('low-pending')), findsNothing);
+      expect(find.byKey(const Key('inventory-result-count')), findsNothing);
       await t.enterText(find.byKey(const Key('inventory-search')), ' M');
       await t.pumpAndSettle();
+      expect(find.byKey(const Key('inventory-result-count')), findsOneWidget);
       expect(find.text('สี/ไซซ์ที่แสดงหมด'), findsOneWidget);
       expect(find.text('สินค้าหมด'), findsNothing);
       expect(find.text('เฉพาะสี/ไซซ์ที่แสดง'), findsOneWidget);
       expect(
         t.widget<Pieces>(find.byKey(const Key('stock-split-M1'))).text,
-        'บนเชลฟ์ 0 · ในกล่อง 0',
+        'ในกล่อง 0',
       );
       expect(t.takeException(), isNull);
     },
@@ -79,7 +82,9 @@ void main() {
       size: const Size(390, 844),
       scale: 1.3,
     );
-    await t.tap(find.byKey(const Key('low-pending')));
+    await t.tap(find.byKey(const Key('filter-สถานะสต็อก')));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('รอยืนยันราคา').last);
     await t.pumpAndSettle();
     expect(find.text('แสดง 1 รุ่น · 1 สี/ไซซ์'), findsOneWidget);
     expect(find.textContaining('รอผู้จัดการยืนยันราคา'), findsOneWidget);

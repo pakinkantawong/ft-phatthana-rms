@@ -37,22 +37,26 @@ Widget _weekLine(
   Key? key,
 }) => Padding(
   key: key,
-  padding: const EdgeInsets.symmetric(vertical: 3),
-  child: Row(
+  padding: const EdgeInsets.symmetric(vertical: 6),
+  child: OverflowBar(
+    alignment: MainAxisAlignment.spaceBetween,
+    overflowAlignment: OverflowBarAlignment.end,
+    spacing: 12,
+    overflowSpacing: 2,
     children: [
-      Expanded(
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-            color: color,
-          ),
+      Text(
+        label,
+        style: TextStyle(
+          fontSize: 16,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+          color: color,
         ),
       ),
       Text(
         value,
+        textAlign: TextAlign.right,
         style: TextStyle(
+          fontFeatures: AppLayout.numbers,
           fontSize: bold ? 18 : 16,
           fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
           color: color,
@@ -707,7 +711,7 @@ class _HandoverDialogState extends State<_HandoverDialog> {
               child: Text(
                 error!,
                 key: const Key('hand-error'),
-                style: const TextStyle(color: Colors.red, fontSize: 15),
+                style: formErrorStyle,
               ),
             ),
         ],
@@ -863,7 +867,7 @@ class _DepositDialogState extends State<_DepositDialog> {
               child: Text(
                 error!,
                 key: const Key('deposit-error'),
-                style: const TextStyle(color: Colors.red, fontSize: 15),
+                style: formErrorStyle,
               ),
             ),
         ],
@@ -1045,7 +1049,7 @@ class _ChangeFundPageState extends State<ChangeFundPage> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'เงินที่เติมเป็นเงินส่วนตัวของผู้จัดการ ระบบจำเป็นยอดที่ร้านค้างคืน แล้วหักคืนจากเงินส่งมอบวันเสาร์',
+                    'ระบบบันทึกยอดที่ร้านต้องคืนผู้จัดการ หักคืนได้จากเงินส่งมอบวันเสาร์',
                     style: TextStyle(color: muted, fontSize: 15),
                   ),
                 ],

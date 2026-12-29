@@ -40,6 +40,8 @@ class _FailedSaleRefundPageState extends State<FailedSaleRefundPage> {
       amount.text = money(widget.payment!['available']);
       method = widget.payment!['method'];
     }
+    // Staff give money back only as cash from the drawer (SRS T02 FR-05).
+    if (!widget.store.manager) method = 'เงินสด';
   }
 
   // ▸ dispose: ทำตอน widget ถูกปิด ใช้คืนทรัพยากร (ตัวควบคุม ตัวจับเวลา)
@@ -107,7 +109,7 @@ class _FailedSaleRefundPageState extends State<FailedSaleRefundPage> {
       children: [
         const Text(
           'ใช้เมื่อรับเงินจากลูกค้าแล้ว แต่บันทึกการขายไม่สำเร็จ ตรวจรายการค้างก่อนว่าไม่มีบิลเกิดขึ้นจริง',
-          style: TextStyle(color: muted, fontSize: 14),
+          style: TextStyle(color: muted, fontSize: 15),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -128,27 +130,36 @@ class _FailedSaleRefundPageState extends State<FailedSaleRefundPage> {
             errorText: reasonError,
           ),
         ),
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'เงินสด', label: Text('เงินสด')),
-            ButtonSegment(value: 'พร้อมเพย์', label: Text('พร้อมเพย์')),
-          ],
-          selected: {method},
-          onSelectionChanged: (v) => setState(() => method = v.first),
-        ),
-        const SizedBox(height: 12),
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'drawer', label: Text('จ่ายจากร้าน')),
-            ButtonSegment(value: 'manager', label: Text('ผู้จัดการสำรองจ่าย')),
-          ],
-          selected: {paidFrom},
-          onSelectionChanged: (v) => setState(() => paidFrom = v.first),
-        ),
+        if (!widget.store.manager)
+          const InfoNote(
+            'พนักงานคืนได้เฉพาะเงินสดจากลิ้นชัก หากโอนคืนหรือใช้เงินผู้จัดการ ให้ผู้จัดการบันทึก',
+          )
+        else ...[
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'เงินสด', label: Text('เงินสด')),
+              ButtonSegment(value: 'พร้อมเพย์', label: Text('พร้อมเพย์')),
+            ],
+            selected: {method},
+            onSelectionChanged: (v) => setState(() => method = v.first),
+          ),
+          const SizedBox(height: 12),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'drawer', label: Text('จ่ายจากร้าน')),
+              ButtonSegment(
+                value: 'manager',
+                label: Text('ผู้จัดการสำรองจ่าย'),
+              ),
+            ],
+            selected: {paidFrom},
+            onSelectionChanged: (v) => setState(() => paidFrom = v.first),
+          ),
+        ],
         const SizedBox(height: 12),
         if (method == 'พร้อมเพย์')
           const InfoNote(
-            'แอปนี้บันทึกการคืนเงินเท่านั้น ไม่ได้โอนเงินให้ โอนคืนจากแอปธนาคารของร้านก่อน แล้วแนบสลิป',
+            'โอนคืนจากแอปธนาคารของร้านก่อน แล้วแนบสลิป หน้านี้บันทึกการคืนเงินเท่านั้น',
           ),
         EvidenceField(
           store: widget.store,

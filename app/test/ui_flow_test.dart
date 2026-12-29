@@ -20,6 +20,9 @@ class ShopFixture {
 
   /// The shop's business day as the server reports it; null on an old server.
   Json? day;
+
+  /// What the server says about transfers waiting (follow, review, adjustments).
+  Json? transfers;
   final products = <Json>[
     {
       'id': 'SHIRT38',
@@ -124,6 +127,7 @@ class ShopFixture {
     if (r.path == '/api/state') {
       return reply({
         'day': ?day,
+        'transfers': ?transfers,
         'products': products,
         'sales': [receipt],
         'movements': [
@@ -270,6 +274,15 @@ Future<void> loadPreviewFonts() async {
     );
   }
   await sarabun.load();
+  final looped = FontLoader('NotoSansThaiLooped');
+  for (final weight in ['Regular', 'SemiBold', 'Bold']) {
+    looped.addFont(
+      File('assets/fonts/NotoSansThaiLooped-$weight.ttf')
+          .readAsBytes()
+          .then((bytes) => ByteData.sublistView(bytes)),
+    );
+  }
+  await looped.load();
   final iconsPath = Platform.environment['UI_TEST_ICONS'];
   if (iconsPath != null) {
     final icons = await File(iconsPath).readAsBytes();
@@ -281,6 +294,41 @@ Future<void> loadPreviewFonts() async {
 
 void main() {
   setUpAll(loadPreviewFonts);
+  testWidgets('small phones keep sales tabs and receipt actions usable', (
+    t,
+  ) async {
+    final f = ShopFixture();
+    addTearDown(f.store.dispose);
+    await screen(t, PosApp(store: f.store), size: const Size(360, 720));
+    await t.enterText(find.byKey(const Key('username')), '02');
+    await t.enterText(find.byKey(const Key('password')), '482913');
+    await t.tap(find.byKey(const Key('login')));
+    await t.pumpAndSettle();
+    for (final tab in ['ขายสินค้า', 'สต็อก', 'บิลขาย', 'งานร้าน']) {
+      await t.tap(find.text(tab).last);
+      await t.pumpAndSettle();
+      await preview(t, 'mobile-$tab');
+    }
+    for (final width in [320.0, 360.0, 390.0]) {
+      await screen(
+        t,
+        MaterialApp(
+          key: UniqueKey(),
+          debugShowCheckedModeBanner: false,
+          theme: posTheme(),
+          builder: readableText,
+          home: ReceiptPage(store: f.store, receipt: f.receipt, justSold: true),
+        ),
+        size: Size(width, 680),
+        scale: width == 320 ? 2 : 1,
+      );
+      for (final action in ['receipt-pdf', 'receipt-close']) {
+        expect(find.byKey(Key(action)).hitTestable(), findsOneWidget);
+      }
+      await preview(t, 'mobile-receipt-${width.toInt()}');
+    }
+  });
+
   testWidgets(
     'reference-style login, staff home, stock variants and empty search',
     (tester) async {
@@ -412,7 +460,7 @@ void main() {
   );
 
   testWidgets(
-    'by QR the payment is asked of the gateway; the receipt is saved as a picture',
+    'by QR a transfer to the shop is started; the receipt is saved as a picture',
     (tester) async {
       final f = ShopFixture();
       addTearDown(f.store.dispose);
@@ -436,10 +484,10 @@ void main() {
       await preview(tester, '09-checkout');
       await tester.tap(find.text('สแกน QR'));
       await tester.pumpAndSettle();
-      // Nothing to tick: the gateway confirms the money, and the bill follows.
+      // Nothing to tick here: the slip is checked on the transfer page, and the bill follows.
       expect(find.byType(Checkbox), findsNothing);
       expect(find.byKey(const Key('qr-panel')), findsOneWidget);
-      expect(find.text('สร้าง QR ให้ลูกค้าสแกน'), findsOneWidget);
+      expect(find.text('แสดง QR ร้านให้ลูกค้าโอน'), findsOneWidget);
       await preview(tester, '09b-checkout-qr');
       await tester.pumpWidget(const SizedBox.shrink());
       await screen(
@@ -482,6 +530,9 @@ void main() {
       await tester.tap(find.text('งานร้าน').last);
       await tester.pumpAndSettle();
       expect(find.text('ตรวจความถูกต้อง'), findsNothing);
+      expect(find.text('ข้อความข้อมูลส่วนบุคคล'), findsNothing);
+      expect(find.text('ปรับปรุงรอบที่ปิดแล้ว'), findsNothing);
+      expect(find.text('เพิ่มเติม'), findsNothing);
       expect(
         tester.getTopLeft(find.text('งานของผู้จัดการ')).dy,
         lessThan(tester.getTopLeft(find.text('งานประจำวัน')).dy),
@@ -523,73 +574,143 @@ void main() {
   );
 
   testWidgets(
-    'staff hub shows stock and extra jobs without expanding sections',
+    'staff open both bulk stock forms from stock without a preset SKU',
     (tester) async {
       final f = ShopFixture();
       addTearDown(f.store.dispose);
       await tester.runAsync(() => f.store.login('staff', 'pw'));
       await screen(tester, PosApp(store: f.store));
-      await tester.tap(find.text('งานร้าน').last);
+      await tester.tap(find.text('สต็อก').last);
       await tester.pumpAndSettle();
-      for (final job in [
-        'รับสินค้าเข้า',
-        'ย้ายสินค้า',
-        'เปลี่ยนสินค้า',
-        'เงินลิ้นชักและปิดรอบ',
-      ]) {
-        expect(find.text(job), findsOneWidget, reason: job);
+      for (final key in ['receive-stock', 'transfer-stock']) {
+        await tester.tap(find.byKey(Key(key)));
+        await tester.pumpAndSettle();
+        final form = tester.widget<BulkTransferPage>(
+          find.byType(BulkTransferPage),
+        );
+        expect(form.receive, key == 'receive-stock');
+        expect(form.initialId, isNull);
+        tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+        await tester.pumpAndSettle();
       }
-      expect(find.text('ตรวจนับสินค้า'), findsOneWidget);
-      expect(find.text('เคลมผู้ขาย'), findsOneWidget);
-      await preview(tester, 'hub-simple-collapsed');
-      await tester.ensureVisible(find.byKey(const Key('inventory-jobs')));
+    },
+  );
 
-      for (final job in [
-        'ตรวจนับสินค้า',
-        'เคลมผู้ขาย',
-        'ผู้ขาย',
-        'สินค้าใกล้หมด',
-      ]) {
-        expect(find.text(job), findsOneWidget);
-      }
-      // Manager work never appears for staff.
-      for (final hidden in [
-        'รออนุมัติ',
-        'บัญชีพนักงาน',
-        'ประวัติรายการ',
-        'รายงานยอดขาย',
-        'ตรวจความถูกต้อง',
-      ]) {
-        expect(find.text(hidden), findsNothing, reason: hidden);
-      }
-      // Nothing about QR payments is shown while none needs a look.
-      expect(find.byKey(const Key('qr-follow-alert')), findsNothing);
-      // The guide is for everyone, below the visible job groups.
-      await tester.scrollUntilVisible(
-        find.text('วิธีใช้แอป'),
-        250,
-        scrollable: find.byType(Scrollable).last,
-      );
-      expect(find.text('วิธีใช้แอป'), findsOneWidget);
+  testWidgets('staff hub shows non-duplicate jobs without expanding sections', (
+    tester,
+  ) async {
+    final f = ShopFixture();
+    addTearDown(f.store.dispose);
+    await tester.runAsync(() => f.store.login('staff', 'pw'));
+    await screen(tester, PosApp(store: f.store));
+    await tester.tap(find.text('งานร้าน').last);
+    await tester.pumpAndSettle();
+    expect(find.text('รับสินค้าเข้า'), findsNothing);
+    expect(find.text('ย้ายสินค้า'), findsNothing);
+    expect(find.textContaining('สินค้าใกล้หมด'), findsNothing);
+    for (final job in ['เปลี่ยนสินค้า', 'เงินลิ้นชักและปิดรอบ']) {
+      expect(find.text(job), findsOneWidget, reason: job);
+    }
+    expect(find.text('ตรวจนับสินค้า'), findsOneWidget);
+    expect(find.text('เคลมผู้ขาย'), findsOneWidget);
+    await preview(tester, 'hub-simple-collapsed');
+    await tester.ensureVisible(find.byKey(const Key('inventory-jobs')));
+
+    for (final job in ['ตรวจนับสินค้า', 'เคลมผู้ขาย', 'ผู้ขาย']) {
+      expect(find.text(job), findsOneWidget);
+    }
+    // Manager work never appears for staff.
+    for (final hidden in [
+      'รออนุมัติ',
+      'บัญชีพนักงาน',
+      'ประวัติรายการ',
+      'รายงานยอดขาย',
+      'ตรวจความถูกต้อง',
+    ]) {
+      expect(find.text(hidden), findsNothing, reason: hidden);
+    }
+    expect(find.text('ติดตามรายการโอน'), findsOneWidget);
+    // The guide is for everyone, below the visible job groups.
+    await tester.scrollUntilVisible(
+      find.text('วิธีใช้แอป'),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('วิธีใช้แอป'), findsOneWidget);
+    // Staff have no "more" group: transfers are with the everyday jobs.
+    expect(find.byKey(const Key('more-jobs')), findsNothing);
+    await preview(tester, '11b-staff-hub');
+    await tester.scrollUntilVisible(
+      find.text('ติดตามรายการโอน'),
+      -250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(
+      tester.getTopLeft(find.text('ติดตามรายการโอน')).dy,
+      lessThan(tester.getTopLeft(find.byKey(const Key('inventory-jobs'))).dy),
+    );
+
+    // Nobody records money by hand: no tile for it (owner, 2026-10-24).
+    expect(find.text('เงินรับที่ยังไม่มีบิล'), findsNothing);
+    expect(find.text('ติดตามรายการโอน'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'work waiting shows as a number on the shop tab from every page, and a new slip to check is said at once with a button to open it',
+    (tester) async {
+      final f = ShopFixture()
+        ..transfers = {'qr': true, 'follow': 1, 'review': 0, 'adjustments': 0};
+      addTearDown(f.store.dispose);
+      await tester.runAsync(() => f.store.login('staff', 'pw'));
+      await screen(tester, PosApp(store: f.store));
+      // On the selling page: the shop tab carries the number.
+      final badge = tester.widget<Badge>(find.byKey(const Key('hub-waiting')));
+      expect(badge.isLabelVisible, isTrue);
       expect(
-        tester.getTopLeft(find.text('เพิ่มเติม')).dy,
-        lessThan(tester.getTopLeft(find.text('วิธีใช้แอป')).dy),
+        find.descendant(
+          of: find.byKey(const Key('hub-waiting')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
       );
-      await preview(tester, '11b-staff-hub');
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('more-jobs')),
-        250,
-        scrollable: find.byType(Scrollable).last,
+      expect(find.byKey(const Key('slip-arrived')), findsNothing);
+      // Another device attaches a slip: this one hears of it on its next refresh.
+      f.transfers = {'qr': true, 'follow': 2, 'review': 1, 'adjustments': 0};
+      await tester.runAsync(f.store.refresh);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('slip-arrived')), findsOneWidget);
+      expect(
+        find.text('มีสลิปใหม่รอตรวจ (รอตรวจทั้งหมด 1 รายการ)'),
+        findsOneWidget,
       );
-      await Scrollable.ensureVisible(
-        tester.element(find.text('เพิ่มเติม')),
-        alignment: 0.2,
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('hub-waiting')),
+          matching: find.text('2'),
+        ),
+        findsOneWidget,
       );
+      // The same count again is not news.
+      await tester.runAsync(f.store.refresh);
+      expect(f.store.slipArrivals.value, 1);
+      // Nothing waiting: no number.
+      f.transfers = {'qr': true, 'follow': 0, 'review': 0, 'adjustments': 0};
+      await tester.runAsync(f.store.refresh);
+      await tester.pump();
+      expect(
+        tester
+            .widget<Badge>(find.byKey(const Key('hub-waiting')))
+            .isLabelVisible,
+        isFalse,
+      );
+      expect(f.store.slipArrivals.value, 1);
+      // The notice goes by itself after ten seconds.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 11));
       await tester.pumpAndSettle();
-
-      // Nobody records money by hand: no tile for it (owner, 2026-10-24).
-      expect(find.text('เงินรับที่ยังไม่มีบิล'), findsNothing);
-      expect(find.text('ติดตามการชำระ QR'), findsOneWidget);
+      expect(find.byKey(const Key('slip-arrived')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -642,6 +763,30 @@ void main() {
     await tester.tap(find.byTooltip('เพิ่ม SHIRT38'));
     await tester.pumpAndSettle();
     expect(find.text('ตะกร้า · 1 ชิ้น'), findsOneWidget);
+  });
+
+  testWidgets('sale and stock match unordered words on a single SKU', (
+    tester,
+  ) async {
+    final f = ShopFixture();
+    addTearDown(f.store.dispose);
+    await tester.runAsync(() => f.store.login('staff', 'pw'));
+    await screen(tester, PosApp(store: f.store));
+    await tester.tap(find.text('ขายสินค้า').last);
+    await tester.pumpAndSettle();
+    const query = ' 38   ขาว เสื้อ ';
+    await tester.enterText(find.byType(TextField), query);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('เพิ่ม SHIRT38'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'shirt38 40');
+    await tester.pumpAndSettle();
+    expect(find.text('ไม่พบสินค้า'), findsOneWidget);
+    await tester.tap(find.text('สต็อก').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('inventory-search')), query);
+    await tester.pumpAndSettle();
+    expect(find.text('แสดง 1 รุ่น · 1 สี/ไซซ์'), findsOneWidget);
+    expect(f.writes, isEmpty);
   });
 
   testWidgets('sale catalog adds to cart and opens location picker', (
@@ -925,10 +1070,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('ลูกฟุตบอล เบอร์ 5'), findsNothing);
       expect(find.text('เสื้อนักเรียนชาย แขนสั้น'), findsOneWidget);
-      // The stock tab has the same row of categories.
+      // On phones inventory categories open in a sheet.
       await tester.tap(find.text('สต็อก').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('category-อุปกรณ์กีฬา')).last);
+      await tester.tap(find.byKey(const Key('filter-หมวดสินค้า')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('อุปกรณ์กีฬา').last);
       await tester.pumpAndSettle();
       expect(find.text('ลูกฟุตบอล เบอร์ 5'), findsOneWidget);
       expect(find.text('กางเกงนักเรียนขาสั้น'), findsNothing);

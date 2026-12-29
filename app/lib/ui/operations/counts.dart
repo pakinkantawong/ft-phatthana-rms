@@ -181,7 +181,7 @@ class CountsPage extends StatelessWidget {
             children: [
               const Text(
                 'นับได้ระหว่างเปิดร้าน ขายต่อได้ตามปกติ ระบบเทียบกับยอด ณ เวลาที่กรอกแต่ละรายการ',
-                style: TextStyle(color: muted, fontSize: 14),
+                style: TextStyle(color: muted, fontSize: 15),
               ),
               const SizedBox(height: 12),
               if (list.isEmpty)
@@ -761,7 +761,7 @@ class _CountPageState extends State<CountPage> {
                 if (status != 'counting')
                   Text(
                     'ในระบบ ${i['system']} · นับได้ ${i['counted']} · ต่างกัน ${_signed((i['counted'] as int) - (i['system'] as int))}',
-                    style: const TextStyle(color: muted, fontSize: 14),
+                    style: const TextStyle(color: muted, fontSize: 15),
                   ),
                 // Not filled in and "counted none" are different
                 // answers; say which one this line is.
@@ -772,7 +772,7 @@ class _CountPageState extends State<CountPage> {
                         : 'นับได้ ${inputs[i['id']]!.text.trim()} ชิ้น',
                     key: Key('count-state-${i['id']}'),
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 15,
                       color: inputs[i['id']]!.text.trim().isEmpty
                           ? amber
                           : green,
@@ -946,6 +946,20 @@ class _CountPageState extends State<CountPage> {
               child: const Text('โหลดรอบนับใหม่'),
             ),
           ],
+          if (status != 'counting')
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Panel(
+                key: const Key('count-discrepancy'),
+                child: Text(
+                  countDiscrepancy((k['items'] as List?) ?? const []),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
           if (status == 'counting' && asked && missing.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -996,8 +1010,8 @@ class _CountPageState extends State<CountPage> {
           const SizedBox(height: 12),
           if (status == 'counting')
             const Text(
-              'นับของจริงแล้วกรอกจำนวนที่นับได้ให้ครบทุกรายการ ตัวเลขที่กรอกจะเก็บไว้ในเครื่องนี้จนกว่าจะส่ง',
-              style: TextStyle(color: muted, fontSize: 14),
+              'กรอกจำนวนที่นับได้จริงให้ครบทุกรายการ เครื่องนี้จะเก็บตัวเลขไว้จนกว่าจะส่ง',
+              style: TextStyle(color: muted, fontSize: 15),
             ),
           if (status == 'counting' && restored > 0)
             InfoNote(
@@ -1067,5 +1081,26 @@ class _CountPageState extends State<CountPage> {
 
 // ▸ จำนวนพร้อมเครื่องหมาย + เมื่อเป็นบวก
 String _signed(int v) => v > 0 ? '+$v' : '$v';
+
+// ▸ ความคลาดเคลื่อนของรอบนับ (SRS T02 FR-03.08)
+// ▸ ↳ ผลรวมของ |นับได้ − ในระบบ| ÷ ผลรวมที่นับได้ × 100 ถ้านับได้รวม 0 ชิ้น ไม่มีตัวหาร จึงบอกเป็นจำนวนชิ้น
+/// How far a count is from the records (FR-03.08): the sum of the
+/// differences over the sum counted, as a percentage. With nothing counted
+/// there is no divisor, so the difference is said in pieces.
+String countDiscrepancy(List items) {
+  var off = 0, counted = 0;
+  for (final i in items.cast<Map>()) {
+    final c = i['counted'], sys = i['system'];
+    if (c is! int || sys is! int) continue;
+    off += (c - sys).abs();
+    counted += c;
+  }
+  if (counted == 0) {
+    return off == 0
+        ? 'คลาดเคลื่อน 0 ชิ้น'
+        : 'นับได้รวม 0 ชิ้น คิดเป็นร้อยละไม่ได้ · ต่างจากระบบ $off ชิ้น';
+  }
+  return 'คลาดเคลื่อน ${(off * 100 / counted).toStringAsFixed(1)}% (ต่างกัน $off ชิ้น จากที่นับได้ $counted ชิ้น)';
+}
 
 // ---------------------------------------------------------------- Approvals
