@@ -61,3 +61,35 @@ jobs:
           name: flutter-coverage
           path: app/coverage/lcov.info
           if-no-files-found: warn
+  image:
+    # The image Render builds: it must build, migrate an empty database and answer.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      RUN_OPTIONS: >-
+        --network host -e REQUIRE_CLOUD=false -e PLAIN_HTTP=true
+        -e DATABASE_URL=postgresql://postgres:isolated-ci-only@127.0.0.1:5432/postgres
+        -e JWT_SECRET=ci-only-secret-of-at-least-32-characters
+        -e SEED_PASSWORD=482913
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ft-rms .
+      - name: Migrate an empty database
+        run: docker run --rm $RUN_OPTIONS ft-rms node backend/migrate.mjs
+      - name: Start and check the API and the pages
+        run: |
+          docker run -d --name rms $RUN_OPTIONS ft-rms
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3200/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3200/version.json
+          curl -fsS http://127.0.0.1:3200/ | grep -q flutter_bootstrap
+      - if: failure()
+        run: docker logs rms

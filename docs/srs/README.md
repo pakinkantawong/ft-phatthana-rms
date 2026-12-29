@@ -1,13 +1,27 @@
-# SRS ทีม T02 ฉบับ 1.2
+# ข้อกำหนด SRS ฉบับ 1.1 ของทีม T02
 
-ไฟล์ล่าสุดคือ [SRS-T02.docx](SRS-T02.docx) และ [SRS-T02.pdf](SRS-T02.pdf) ส่วนไฟล์ที่ส่งวันที่ 10 ธันวาคม 2569 อยู่ที่ tag `srs-v1.1`
+ปรับปรุงวันที่ 27 ธันวาคม 2569
 
-- [RTM-T02.csv](RTM-T02.csv): 129 ข้อกำหนดที่ใช้งาน (102 FR, 12 NFR, 6 DR, 5 UI, 4 SI) และ NFR ที่ยกเลิก 13 ข้อซึ่งคงรหัสไว้
-- [test-cases-planned.csv](test-cases-planned.csv): แผนทดสอบ ไม่ใช่ผลรันครบทุกข้อ
-- [ผลทบทวน CP1 และการจัดการรายข้อ](../vv/cp1/review-received.md)
-- [รายงานประวัติการแก้ไข](../vv/cp1/Change-Report-T02-v1.1.pdf)
-- [ผลตรวจชุดส่งและค่า SHA256](../vv/cp1/verification.md)
+| เรื่อง | ไฟล์ |
+|---|---|
+| เล่มข้อกำหนด | [Word](SRS-T02.docx) · [PDF](SRS-T02.pdf) |
+| ตารางสอบย้อนกลับ | [RTM-T02.csv](RTM-T02.csv) ใช้งาน 163 ข้อ (116 FR, 16 NFR, 6 DR, 19 UI, 6 SI) ยกเลิก 18 ข้อ |
+| แผนทดสอบ | [test-cases-planned.csv](test-cases-planned.csv) 163 รายการ ยังไม่ได้รัน |
+| แผนภาพ | [figures/](figures/) ต้นฉบับ draw.io อยู่ที่ [SRS-diagrams.drawio](figures/drawio/SRS-diagrams.drawio) |
+| แบบเสนอโครงงาน | [Word](proposal.docx) · [PDF](proposal.pdf) |
 
-G-07/#11 และ G-08/#12 คงเปิดใน TBD-03 ผู้รับผิดชอบภาคิน ติดตามนโยบายกับร้านภายในสัปดาห์ที่ 8 (CP3); ไม่ถือว่าร้านอนุมัติหรือ UAT ผ่าน
+RTM อ้างหัวข้อของ SDD และรหัส `OP-…` ของสัญญา API ชุดใหม่ ซึ่งยังไม่อยู่ใน repo นี้ ไฟล์ใน [docs/design](../design/) ยังเป็น SDD 0.1
 
-ฉบับ 1.0 เก็บเดิมที่ tag `srs-v1.0` ไม่แก้หรือย้ายแท็ก ส่วนชุดออกแบบใน repo ต้องตรวจรุ่นแยกจากการส่ง SRS ครั้งนี้
+## ฉบับก่อนหน้า
+
+| ฉบับ | ดูได้ที่ |
+|---|---|
+| 1.0 | [tag srs-v1.0](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.0/docs/srs) และ [บันทึกฉบับ 1.0](v1.0/README.md) |
+| 1.1 วันที่ 10 ธ.ค. 2569 ที่ส่ง CP1 | [tag srs-v1.1](https://github.com/pakinkantawong/ft-phatthana-rms/tree/srs-v1.1/docs/srs) |
+| 1.2 วันที่ 14 ธ.ค. 2569 ถูกแทนด้วยฉบับนี้ | [tag before-tidy-2026-12-29](https://github.com/pakinkantawong/ft-phatthana-rms/tree/before-tidy-2026-12-29/docs/srs) |
+
+ผลทบทวน CP1 รายข้ออยู่ที่ [review-received.md](../vv/cp1/review-received.md)
+
+## บันทึกการแก้ไข
+
+- **29 ธ.ค. 2569** ใช้ SRS 1.1 ฉบับ 27 ธ.ค. แทนฉบับ 1.2 พร้อม RTM แผนทดสอบ และแผนภาพที่คู่กัน ข้อกำหนดที่ใช้งานเปลี่ยนจาก 129 เป็น 163 ข้อ

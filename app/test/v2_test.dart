@@ -126,7 +126,7 @@ Future<void> openWaitingRounds(
 /// that was counted (read from the dialog itself): the drawer is right.
 Future<void> typeCounted(WidgetTester t) async {
   final row = find
-      .ancestor(of: find.text('เงินสดที่ระบบคำนวณ'), matching: find.byType(Row))
+      .ancestor(of: find.text('เงินสดที่ระบบคำนวณ'), matching: find.byType(OverflowBar))
       .first;
   final shown = t
       .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
@@ -1258,7 +1258,7 @@ void main() {
       f.routes['/api/change-fund/top-up'] = (_) => {'owed': 200000};
       await t.ensureVisible(find.byKey(const Key('cash-top-up')));
       expect(
-        find.textContaining('ระบบจำเป็นยอดที่ร้านค้างคืน'),
+        find.textContaining('ระบบบันทึกยอดที่ร้านต้องคืนผู้จัดการ'),
         findsOneWidget,
       );
       await t.tap(find.byKey(const Key('cash-top-up')));

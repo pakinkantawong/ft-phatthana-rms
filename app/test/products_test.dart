@@ -15,6 +15,167 @@ import 'v2_test.dart' show Fake, show, sku;
 // The catalogue screens the owner uses: one product = one model with sizes.
 // Fake shop: A (M), B (L) and D (XL, dearer) are model M1; C is another model.
 void main() {
+  test('sizes follow numeric and garment order within each color', () {
+    final sizes = [
+      '8L',
+      'XL',
+      'M',
+      'S',
+      '2L',
+      'L',
+      '3XL',
+      '12',
+      '8',
+      'JL',
+      'JS',
+      'JSS',
+      'JM',
+      'JXL',
+    ];
+    final rows = [for (final size in sizes) sku(size, size: size)]
+      ..sort(compareVariants);
+    expect(rows.map(sizeOf), [
+      '8',
+      '12',
+      'S',
+      'M',
+      'L',
+      'XL',
+      '2L',
+      '3XL',
+      '8L',
+      'JSS',
+      'JS',
+      'JM',
+      'JL',
+      'JXL',
+    ]);
+  });
+  testWidgets('phone filters switch and clear stock status', (t) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    f.store.product('C')['shelf'] = 0;
+    await show(t, Scaffold(body: InventoryView(store: f.store)));
+    t.view.physicalSize = const Size(360, 720);
+    await t.pumpAndSettle();
+    final button = find.byKey(const Key('filter-สถานะสต็อก'));
+    await t.tap(button);
+    await t.pumpAndSettle();
+    await t.tap(find.text('เติมเชลฟ์ (1)').last);
+    await t.pumpAndSettle();
+    expect(find.text('แสดง 1 รุ่น · 1 สี/ไซซ์'), findsOneWidget);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    await t.tap(find.text('ทั้งหมด').last);
+    await t.pumpAndSettle();
+    expect(find.text('ทุกสถานะ'), findsOneWidget);
+  });
+
+  testWidgets(
+    'one card for distinct sizes across models, original stock and prices',
+    (t) async {
+      final f = Fake();
+      addTearDown(f.store.dispose);
+      final rows = f.store.products;
+      for (final p in rows) {
+        p['supplier_id'] = 'same';
+      }
+      expect(displayModels(rows), isEmpty);
+      f.store.product('C')
+        ..['shelf'] = 1
+        ..['size'] = 'XXL'
+        ..['price'] = 22000
+        ..['box'] = 9;
+      expect(displayModels(rows).values.toSet().length, 1);
+      await show(t, Scaffold(body: SellingView(store: f.store)));
+      expect(find.text('Shirt'), findsOneWidget);
+      expect(find.text('${baht(18000)}–${baht(22000)}'), findsOneWidget);
+      await t.tap(find.text('เลือกไซซ์'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('size-C')), findsOneWidget);
+      expect(find.textContaining(baht(22000)), findsWidgets);
+      expect(
+        t.getTopLeft(find.byKey(const Key('size-B'))).dy,
+        lessThan(t.getTopLeft(find.byKey(const Key('size-C'))).dy),
+      );
+      Finder add(String id) => find.descendant(
+        of: find.byKey(Key('size-$id')),
+        matching: find.byTooltip('เพิ่มจำนวน'),
+      );
+      for (final id in ['C', 'C', 'A']) {
+        await t.ensureVisible(add(id));
+        await t.tap(add(id));
+        await t.pumpAndSettle();
+      }
+      expect(find.textContaining('ตะกร้า 2 ชิ้น'), findsOneWidget);
+      expect(find.textContaining('เชลฟ์เหลือ 4 ชิ้น'), findsOneWidget);
+      await t.ensureVisible(find.byKey(const Key('variant-done')));
+      await t.tap(find.byKey(const Key('variant-done')));
+      await t.pumpAndSettle();
+      expect(find.text(baht(40000)), findsOneWidget);
+      await show(t, Scaffold(body: InventoryView(store: f.store)));
+      await t.tap(find.text('Shirt'));
+      await t.pumpAndSettle();
+      expect(
+        t.getTopLeft(find.byKey(const Key('stock-size-D'))).dy,
+        lessThan(t.getTopLeft(find.byKey(const Key('stock-size-C'))).dy),
+      );
+      await t.tap(find.byKey(const Key('stock-size-C')));
+      await t.pumpAndSettle();
+      expect(t.widget<ProductPage>(find.byType(ProductPage)).modelId, 'OTHER');
+      expect(f.store.product('C')['box'], 9);
+      expect(f.posts, isEmpty);
+    },
+  );
+
+  testWidgets('stock work separates unverified zero from depleted stock', (
+    t,
+  ) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    for (final id in ['A', 'B', 'C', 'D']) {
+      f.store.product(id)
+        ..['shelf'] = 0
+        ..['box'] = 0
+        ..['stock_started'] = id != 'A';
+    }
+    f.store.product('C')['box'] = 4;
+    f.store.product('D')['shelf'] = 1;
+    expect(f.store.products.where(lowStock).length, 3);
+    await show(t, Scaffold(body: InventoryView(store: f.store)));
+    for (final task in ['empty', 'order', 'refill', 'opening']) {
+      await t.tap(find.byKey(Key('task-$task')));
+      await t.pumpAndSettle();
+      expect(find.text('แสดง 1 รุ่น · 1 สี/ไซซ์'), findsOneWidget);
+    }
+    expect(find.text('ตรวจยอดตั้งต้น'), findsOneWidget);
+    expect(find.text('สินค้าหมด'), findsNothing);
+  });
+
+  testWidgets('ready first, filter reserved stock and keep payment fixed', (
+    t,
+  ) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    for (final id in ['A', 'B', 'D']) {
+      f.store.product(id)['reserved'] = 5;
+    }
+    await show(t, Scaffold(body: SellingView(store: f.store)));
+    final first = find.byKey(const Key('shelf-C'));
+    final other = find.byKey(const Key('shelf-A'));
+    expect(t.getTopLeft(first).dy, lessThan(t.getTopLeft(other).dy));
+    await t.tap(find.byKey(const Key('ready-only')));
+    await t.pumpAndSettle();
+    expect(other, findsNothing);
+    expect(first, findsOneWidget);
+    final pay = find.byKey(const Key('checkout'));
+    final before = t.getCenter(pay);
+    await t.tap(find.text('เพิ่ม').first);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('open-cart')), findsOneWidget);
+    expect(t.getCenter(pay), before);
+  });
+
   testWidgets(
     'removing a product asks first, says what is lost and deletes the whole model',
     (t) async {
@@ -83,24 +244,25 @@ void main() {
     },
   );
 
-  testWidgets('staff add sizes and delete products; the price is the manager\'s', (
-    t,
-  ) async {
-    final f = Fake(role: 'staff');
-    addTearDown(f.store.dispose);
-    await show(t, ProductPage(store: f.store, modelId: 'M1'));
-    for (final key in ['add-variant', 'delete-model']) {
-      expect(find.byKey(Key(key)), findsOneWidget, reason: key);
-    }
-    // Every size has its confirmed price: nothing for staff to price here.
-    expect(find.byKey(const Key('edit-model')), findsNothing);
-    // A new size waiting for its price: staff may put one in, for the manager to confirm.
-    f.store.products.first['price_confirmed'] = false;
-    await show(t, ProductPage(store: f.store, modelId: 'M1'));
-    expect(find.text('ใส่ราคาสินค้าใหม่'), findsOneWidget);
-    expect(find.byKey(const Key('change-photo')), findsOneWidget);
-    expect(find.text('ไซซ์ XL'), findsOneWidget);
-  });
+  testWidgets(
+    'staff add sizes and delete products; the price is the manager\'s',
+    (t) async {
+      final f = Fake(role: 'staff');
+      addTearDown(f.store.dispose);
+      await show(t, ProductPage(store: f.store, modelId: 'M1'));
+      for (final key in ['add-variant', 'delete-model']) {
+        expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      }
+      // Every size has its confirmed price: nothing for staff to price here.
+      expect(find.byKey(const Key('edit-model')), findsNothing);
+      // A new size waiting for its price: staff may put one in, for the manager to confirm.
+      f.store.products.first['price_confirmed'] = false;
+      await show(t, ProductPage(store: f.store, modelId: 'M1'));
+      expect(find.text('ใส่ราคาสินค้าใหม่'), findsOneWidget);
+      expect(find.byKey(const Key('change-photo')), findsOneWidget);
+      expect(find.text('ไซซ์ XL'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'editing a product sends only what changed, for every size at once',
@@ -444,6 +606,20 @@ void main() {
     expect(find.byKey(const Key('submit-bulk-transfer')), findsOneWidget);
   });
 
+  testWidgets('empty stock only offers reset when filtered', (t) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    f.store.products.clear();
+    await show(t, Scaffold(body: InventoryView(store: f.store)));
+    expect(find.text('ดูทั้งหมด'), findsNothing);
+    await t.tap(find.byKey(const Key('low-box')));
+    await t.pumpAndSettle();
+    expect(find.text('ดูทั้งหมด'), findsOneWidget);
+    await t.tap(find.text('ดูทั้งหมด'));
+    await t.pumpAndSettle();
+    expect(find.text('ดูทั้งหมด'), findsNothing);
+  });
+
   testWidgets('the stock list filters the shelf and the box separately', (
     t,
   ) async {
@@ -456,29 +632,29 @@ void main() {
     expect(find.text('กล่องใกล้หมด (1)'), findsOneWidget);
     // Each card says which place is low and what to do about it.
     expect(
-      find.text('เชลฟ์ใกล้หมด 1 สี/ไซซ์\nเติมจากกล่องได้'),
+      find.text('เชลฟ์ใกล้หมด 1 สี/ไซซ์ · เติมจากกล่องได้'),
       findsOneWidget,
     );
-    expect(find.text('กล่องใกล้หมด\nควรสั่งเพิ่ม'), findsOneWidget);
+    expect(find.text('กล่องใกล้หมด · ควรสั่งเพิ่ม'), findsOneWidget);
     // The total on the right is explained: how many sizes, and where.
-    expect(find.text('รวมทุกสี/ไซซ์'), findsOneWidget);
+    expect(find.text('เฉพาะสี/ไซซ์ที่แสดง'), findsNothing);
     expect(
       t.widget<Pieces>(find.byKey(const Key('stock-split-M1'))).text,
-      'บนเชลฟ์ 10 · ในกล่อง 15',
+      'ในกล่อง 15',
     );
     expect(
       t.widget<Pieces>(find.byKey(const Key('stock-split-OTHER'))).text,
-      'บนเชลฟ์ 5 · ในกล่อง 2',
+      'ในกล่อง 2',
     );
-    expect(find.text('ขายได้'), findsNWidgets(2));
+    expect(find.text('ขายได้จากเชลฟ์'), findsNWidgets(2));
     await t.tap(find.byKey(const Key('low-box')));
     await t.pumpAndSettle();
-    expect(find.text('กล่องใกล้หมด\nควรสั่งเพิ่ม'), findsOneWidget);
+    expect(find.text('กล่องใกล้หมด · ควรสั่งเพิ่ม'), findsOneWidget);
     expect(find.textContaining('เชลฟ์ใกล้หมด 1 สี/ไซซ์'), findsNothing);
     await t.tap(find.byKey(const Key('low-shelf')));
     await t.pumpAndSettle();
     // Only the size that is low is listed, so its card names no count.
-    expect(find.text('เชลฟ์หมด\nเติมจากกล่องได้'), findsOneWidget);
+    expect(find.text('เชลฟ์หมด · เติมจากกล่องได้'), findsOneWidget);
     expect(find.textContaining('กล่องใกล้หมด ·'), findsNothing);
     // With nothing in the box there is nothing to refill from.
     f.store.product('A')['box'] = 0;
@@ -488,15 +664,29 @@ void main() {
     );
   });
 
+  testWidgets('reserved stock keeps both physical and sellable quantities', (
+    t,
+  ) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    f.store.product('A')['reserved'] = 2;
+    await show(t, Scaffold(body: InventoryView(store: f.store)));
+    expect(
+      t.widget<Pieces>(find.byKey(const Key('stock-split-M1'))).text,
+      'บนเชลฟ์ 15 · ในกล่อง 15',
+    );
+    expect(find.text('13 ชิ้น'), findsOneWidget);
+    await show(t, SkuPage(store: f.store, id: 'A'));
+    expect(find.text('กันไว้ 2 ชิ้น'), findsOneWidget);
+    expect(find.text('3 ชิ้น'), findsOneWidget);
+  });
+
   testWidgets('one item says which of its numbers can be sold', (t) async {
     final f = Fake();
     addTearDown(f.store.dispose);
     await show(t, SkuPage(store: f.store, id: 'A'));
     expect(find.text('ขายได้จากเชลฟ์'), findsOneWidget);
-    expect(
-      t.widget<Text>(find.byKey(const Key('scope-shelf'))).data,
-      'ขายได้ 5 ชิ้น (ไม่รวมของที่กันไว้)',
-    );
+    expect(find.byKey(const Key('scope-shelf')), findsNothing);
     expect(
       t.widget<Text>(find.byKey(const Key('scope-box'))).data,
       'ย้ายมาเชลฟ์ก่อน จึงขายได้',

@@ -64,7 +64,9 @@ class _EntryList extends StatelessWidget {
         const SizedBox(width: 12),
         Text(
           value,
+          textAlign: TextAlign.right,
           style: TextStyle(
+            fontFeatures: AppLayout.numbers,
             fontSize: 18,
             fontWeight: FontWeight.w700,
             color: color,
@@ -382,7 +384,7 @@ class _DaySummary extends StatelessWidget {
       String? note,
       Color? color,
     }) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
           Expanded(
@@ -406,7 +408,9 @@ class _DaySummary extends StatelessWidget {
           ),
           Text(
             value,
+            textAlign: TextAlign.right,
             style: TextStyle(
+              fontFeatures: AppLayout.numbers,
               fontSize: bold ? 20 : 18,
               fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
               color: color,
@@ -434,7 +438,7 @@ class _DaySummary extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'นับเงินสดที่อยู่ในลิ้นชักตอนนี้ แล้วใส่เป็นเงินต้น ทำครั้งเดียว วันต่อไประบบยกยอดให้เอง',
+                    'นับเงินสดในลิ้นชักแล้วกรอกยอดเริ่มต้นครั้งเดียว วันถัดไประบบยกยอดให้เอง',
                     style: TextStyle(fontSize: 16),
                   ),
                   const SizedBox(height: 12),

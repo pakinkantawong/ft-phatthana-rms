@@ -7,8 +7,10 @@ import 'package:ft_rms/main.dart';
 import 'package:ft_rms/store.dart';
 import 'package:ft_rms/ui/checkout.dart';
 import 'package:ft_rms/ui/operations.dart';
+import 'package:ft_rms/ui/qr_pay.dart';
 
 import 'helpers/fakes.dart';
+import 'qr_pay_test.dart' show transfer;
 import 'review_test.dart' show Shop;
 import 'ui_flow_test.dart' show loadPreviewFonts, preview, screen;
 import 'v2_test.dart' show Fake, show;
@@ -133,12 +135,12 @@ void main() {
   }
 
   testWidgets(
-    'recorded money taken off again leaves a QR to the gateway, not to a tick',
+    'recorded money taken off again leaves a transfer to be checked, not to a tick',
     (t) async {
       final f = await prepaid(t, 'พร้อมเพย์');
-      // The gateway is not reached here: only what is asked of it is looked at.
-      f.routes['/api/gateway/payments'] = (_) => ResponseBody.fromString(
-        '{"error":"ยังติดต่อ Payment Gateway ไม่ได้"}',
+      // The server is not reached here: only what is asked of it is looked at.
+      f.routes['/api/transfers'] = (_) => ResponseBody.fromString(
+        '{"error":"ติดต่อเซิร์ฟเวอร์ไม่ได้"}',
         503,
         headers: {
           Headers.contentTypeHeader: ['application/json'],
@@ -147,11 +149,46 @@ void main() {
       await t.tap(find.byTooltip('ยกเลิกใช้เงินรับเดิม'));
       await t.pumpAndSettle();
       expect(find.byType(Checkbox), findsNothing);
-      expect(find.text('สร้าง QR ให้ลูกค้าสแกน'), findsOneWidget);
+      expect(find.text('แสดง QR ร้านให้ลูกค้าโอน'), findsOneWidget);
       await t.tap(find.byKey(const Key('confirm-sale')));
       await t.pumpAndSettle();
-      // What is asked is a payment of the gateway, never a bill.
-      expect(f.posts.single.path, '/api/gateway/payments');
+      // What is asked is a transfer, never a bill.
+      expect(f.posts.single.path, '/api/transfers');
+    },
+  );
+
+  testWidgets(
+    'a transfer whose answer never came is checked, and its QR page opens',
+    (t) async {
+      final f = await prepaid(t, 'พร้อมเพย์');
+      var lost = true;
+      f.routes['/api/transfers'] = (_) => lost
+          ? ResponseBody.fromString(
+              '{"error":"x"}',
+              503,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            )
+          : transfer('AWAITING_SLIP');
+      await t.tap(find.byTooltip('ยกเลิกใช้เงินรับเดิม'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('confirm-sale')));
+      await t.pumpAndSettle();
+      lost = false;
+      // The connection is back.
+      f.store.online = true;
+      await f.store.refreshQuietly();
+      await t.pumpAndSettle();
+      final check = find.byKey(const Key('check-pending'));
+      await t.ensureVisible(check);
+      await t.tap(check);
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 300));
+      }
+      expect(find.byType(QrPaymentPage), findsOneWidget);
+      expect(f.store.pending, isNull);
+      await t.pumpWidget(const SizedBox());
     },
   );
 
@@ -189,7 +226,7 @@ void main() {
   for (final width in [320.0, 390.0]) {
     for (final count in [24, 123]) {
       testWidgets(
-        'hub count $count has its own space at 200% on width $width',
+        'low stock count $count has its own space at 200% on width $width',
         (t) async {
           final f = Shop();
           addTearDown(f.store.dispose);
@@ -209,32 +246,19 @@ void main() {
             scale: 2,
             size: Size(width, 844),
           );
-          await t.tap(find.text('งานร้าน').last);
+          await t.tap(find.text('สต็อก').last);
           await t.pumpAndSettle();
-          await t.ensureVisible(find.byKey(const Key('inventory-jobs')));
-
-          final countLabel = find.byKey(
-            const ValueKey('hub-count-สินค้าใกล้หมด'),
-          );
-          await t.scrollUntilVisible(
-            countLabel,
-            250,
-            scrollable: find.byType(Scrollable).first,
-          );
-          final titleRect = t.getRect(find.text('สินค้าใกล้หมด'));
-          final countRect = t.getRect(countLabel);
-          expect(t.widget<Text>(countLabel).data, '$count รายการ');
-          expect(titleRect.overlaps(countRect), false);
-          expect(countRect.top, greaterThanOrEqualTo(titleRect.bottom));
-          final card = find
-              .ancestor(of: countLabel, matching: find.byType(Card))
-              .first;
-          expect(t.getRect(card).contains(countRect.topLeft), true);
-          expect(t.getRect(card).contains(countRect.bottomRight), true);
+          final button = find.byKey(const Key('low-stock'));
+          await t.ensureVisible(button);
+          await t.pumpAndSettle();
+          final label = find.text('สินค้าใกล้หมด ($count)');
+          expect(t.getRect(button).contains(t.getRect(label).center), isTrue);
           expect(t.takeException(), isNull);
-          await Scrollable.ensureVisible(t.element(countLabel), alignment: 0.5);
+          await preview(t, 'stock-fixed-${width.toInt()}-$count');
+          await t.tap(button);
           await t.pumpAndSettle();
-          await preview(t, 'hub-fixed-${width.toInt()}-$count');
+          expect(find.text('สินค้าใกล้หมด'), findsOneWidget);
+          expect(t.takeException(), isNull);
         },
       );
     }

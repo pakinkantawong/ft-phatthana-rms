@@ -1,14 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
-const suites = {
-  unit: ['test/database-config.test.mjs'],
-  integration: ['test/api.test.mjs', 'test/operations.test.mjs'],
-};
+// Every *.test.mjs of a suite's folder runs: a new test file does not have to be named here.
+const testsOf = suite => readdirSync(new URL(`${suite}/`, import.meta.url))
+  .filter(name => name.endsWith('.test.mjs')).sort().map(name => `tests/${suite}/${name}`);
+const suites = ['unit', 'integration'];
 const [suite, ...options] = process.argv.slice(2);
-if (!Object.hasOwn(suites, suite) || options.some(option => option !== '--coverage')) {
+if (!suites.includes(suite) || options.some(option => option !== '--coverage')) {
   console.error('Usage: node tests/run.mjs <unit|integration> [--coverage]');
   process.exit(2);
 }
@@ -19,7 +19,7 @@ if (options.includes('--coverage')) {
     '--test-reporter-destination=stdout', '--test-reporter=lcov',
     `--test-reporter-destination=${fileURLToPath(new URL(`docs/vv/cp3/backend-${suite}.lcov`, root))}`);
 }
-const result = spawnSync(process.execPath, [...args, ...suites[suite]], {
+const result = spawnSync(process.execPath, [...args, ...testsOf(suite)], {
   cwd: fileURLToPath(root), stdio: 'inherit',
 });
 if (result.error) console.error(result.error.message);

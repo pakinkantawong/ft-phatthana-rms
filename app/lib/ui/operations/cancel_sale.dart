@@ -165,7 +165,7 @@ class _CancelSalePageState extends State<CancelSalePage> {
     store: widget.store,
     bottom: FilledButton(
       key: const Key('confirm-cancel'),
-      style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+      style: FilledButton.styleFrom(backgroundColor: dangerInk),
       onPressed: saving ? null : submit,
       child: Text(saving ? 'กำลังบันทึก…' : 'ยกเลิกทั้งบิล'),
     ),
@@ -174,7 +174,7 @@ class _CancelSalePageState extends State<CancelSalePage> {
       children: [
         const Text(
           'ใช้เมื่อขายผิดเท่านั้น ไม่ใช่การรับคืนสินค้าทั่วไป ใส่จำนวนสินค้าที่ได้รับคืนจริง',
-          style: TextStyle(color: muted, fontSize: 14),
+          style: TextStyle(color: muted, fontSize: 15),
         ),
         const SectionLabel('สินค้าที่รับกลับ'),
         for (final l in lines)
@@ -268,13 +268,13 @@ class _CancelSalePageState extends State<CancelSalePage> {
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 'ยอดที่ร้านต้องจ่ายคืนผู้จัดการ ดูได้ที่หน้าเงินลิ้นชักและปิดรอบ',
-                style: TextStyle(color: muted, fontSize: 14),
+                style: TextStyle(color: muted, fontSize: 15),
               ),
             ),
           const SizedBox(height: 12),
           if (method == 'พร้อมเพย์')
             const InfoNote(
-              'แอปนี้บันทึกการคืนเงินเท่านั้น ไม่ได้โอนเงินให้ โอนคืนจากแอปธนาคารของร้านก่อน แล้วแนบสลิป',
+              'โอนคืนจากแอปธนาคารของร้านก่อน แล้วแนบสลิป หน้านี้บันทึกการคืนเงินเท่านั้น',
             ),
           if (errorAt == 'evidence')
             Padding(
@@ -282,7 +282,7 @@ class _CancelSalePageState extends State<CancelSalePage> {
               child: Text(
                 error!,
                 key: const Key('evidence-error'),
-                style: const TextStyle(color: Color(0xFFB3261E)),
+                style: formErrorStyle,
               ),
             ),
           EvidenceField(
@@ -296,7 +296,7 @@ class _CancelSalePageState extends State<CancelSalePage> {
         if (error != null && errorAt == null)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: Text(error!, style: const TextStyle(color: Colors.red)),
+            child: Text(error!, style: formErrorStyle),
           ),
       ],
     ),

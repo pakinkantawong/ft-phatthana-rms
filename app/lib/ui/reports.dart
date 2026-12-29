@@ -160,117 +160,34 @@ class _HistoryViewState extends State<HistoryView> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: search,
-              decoration: InputDecoration(
-                hintText: 'ค้นหาเลขบิล หรือพนักงาน',
-                prefixIcon: const Icon(Icons.search, size: 22),
-                suffixIcon: query.isEmpty
-                    ? null
-                    : IconButton(
-                        key: const Key('clear-bill-search'),
-                        tooltip: 'ล้างคำค้น',
-                        onPressed: () {
-                          search.clear();
-                          debounce?.cancel();
-                          setState(() => query = '');
-                          load();
-                        },
-                        icon: const Icon(Icons.close),
-                      ),
-              ),
-              onChanged: (v) {
-                setState(() => query = v.trim());
-                generation++;
-                debounce?.cancel();
-                debounce = Timer(
-                  const Duration(milliseconds: 350),
-                  () => load(),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            // Which day's bills: every day, today, yesterday, or a date.
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final (label, value) in [
-                  ('ทุกวัน', null),
-                  ('วันนี้', _iso(_today)),
-                  ('เมื่อวาน', _iso(_today.subtract(const Duration(days: 1)))),
-                ])
-                  ChoiceChip(
-                    key: Key('bills-$label'),
-                    label: Text(label),
-                    selected: day == value,
-                    showCheckmark: false,
-                    selectedColor: brand,
-                    labelStyle: TextStyle(
-                      color: day == value ? Colors.white : ink,
-                    ),
-                    onSelected: (_) => showDay(value),
-                  ),
-                ActionChip(
-                  key: const Key('bills-pick-day'),
-                  avatar: const Icon(Icons.event, size: 18),
-                  label: Text(
-                    day != null &&
-                            day != _iso(_today) &&
-                            day !=
-                                _iso(_today.subtract(const Duration(days: 1)))
-                        ? thaiDay(day!)
-                        : 'เลือกวันที่',
-                  ),
-                  onPressed: pickDay,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final v in ['ทั้งหมด', 'เงินสด', 'พร้อมเพย์'])
-                  ChoiceChip(
-                    label: Text(v),
-                    selected: method == v,
-                    showCheckmark: false,
-                    selectedColor: brand,
-                    labelStyle: TextStyle(
-                      color: method == v ? Colors.white : ink,
-                    ),
-                    onSelected: (_) {
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: TextField(
+          controller: search,
+          decoration: InputDecoration(
+            hintText: 'ค้นหาเลขบิล หรือพนักงาน',
+            prefixIcon: const Icon(Icons.search, size: 22),
+            suffixIcon: query.isEmpty
+                ? null
+                : IconButton(
+                    key: const Key('clear-bill-search'),
+                    tooltip: 'ล้างคำค้น',
+                    onPressed: () {
+                      search.clear();
                       debounce?.cancel();
-                      setState(() => method = v);
+                      setState(() => query = '');
                       load();
                     },
+                    icon: const Icon(Icons.close),
                   ),
-              ],
-            ),
-          ],
+          ),
+          onChanged: (v) {
+            setState(() => query = v.trim());
+            generation++;
+            debounce?.cancel();
+            debounce = Timer(const Duration(milliseconds: 350), () => load());
+          },
         ),
       ),
-      if (loading) const LinearProgressIndicator(minHeight: 2),
-      if (error != null)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(error!, style: const TextStyle(color: amber)),
-              ),
-              TextButton(
-                key: const Key('retry-load'),
-                onPressed: loading ? null : () => load(more: rows.isNotEmpty),
-                child: const Text('ลองใหม่'),
-              ),
-            ],
-          ),
-        ),
       Expanded(
         // ▸ RefreshIndicator ทำให้ลากลงเพื่อโหลดใหม่ได้
         child: RefreshIndicator(
@@ -278,71 +195,187 @@ class _HistoryViewState extends State<HistoryView> {
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             controller: widget.scrollController,
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: MediaQuery.sizeOf(context).width < 600
+                ? const EdgeInsets.fromLTRB(12, 0, 12, 24)
+                : const EdgeInsets.fromLTRB(20, 8, 20, 24),
             children: [
+              const SizedBox(height: 6),
+              // Which day's bills: every day, today, yesterday, or a date.
+              Wrap(
+                spacing: 5,
+                runSpacing: 0,
+                children: [
+                  for (final (label, value) in [
+                    ('ทุกวัน', null),
+                    ('วันนี้', _iso(_today)),
+                    (
+                      'เมื่อวาน',
+                      _iso(_today.subtract(const Duration(days: 1))),
+                    ),
+                  ])
+                    ChoiceChip(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+                      key: Key('bills-$label'),
+                      label: Text(label),
+                      selected: day == value,
+                      showCheckmark: false,
+                      selectedColor: brand,
+                      labelStyle: TextStyle(
+                        color: day == value ? Colors.white : ink,
+                      ),
+                      onSelected: (_) => showDay(value),
+                    ),
+                  ActionChip(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+                    key: const Key('bills-pick-day'),
+                    avatar: const Icon(Icons.event, size: 18),
+                    label: Text(
+                      day != null &&
+                              day != _iso(_today) &&
+                              day !=
+                                  _iso(_today.subtract(const Duration(days: 1)))
+                          ? thaiDay(day!)
+                          : 'เลือกวันที่',
+                    ),
+                    onPressed: pickDay,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Wrap(
+                spacing: 5,
+                children: [
+                  for (final v in ['ทั้งหมด', 'เงินสด', 'พร้อมเพย์'])
+                    ChoiceChip(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+                      label: Text(v),
+                      selected: method == v,
+                      showCheckmark: false,
+                      selectedColor: brand,
+                      labelStyle: TextStyle(
+                        color: method == v ? Colors.white : ink,
+                      ),
+                      onSelected: (_) {
+                        debounce?.cancel();
+                        setState(() => method = v);
+                        load();
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (loading) const LinearProgressIndicator(minHeight: 2),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          error!,
+                          style: const TextStyle(color: amber),
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('retry-load'),
+                        onPressed: loading
+                            ? null
+                            : () => load(more: rows.isNotEmpty),
+                        child: const Text('ลองใหม่'),
+                      ),
+                    ],
+                  ),
+                ),
               if (rows.isEmpty && !loading && error == null)
-                const EmptyState(
-                  'ยังไม่มีบิลในรายการนี้',
-                  'ลองค้นหาด้วยคำอื่น หรือเลือก “ทั้งหมด”',
+                EmptyState(
+                  query.isEmpty && day == null && method == 'ทั้งหมด'
+                      ? 'ยังไม่มีบิลขาย'
+                      : 'ไม่พบบิลที่ตรงกับเงื่อนไข',
+                  '',
                   icon: Icons.receipt_long_outlined,
                 ),
               for (final r in rows)
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          ReceiptPage(store: widget.store, receipt: r),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.receipt_long_outlined,
-                          color: r['status'] == 'cancelled' ? muted : ink,
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Panel(
+                    padding: EdgeInsets.zero,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              ReceiptPage(store: widget.store, receipt: r),
                         ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    r['id'],
-                                    style: const TextStyle(
-                                      fontSize: 18,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: 10,
+                              runSpacing: 6,
+                              children: [
+                                Text(
+                                  r['id'],
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (r['status'] == 'cancelled')
+                                  const StatusTag(
+                                    'ยกเลิกแล้ว',
+                                    cancelled: true,
+                                  ),
+                                Text(
+                                  baht(r['total']),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              '${dateLabel(r['date'])} · ${r['method']} · ${r['actor']}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                color: muted,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            const Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'ดูรายละเอียดบิล',
+                                    style: TextStyle(
+                                      color: actionBlue,
                                       fontWeight: FontWeight.w600,
+                                      fontSize: 16,
                                     ),
                                   ),
-                                  if (r['status'] == 'cancelled') ...[
-                                    const SizedBox(width: 8),
-                                    const StatusTag(
-                                      'ยกเลิกแล้ว',
-                                      warning: true,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              Text(
-                                '${dateLabel(r['date'])}\n${r['method']} · ${r['actor']}',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  color: muted,
                                 ),
+                                Icon(Icons.chevron_right, color: actionBlue),
+                              ],
+                            ),
+                            if (r['uuid'] != null) ...[
+                              const SizedBox(height: 12),
+                              ReceiptPdfButton(
+                                key: ValueKey('pdf-${r['uuid']}'),
+                                store: widget.store,
+                                bill: r,
                               ),
                             ],
-                          ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          baht(r['total']),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -435,7 +468,7 @@ class _SalesSummaryState extends State<SalesSummary> {
           children: [
             const Text(
               'ยอดขายวันนี้',
-              style: TextStyle(color: muted, fontSize: 14),
+              style: TextStyle(color: muted, fontSize: 15),
             ),
             Text(
               baht(total),
@@ -447,7 +480,7 @@ class _SalesSummaryState extends State<SalesSummary> {
             ),
             Text(
               '$bills บิล',
-              style: const TextStyle(color: muted, fontSize: 14),
+              style: const TextStyle(color: muted, fontSize: 15),
             ),
             const SizedBox(height: 20),
             ClipRRect(
@@ -480,7 +513,7 @@ class _SalesSummaryState extends State<SalesSummary> {
                             Text(
                               method,
                               style: const TextStyle(
-                                fontSize: 14,
+                                fontSize: 15,
                                 color: muted,
                               ),
                             ),

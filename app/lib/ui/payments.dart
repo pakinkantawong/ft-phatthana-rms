@@ -1,6 +1,6 @@
 // ┌─ คำอธิบายไฟล์ (ภาษาไทย) ────────────────────────────────────────
 // │ ■ ฟีเจอร์
-// │   เงิน QR ที่ Payment Gateway ยืนยันหลังจากรายการขายไม่สำเร็จ: เก็บไว้จนกว่าจะนำไปใช้กับบิล หรือคืนลูกค้า
+// │   เงินโอนที่ตรวจสลิปยืนยันแล้วแต่ออกบิลไม่สำเร็จ: เก็บไว้จนกว่าจะนำไปใช้กับบิล หรือคืนลูกค้า
 // │   (ไม่มีการบันทึกเงินเองแล้ว เจ้าของร้านตัดออก 24 ต.ค. 2026)
 // │ ■ ใครใช้
 // │   พนักงานและผู้จัดการ
@@ -120,14 +120,20 @@ class _PaymentsPageState extends State<PaymentsPage> {
             child: ListTile(
               key: Key('payment-${p['id']}'),
               title: Text(
-                '${baht(p['available'])} · ${p['source'] == 'gateway' ? 'QR ผ่าน Payment Gateway' : p['method']}',
+                '${baht(p['available'])} · ${p['source'] == 'transfer'
+                    ? 'โอนผ่าน QR ของร้าน (ตรวจสลิปแล้ว)'
+                    : p['source'] == 'gateway'
+                    ? 'QR ผ่าน Payment Gateway (ระบบเดิม)'
+                    : p['method']}',
               ),
               subtitle: Text(
                 '${p['note']}\n${dateLabel(p['created_at'])} · ${p['actor_name']}',
               ),
               isThreeLine: true,
               onTap: widget.select ? () => Navigator.pop(context, p) : null,
-              trailing: !widget.select && widget.store.manager
+              // Staff give money back as cash from the drawer; the manager
+              // may also pay it from their own (SRS T02 FR-05).
+              trailing: !widget.select
                   ? TextButton(
                       child: const Text('คืนเงิน'),
                       onPressed: () async {

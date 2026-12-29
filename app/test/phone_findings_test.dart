@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart' hide Fake;
+import 'package:ft_rms/ui/admin.dart';
 import 'package:ft_rms/ui/inventory.dart';
+import 'package:ft_rms/ui/qr_pay.dart';
+
+import 'helpers/fakes.dart' show reply;
+
 import 'package:ft_rms/ui/operations.dart';
 import 'package:ft_rms/ui/theme.dart';
 
@@ -15,8 +20,13 @@ void main() {
   setUpAll(loadPreviewFonts);
 
   /// A page on a screen like that phone's.
-  Future<void> phone(WidgetTester t, Widget page, {double scale = 1.45}) async {
-    t.view.physicalSize = const Size(393, 873);
+  Future<void> phone(
+    WidgetTester t,
+    Widget page, {
+    double scale = 1.45,
+    Size size = const Size(393, 873),
+  }) async {
+    t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     t.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(t.view.resetPhysicalSize);
@@ -38,6 +48,70 @@ void main() {
     t.view.viewInsets = FakeViewPadding(bottom: height);
     await t.pumpAndSettle();
   }
+
+  testWidgets('money dialog keeps both fields reachable above the keyboard', (
+    t,
+  ) async {
+    await phone(
+      t,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => askMoney(
+              context,
+              'เติมเงินเข้าลิ้นชัก (เงินทอนขาดอยู่ ฿500)',
+              maxAmount: 50000,
+              needReason: false,
+            ),
+            child: const Text('เติมเงิน'),
+          ),
+        ),
+      ),
+      size: const Size(360, 740),
+    );
+    await t.tap(find.text('เติมเงิน'));
+    await t.pumpAndSettle();
+    await keyboard(t, 310);
+    for (final key in ['amount', 'money-reason']) {
+      final field = find.byKey(Key(key));
+      await t.ensureVisible(field);
+      await t.pumpAndSettle();
+      expect(field.hitTestable(), findsOneWidget);
+      expect(find.byKey(const Key('money-save')).hitTestable(), findsOneWidget);
+    }
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('accounts keep retry visible when the server fails', (t) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    f.routes['/api/users'] = (_) => reply({'error': 'server unavailable'}, 500);
+    await phone(t, UsersPage(store: f.store), size: const Size(360, 740));
+    expect(find.textContaining('DioException'), findsNothing);
+    expect(find.byKey(const Key('retry-load')).hitTestable(), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('transfer title is readable without competing with the action', (
+    t,
+  ) async {
+    final f = Fake();
+    addTearDown(f.store.dispose);
+    f.routes['/api/transfers'] = (_) => {'rows': []};
+    await phone(
+      t,
+      QrFollowPage(store: f.store),
+      size: const Size(320, 640),
+      scale: 2,
+    );
+    final title = t.renderObject<RenderParagraph>(find.text('ติดตามรายการโอน'));
+    expect(title.didExceedMaxLines, isFalse);
+    expect(
+      find.byKey(const Key('open-late-money')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets(
     'while typing with large text, the "how to" row gives its room to the page',

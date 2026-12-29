@@ -16,9 +16,9 @@
 
 ## 2. Automated tests ที่มีและขอบเขตการอ้างผล
 
-Node tests อยู่ `test/`, จุดเรียกอยู่ `tests/` และ `tests/integration/`; Flutter tests อยู่ `app/test/` มี stub gateway/temporary PostgreSQL ข้อกำหนด QR/ตรวจสลิปใหม่ไม่มีสิทธิ์ได้ PASS จากชื่อ test PromptPay/Omise เดิม การ map ผลแต่ละ requirement จึงต้องดู assertion/ข้อมูลและผลจริง
+Node tests อยู่ `tests/unit/` และ `tests/integration/`; Flutter tests อยู่ `app/test/` มี stub gateway/temporary PostgreSQL ข้อกำหนด QR/ตรวจสลิปใหม่ไม่มีสิทธิ์ได้ PASS จากชื่อ test PromptPay/Omise เดิม การ map ผลแต่ละ requirement จึงต้องดู assertion/ข้อมูลและผลจริง
 
-Mapping ที่ใช้ตรวจ implementation เดิมได้: concurrency/rollback → test/api.test.mjs; session/CSRF/login limit/evidence → NFR-17/18/21 tests; round boundary → test/operations.test.mjs ข้อมูลชุดนี้สนับสนุน partial verification ไม่ใช่ acceptance ของ 139 รายการ
+Mapping ที่ใช้ตรวจ implementation เดิมได้: concurrency/rollback → tests/integration/api.test.mjs; session/CSRF/login limit/evidence → NFR-17/18/21 tests; round boundary → tests/integration/operations.test.mjs ข้อมูลชุดนี้สนับสนุน partial verification ไม่ใช่ acceptance ของ 139 รายการ
 
 ## 3. Coverage และผลตรวจที่มี
 

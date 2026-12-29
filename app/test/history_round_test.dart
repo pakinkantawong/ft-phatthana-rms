@@ -23,6 +23,7 @@ void main() {
           return {'rows': [], 'next': null};
         };
         await show(t, Scaffold(body: HistoryView(store: f.store)));
+        expect(find.text('ยังไม่มีบิลขาย'), findsOneWidget);
         await t.tap(find.byKey(const Key('bills-pick-day')));
         await t.pumpAndSettle();
         final picker = t.widget<DatePickerDialog>(
@@ -33,6 +34,7 @@ void main() {
         await t.tap(find.text('ดูบิลของวันนี้'));
         await t.pumpAndSettle();
         expect(requestedDays.last, iso(open));
+        expect(find.text('ไม่พบบิลที่ตรงกับเงื่อนไข'), findsOneWidget);
         expect(t.takeException(), isNull);
       },
     );

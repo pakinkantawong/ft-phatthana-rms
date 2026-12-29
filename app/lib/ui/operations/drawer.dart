@@ -221,7 +221,7 @@ class _CashDialogState extends State<_CashDialog> {
             Text(
               error!,
               style: const TextStyle(
-                color: Color(0xFFB3261E),
+                color: dangerInk,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
               ),
@@ -538,7 +538,7 @@ class _DrawerPageState extends State<DrawerPage> {
           padding: EdgeInsets.only(top: 4),
           child: Text(
             'เติมได้ครั้งละไม่เกิน 2,000 บาท และยอดหลังเติมไม่เกิน 10,000 บาท '
-            'ระบบจำเป็นยอดที่ร้านค้างคืน หักคืนได้จากเงินส่งมอบวันเสาร์',
+            'ระบบบันทึกยอดที่ร้านต้องคืนผู้จัดการ หักคืนได้จากเงินส่งมอบวันเสาร์',
             style: TextStyle(color: muted, fontSize: 15),
           ),
         ),
@@ -810,21 +810,25 @@ class _CloseCheckState extends State<_CloseCheck> {
   // ▸ สร้างบรรทัด ป้าย–ค่า ในกล่องนับเงิน
   Widget line(String label, String value, {bool bold = false, Color? color}) =>
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          overflowAlignment: OverflowBarAlignment.end,
+          spacing: 12,
+          overflowSpacing: 2,
           children: [
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-                ),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
               ),
             ),
             Text(
               value,
+              textAlign: TextAlign.right,
               style: TextStyle(
+                fontFeatures: AppLayout.numbers,
                 fontSize: bold ? 19 : 16,
                 fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
                 color: color,
@@ -928,7 +932,7 @@ class _CloseCheckState extends State<_CloseCheck> {
                 ),
               ),
               const Text(
-                'ลองตรวจรายการเงินเข้า–ออกของรอบนี้ก่อน ถ้าหาไม่เจอ ระบบจะเก็บส่วนต่างนี้ไว้กับรอบ และรอบถัดไปเริ่มจากเงินที่นับได้จริง',
+                'ตรวจเงินเข้า–ออกอีกครั้ง หากยอดยังไม่ตรง ระบบจะเก็บส่วนต่างไว้ในรอบนี้และเริ่มรอบใหม่ด้วยยอดที่นับได้จริง',
                 style: TextStyle(fontSize: 15, color: muted),
               ),
             ],

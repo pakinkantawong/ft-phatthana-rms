@@ -1,7 +1,6 @@
 # ชุดทดสอบของทีม
 
-ใช้ชุดทดสอบจริงใน `test/` และ `app/test/` ต่อไป เพื่อรักษา import และคำสั่งเดิม
-โฟลเดอร์นี้เป็นจุดเรียกและจัดหมวดตามโครงสร้างส่งงาน ไม่คัดลอก test ให้ซ้ำกัน
+`unit/` คือ unit test ของ backend, `integration/` คือ integration และ API test ส่วน Flutter tests อยู่ใน `app/test/`
 
 ```sh
 npm ci
@@ -13,7 +12,7 @@ flutter analyze
 flutter test --coverage
 ```
 
-Unit: database configuration และ Omise adapter ที่จำลอง HTTP ภายนอก
+Unit: database configuration
 Flutter มีทั้ง unit และ widget tests จึงต้องอ่านชื่อกรณีก่อนอ้างว่าเป็นการทดสอบระดับใด
 Integration: API/ธุรกรรม PostgreSQL ดู [integration/README.md](integration/README.md)
 Coverage ของ backend ถูกเขียนลง `docs/vv/cp3/backend-*.lcov`; Flutter อยู่ที่ `app/coverage/lcov.info`

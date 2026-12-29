@@ -59,15 +59,22 @@ void main() {
     expect(cleanUsername(' 07 '), '07');
   });
 
-  test('a password is six digits and not an easy one', () {
-    for (final bad in ['', '12345', '1234567', 'abcdef', '12 456']) {
+  test('a password is six digits or more, eight for a manager, and not an easy one', () {
+    for (final bad in ['', '12345', '4829130571264', 'abcdef', '12 456']) {
       expect(
         passwordProblem(bad),
-        'รหัสผ่านต้องเป็นตัวเลข 6 หลัก',
+        'รหัสผ่านต้องเป็นตัวเลข 6–12 หลัก',
         reason: bad,
       );
     }
-    for (final easy in ['000000', '999999', '123456', '654321', '112233']) {
+    for (final easy in [
+      '000000',
+      '999999',
+      '123456',
+      '654321',
+      '112233',
+      '12345678',
+    ]) {
       expect(passwordProblem(easy), contains('เดาง่าย'), reason: easy);
     }
     expect(
@@ -75,6 +82,11 @@ void main() {
       'รหัสผ่านต้องไม่เหมือนรหัสพนักงาน',
     );
     expect(passwordProblem('482913', '07'), isNull);
+    expect(
+      passwordProblem('4829130', '01', true),
+      'รหัสผ่านผู้จัดการต้องเป็นตัวเลข 8–12 หลัก',
+    );
+    expect(passwordProblem('48291305', '01', true), isNull);
   });
 
   testWidgets('sign-in takes an employee number and a 6-digit password', (
@@ -84,22 +96,22 @@ void main() {
     var entered = 0;
     await show(t, LoginPage(store: s.store, onLogin: () => entered++));
     expect(find.text('รหัสพนักงาน'), findsOneWidget);
-    expect(find.text('รหัสผ่าน 6 หลัก'), findsOneWidget);
+    expect(find.text('รหัสผ่าน'), findsOneWidget);
     // Both are typed on the number pad.
     for (final key in ['username', 'password']) {
       expect(field(t, key).keyboardType, TextInputType.number);
     }
-    // Only digits are taken, and no more than six.
+    // Only digits are taken, and no more than fit: a manager's password may be longer.
     await t.enterText(find.byKey(const Key('username')), 'staff07x');
     expect(typed(t, 'username'), '07');
-    await t.enterText(find.byKey(const Key('password')), '12345678');
-    expect(typed(t, 'password'), '123456');
+    await t.enterText(find.byKey(const Key('password')), '12345678901234');
+    expect(typed(t, 'password'), '123456789012');
 
     await t.enterText(find.byKey(const Key('password')), '4829');
     await t.tap(find.byKey(const Key('login')));
     await t.pump();
     expect(
-      find.text('กรอกรหัสพนักงาน และรหัสผ่านให้ครบ 6 หลัก'),
+      find.text('กรอกรหัสพนักงาน และรหัสผ่านให้ครบ อย่างน้อย 6 หลัก'),
       findsOneWidget,
     );
     expect(s.sent, isEmpty);
@@ -219,7 +231,7 @@ void main() {
     await t.enterText(find.byKey(const Key('user-username')), '07');
     await save();
     expect(at('user-username'), isNull);
-    expect(at('user-password'), 'รหัสผ่านต้องเป็นตัวเลข 6 หลัก');
+    expect(at('user-password'), 'รหัสผ่านต้องเป็นตัวเลข 6–12 หลัก');
     await t.enterText(find.byKey(const Key('user-password')), '111111');
     await save();
     expect(at('user-password'), contains('เดาง่าย'));
@@ -242,10 +254,7 @@ void main() {
     final f = Fake();
     await show(t, UserEditor(store: f.store, initial: account));
     expect(typed(t, 'user-username'), '07');
-    expect(
-      find.text('รหัสผ่านใหม่ 6 หลัก (ไม่เปลี่ยนให้เว้นว่าง)'),
-      findsOneWidget,
-    );
+    expect(find.text('รหัสผ่านใหม่ (ไม่เปลี่ยนให้เว้นว่าง)'), findsOneWidget);
     await t.enterText(find.byKey(const Key('user-name')), 'สมชาย ใจดี');
     await t.tap(find.text('บันทึกบัญชี'));
     await t.pumpAndSettle();

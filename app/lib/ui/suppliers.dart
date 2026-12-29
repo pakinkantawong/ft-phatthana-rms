@@ -466,7 +466,7 @@ class _SupplierEditorState extends State<SupplierEditor> with FormMemory {
               child: Text(
                 error!,
                 key: const Key('supplier-error'),
-                style: const TextStyle(color: Colors.red, fontSize: 16),
+                style: formErrorStyle,
               ),
             ),
         ],
@@ -918,7 +918,7 @@ class _PayDialogState extends State<_PayDialog> {
                 child: Text(
                   error!,
                   key: const Key('pay-error'),
-                  style: const TextStyle(color: Colors.red, fontSize: 15),
+                  style: formErrorStyle,
                 ),
               ),
           ],

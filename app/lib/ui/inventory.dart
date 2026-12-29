@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../product_search.dart';
 import '../store.dart';
 import 'operations.dart';
 import 'labels.dart';
@@ -58,24 +59,54 @@ class _InventoryViewState extends State<InventoryView> {
   @override
   Widget build(BuildContext context) {
     if (!widget.store.categories.contains(category)) category = null;
-    final matches = widget.store.products.where(
+    final phone = MediaQuery.sizeOf(context).width < 600;
+    final all = widget.store.products;
+    final display = displayModels(all);
+    final tasks = <String, int>{};
+    final models = <String, List<Json>>{};
+    for (final p in all) {
+      models.putIfAbsent(displayKey(p, display), () => []).add(p);
+      final task = stockTask(p);
+      if (task != null) tasks[task] = (tasks[task] ?? 0) + 1;
+    }
+    final pendingCount = all.where((p) => !priceReady(p)).length;
+    if (pendingCount == 0 && low == 'pending') low = null;
+    final filtering = query.isNotEmpty || category != null || low != null;
+    final matchesSearch = productMatcher(query);
+    final matches = all.where(
       (p) =>
           (low == null ||
-              (low == 'pending' ? !priceReady(p) : lowAt(p, low!))) &&
+              (low == 'pending'
+                  ? !priceReady(p)
+                  : low == 'box' || low == 'shelf'
+                  ? lowAt(p, low!)
+                  : stockTask(p) == low)) &&
           (category == null || p['category'] == category) &&
-          '${p['id']} ${p['name']} ${p['supplier'] ?? ''} ${p['color']} ${p['size']}'
-              .toLowerCase()
-              .contains(query.toLowerCase()),
+          matchesSearch(p),
     );
     final groups = <String, List<Json>>{};
     for (final p in matches) {
-      groups.putIfAbsent(p['model_id'] ?? p['name'], () => []).add(p);
+      groups.putIfAbsent(displayKey(p, display), () => []).add(p);
     }
-    final all = widget.store.products;
+    final statusLabels = <String?, String>{
+      null: 'ทั้งหมด',
+      'shelf': 'เชลฟ์ใกล้หมด (${all.where(shelfLow).length})',
+      'box': 'กล่องใกล้หมด (${all.where(boxLow).length})',
+      if (pendingCount > 0) 'pending': 'รอยืนยันราคา ($pendingCount สี/ไซซ์)',
+    };
+    final taskLabels = <String, String>{
+      'refill': 'เติมเชลฟ์',
+      'order': 'ควรสั่งซื้อ',
+      'empty': 'หมดทั้งร้าน',
+      'opening': 'ตรวจยอดตั้งต้น',
+    };
     return RefreshIndicator(
       onRefresh: widget.store.refresh,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: MediaQuery.sizeOf(context).width < 390
+            ? const EdgeInsets.fromLTRB(12, 8, 12, 24)
+            : const EdgeInsets.fromLTRB(20, 16, 20, 24),
         controller: widget.scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
@@ -126,7 +157,7 @@ class _InventoryViewState extends State<InventoryView> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.qr_code_scanner, size: 22),
-                      Text('สแกน', style: TextStyle(fontSize: 14)),
+                      Text('สแกน', style: TextStyle(fontSize: 15)),
                     ],
                   ),
                 ),
@@ -134,64 +165,129 @@ class _InventoryViewState extends State<InventoryView> {
             ],
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              // The shelf and the box are listed apart: one is refilled, the
-              // other reordered.
-              for (final (where, label) in [
-                (null, 'ทั้งหมด'),
-                ('shelf', 'เชลฟ์ใกล้หมด (${all.where(shelfLow).length})'),
-                ('box', 'กล่องใกล้หมด (${all.where(boxLow).length})'),
-                (
-                  'pending',
-                  'รอยืนยันราคา (${all.where((p) => !priceReady(p)).length})',
-                ),
-              ])
-                ChoiceChip(
-                  key: Key('low-${where ?? 'all'}'),
-                  label: Text(label),
-                  selected: low == where,
-                  showCheckmark: false,
-                  selectedColor: brand,
-                  labelStyle: TextStyle(
-                    color: low == where ? Colors.white : ink,
+          _StockActions(store: widget.store),
+          const SizedBox(height: 8),
+          if (phone)
+            Row(
+              children: [
+                Expanded(
+                  child: _StockFilter(
+                    title: 'สถานะสต็อก',
+                    icon: Icons.tune,
+                    value: low,
+                    options: {
+                      ...statusLabels,
+                      for (final e in taskLabels.entries)
+                        if (tasks.containsKey(e.key) || low == e.key)
+                          e.key: '${e.value} (${tasks[e.key] ?? 0})',
+                    },
+                    onChanged: (v) => setState(() => low = v),
                   ),
-                  onSelected: (_) => setState(() => low = where),
                 ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          CategoryBar(
-            categories: widget.store.categories,
-            selected: category,
-            onChanged: (c) => setState(() => category = c),
-          ),
-          ...[
-            const SizedBox(height: 4),
-            OutlinedButton.icon(
-              key: const Key('add-product'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(54),
-              ),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ProductFormPage(store: widget.store),
-                ),
-              ),
-              icon: const Icon(Icons.add),
-              label: const Text('เพิ่มสินค้าใหม่'),
+                if (widget.store.categories.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _StockFilter(
+                      title: 'หมวดสินค้า',
+                      icon: Icons.category_outlined,
+                      value: category,
+                      options: {
+                        null: 'ทุกหมวด',
+                        for (final c in widget.store.categories) c: c,
+                      },
+                      onChanged: (v) => setState(() => category = v),
+                    ),
+                  ),
+                ],
+              ],
+            )
+          else ...[
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final columns = largeText(context) || width < 312
+                    ? 1
+                    : width >= 700
+                    ? (pendingCount > 0 ? 4 : 3)
+                    : 2;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final MapEntry(key: where, value: label)
+                        in statusLabels.entries)
+                      SizedBox(
+                        width:
+                            columns == 2 && pendingCount == 0 && where == null
+                            ? width
+                            : (width - 8 * (columns - 1)) / columns,
+                        child: Semantics(
+                          selected: low == where,
+                          child: OutlinedButton(
+                            key: Key('low-${where ?? 'all'}'),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: low == where
+                                  ? brand
+                                  : Colors.white,
+                              foregroundColor: low == where
+                                  ? Colors.white
+                                  : ink,
+                              side: BorderSide(
+                                color: low == where ? brand : fieldLine,
+                              ),
+                              minimumSize: const Size(48, 48),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 6,
+                              ),
+                              textStyle: const TextStyle(
+                                fontFamily: 'Sarabun',
+                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                              ),
+                            ),
+                            onPressed: () => setState(() => low = where),
+                            child: Text(label, textAlign: TextAlign.center),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
+            const SizedBox(height: 8),
+            CategoryBar(
+              categories: widget.store.categories,
+              selected: category,
+              onChanged: (c) => setState(() => category = c),
+            ),
+            if (tasks.isNotEmpty)
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final MapEntry(:key, value: label) in taskLabels.entries)
+                    if (tasks.containsKey(key) || low == key)
+                      FilterChip(
+                        key: Key('task-$key'),
+                        label: Text('$label (${tasks[key] ?? 0})'),
+                        selected: low == key,
+                        onSelected: (v) => setState(() => low = v ? key : null),
+                      ),
+                ],
+              ),
           ],
-          const SizedBox(height: 8),
-          Text(
-            'แสดง ${groups.length} รุ่น · ${matches.length} สี/ไซซ์',
-            key: const Key('inventory-result-count'),
-            style: const TextStyle(color: muted, fontSize: 15),
-          ),
+          if (low == 'opening')
+            const Text(
+              'ยอดเป็นศูนย์และยังไม่มีประวัติรับเข้า เคลื่อนไหว หรือตรวจนับที่อนุมัติแล้ว',
+              style: TextStyle(color: muted),
+            ),
+          if (filtering)
+            Text(
+              'แสดง ${groups.length} รุ่น · ${matches.length} สี/ไซซ์',
+              key: const Key('inventory-result-count'),
+              style: const TextStyle(color: muted, fontSize: 16),
+            ),
           if (low == 'pending')
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -205,16 +301,18 @@ class _InventoryViewState extends State<InventoryView> {
           if (groups.isEmpty)
             EmptyState(
               query.isEmpty ? 'ยังไม่มีสินค้าในรายการนี้' : 'ไม่พบ “$query”',
-              'ลองค้นหาด้วยชื่อ รหัสสินค้า สี หรือไซซ์',
-              action: TextButton(
-                onPressed: () => setState(() {
-                  search.clear();
-                  query = '';
-                  low = null;
-                  category = null;
-                }),
-                child: const Text('ดูทั้งหมด'),
-              ),
+              filtering ? 'ลองเปลี่ยนคำค้นหาหรือตัวกรอง' : '',
+              action: !filtering
+                  ? null
+                  : TextButton(
+                      onPressed: () => setState(() {
+                        search.clear();
+                        query = '';
+                        low = null;
+                        category = null;
+                      }),
+                      child: const Text('ดูทั้งหมด'),
+                    ),
             )
           else
             const SizedBox(height: 14),
@@ -224,12 +322,10 @@ class _InventoryViewState extends State<InventoryView> {
               child: Builder(
                 builder: (context) {
                   final total = group.fold(0, (sum, p) => sum + remaining(p));
-                  final wholeModel = all.where(
-                    (p) =>
-                        (p['model_id'] ?? p['name']) ==
-                        (group.first['model_id'] ?? group.first['name']),
+                  final wholeModel = models[displayKey(group.first, display)]!;
+                  final allEmpty = wholeModel.every(
+                    (p) => remaining(p) == 0 && !needsOpening(p),
                   );
-                  final allEmpty = wholeModel.every((p) => remaining(p) == 0);
                   final filtered = group.length != wholeModel.length;
                   final prices =
                       group
@@ -238,145 +334,211 @@ class _InventoryViewState extends State<InventoryView> {
                           .whereType<int>()
                           .toList()
                         ..sort();
-                  // A plain row instead of ListTile: its trailing slot has a
-                  // fixed height that overflows at large system font sizes.
+                  final shelf = group.fold<int>(
+                    0,
+                    (sum, p) => sum + (p['shelf'] as int),
+                  );
+                  final available = group.fold<int>(
+                    0,
+                    (sum, p) => sum + widget.store.sellableShelf(p),
+                  );
+                  final item = group.first;
+                  final price = prices.isEmpty
+                      ? 'รอผู้จัดการยืนยันราคา'
+                      : '${baht(prices.first)}${prices.first == prices.last ? '' : '–${baht(prices.last)}'}${group.any((p) => !priceReady(p)) ? ' · มีไซซ์รอราคา' : ''}';
+                  final variation = group.length == 1
+                      ? variantLabel(item)
+                      : '${group.length} สี/ไซซ์';
                   return Card(
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ProductPage(
-                            store: widget.store,
-                            modelId: '${group.first['model_id']}',
-                          ),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                        child: Row(
-                          children: [
-                            ProductPhoto(widget.store, group.first, size: 60),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    modelName(group.first),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 18,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    dotted([
-                                      prices.isEmpty
-                                          ? 'รอผู้จัดการยืนยันราคา'
-                                          : '${baht(prices.first)}${prices.first == prices.last ? '' : '–${baht(prices.last)}'}${group.any((p) => !priceReady(p)) ? ' · มีไซซ์รอราคา' : ''}',
-                                      group.length == 1
-                                          ? variantLabel(group.first)
-                                          : '${group.length} สี/ไซซ์',
-                                    ]),
-                                    style: const TextStyle(
-                                      color: muted,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  // ▸ แยกยอดเชลฟ์และกล่อง โดยจำนวนด้านขวาคือของที่ขายได้
-                                  if (filtered || group.length > 1)
-                                    Text(
-                                      filtered
-                                          ? 'เฉพาะสี/ไซซ์ที่แสดง'
-                                          : 'รวมทุกสี/ไซซ์',
-                                      style: const TextStyle(
-                                        color: muted,
-                                        fontSize: 15,
+                      onTap: () async {
+                        var id = item['model_id'] as String?;
+                        if (wholeModel.any((p) => p['model_id'] != id)) {
+                          id = await showModalBottomSheet<String>(
+                            context: context,
+                            isScrollControlled: true,
+                            showDragHandle: true,
+                            builder: (sheet) => SafeArea(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight:
+                                      MediaQuery.sizeOf(sheet).height * .75,
+                                ),
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    ListTile(
+                                      title: Text(modelName(item)),
+                                      subtitle: const Text(
+                                        'เลือกไซซ์เพื่อเปิดรุ่นเดิมและจัดการสต็อก',
                                       ),
                                     ),
-                                  Pieces(
-                                    [
-                                      'บนเชลฟ์ ${group.fold(0, (a, p) => a + (p['shelf'] as int))}',
-                                      'ในกล่อง ${group.fold(0, (a, p) => a + (p['box'] as int))}',
-                                    ],
-                                    key: Key(
-                                      'stock-split-${group.first['model_id']}',
-                                    ),
-                                    style: const TextStyle(
-                                      color: muted,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  // A low shelf and a low box call for
-                                  // different jobs, so each tag names its own.
-                                  if (total == 0)
-                                    Text(
-                                      allEmpty
-                                          ? 'สินค้าหมด'
-                                          : 'สี/ไซซ์ที่แสดงหมด',
-                                      key: Key(
-                                        'out-of-stock-${group.first['model_id']}',
-                                      ),
-                                      style: const TextStyle(
-                                        color: Colors.red,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 17,
-                                      ),
-                                    ),
-                                  for (final where in ['shelf', 'box'])
-                                    if (group.any((p) => lowAt(p, where)))
-                                      Text(
-                                        dotted([
-                                          group.length == 1
-                                              ? '${place(where)}${group.first[where] == 0 ? 'หมด' : 'ใกล้หมด'}'
-                                              : '${place(where)}${group.every((p) => p[where] == 0) ? 'หมด' : 'ใกล้หมด'} ${group.where((p) => lowAt(p, where)).length} สี/ไซซ์',
-                                          lowAdvice(
-                                            group.where((p) => lowAt(p, where)),
-                                            where,
-                                          ),
-                                          // What is low, then what to do, each on its own line:
-                                          // no dot left hanging when the line wraps.
-                                        ], '\n'),
-                                        key: Key(
-                                          'low-tag-$where-${group.first['model_id']}',
+                                    for (final p
+                                        in (group.toList()
+                                          ..sort(compareVariants)))
+                                      ListTile(
+                                        key: Key("stock-size-${p['id']}"),
+                                        title: Text(
+                                          dotted([
+                                            variantLabel(p),
+                                            priceReady(p)
+                                                ? baht(p['price'])
+                                                : 'รอยืนยันราคา',
+                                          ]),
                                         ),
-                                        style: const TextStyle(
-                                          color: amber,
-                                          fontSize: 15,
+                                        subtitle: Text(
+                                          needsOpening(p)
+                                              ? 'ตรวจยอดตั้งต้น'
+                                              : 'ขายได้ ${widget.store.sellableShelf(p)} · ในกล่อง ${p['box']}',
                                         ),
+                                        trailing: const Icon(
+                                          Icons.chevron_right,
+                                        ),
+                                        onTap: () =>
+                                            Navigator.pop(sheet, p['model_id']),
                                       ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
+                          );
+                          if (id == null || !context.mounted) return;
+                        }
+                        final original = '$id';
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ProductPage(
+                              store: widget.store,
+                              modelId: original,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Padding(
+                        padding: EdgeInsets.all(phone ? 10 : 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
                               children: [
-                                const Text(
-                                  'ขายได้',
-                                  style: TextStyle(fontSize: 15, color: ink),
+                                ProductPhoto(
+                                  widget.store,
+                                  item,
+                                  size: phone || largeText(context) ? 48 : 64,
                                 ),
-                                Text(
-                                  '${group.fold(0, (n, p) => n + widget.store.sellableShelf(p))}',
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w700,
-                                    color: ink,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        modelName(item),
+                                        style: const TextStyle(
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        dotted([price, variation]),
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                          color: prices.isEmpty ? amber : muted,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const Text(
-                                  'ชิ้น',
-                                  style: TextStyle(fontSize: 14, color: muted),
+                                const Icon(
+                                  Icons.chevron_right,
+                                  size: 24,
+                                  color: actionBlue,
                                 ),
                               ],
                             ),
-                            const SizedBox(width: 6),
-                            const Icon(
-                              Icons.chevron_right,
-                              size: 20,
-                              color: brand,
-                            ),
+                            const SizedBox(height: 6),
+                            if (filtered)
+                              const Text(
+                                'เฉพาะสี/ไซซ์ที่แสดง',
+                                style: TextStyle(color: muted),
+                              ),
+                            if (group.every(needsOpening))
+                              const Text(
+                                'ตรวจยอดตั้งต้น',
+                                style: TextStyle(color: muted),
+                              )
+                            else
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 4,
+                                children: [
+                                  Text(
+                                    available == shelf
+                                        ? 'ขายได้จากเชลฟ์'
+                                        : 'ขายได้',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    '$available ชิ้น',
+                                    style: TextStyle(
+                                      color: available > 0 ? green : amber,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Pieces([
+                                    if (available != shelf) 'บนเชลฟ์ $shelf',
+                                    'ในกล่อง ${group.fold(0, (a, p) => a + (p['box'] as int))}',
+                                  ], key: Key('stock-split-${item['model_id']}')),
+                                ],
+                              ),
+                            if (group.any(lowStock)) const SizedBox(height: 8),
+                            if (group.any(needsOpening) &&
+                                !group.every(needsOpening))
+                              Text(
+                                'ตรวจยอดตั้งต้นอีก ${group.where(needsOpening).length} สี/ไซซ์',
+                                style: const TextStyle(color: muted),
+                              ),
+                            if (total == 0 && !group.any(needsOpening))
+                              Text(
+                                allEmpty ? 'สินค้าหมด' : 'สี/ไซซ์ที่แสดงหมด',
+                                key: Key(
+                                  'out-of-stock-${group.first['model_id']}',
+                                ),
+                                style: const TextStyle(
+                                  color: dangerInk,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 17,
+                                ),
+                              ),
+                            for (final where in ['shelf', 'box'])
+                              if (total > 0 &&
+                                  group.any((p) => lowAt(p, where)))
+                                Text(
+                                  dotted([
+                                    group.length == 1
+                                        ? '${place(where)}${group.first[where] == 0 ? 'หมด' : 'ใกล้หมด'}'
+                                        : '${place(where)}${group.every((p) => p[where] == 0) ? 'หมด' : 'ใกล้หมด'} ${group.where((p) => lowAt(p, where)).length} สี/ไซซ์',
+                                    lowAdvice(
+                                      group.where((p) => lowAt(p, where)),
+                                      where,
+                                    ),
+                                  ], ' · '),
+                                  key: Key(
+                                    'low-tag-$where-${group.first['model_id']}',
+                                  ),
+                                  style: const TextStyle(
+                                    color: amber,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                           ],
                         ),
                       ),
@@ -387,6 +549,224 @@ class _InventoryViewState extends State<InventoryView> {
             ),
         ],
       ),
+    );
+  }
+}
+
+// เริ่มเอกสารโดยไม่เลือกสินค้าล่วงหน้า เพื่อเปิดร่างเดิมได้
+class _StockFilter extends StatelessWidget {
+  const _StockFilter({
+    required this.title,
+    required this.icon,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+  final String title;
+  final IconData icon;
+  final String? value;
+  final Map<String?, String> options;
+  final ValueChanged<String?> onChanged;
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+    key: Key('filter-$title'),
+    style: OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      backgroundColor: value == null ? Colors.white : brandTint,
+    ),
+    onPressed: () async {
+      final selection = await showModalBottomSheet<MapEntry<String?, String>>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (sheet) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * .75,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  title: Text(
+                    title,
+                    style: Theme.of(sheet).textTheme.titleLarge,
+                  ),
+                ),
+                for (final e in options.entries)
+                  ListTile(
+                    title: Text(e.value),
+                    selected: e.key == value,
+                    trailing: e.key == value ? const Icon(Icons.check) : null,
+                    onTap: () => Navigator.pop(sheet, e),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (context.mounted && selection != null) onChanged(selection.key);
+    },
+    child: Row(
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            value == null && title == 'สถานะสต็อก'
+                ? 'ทุกสถานะ'
+                : options[value] ?? title,
+          ),
+        ),
+        const Icon(Icons.expand_more, size: 18),
+      ],
+    ),
+  );
+}
+
+class _StockActions extends StatelessWidget {
+  const _StockActions({required this.store});
+  final PosStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = store.products.where(lowStock).length;
+    final actions = [
+      (
+        'receive-stock',
+        Icons.add_box_outlined,
+        'รับสินค้าเข้า',
+        () => BulkTransferPage(store: store, receive: true),
+      ),
+      (
+        'transfer-stock',
+        Icons.swap_horiz,
+        'ย้ายสินค้า',
+        () => BulkTransferPage(store: store),
+      ),
+      (
+        'add-product',
+        Icons.add,
+        'เพิ่มสินค้าใหม่',
+        () => ProductFormPage(store: store),
+      ),
+      (
+        'low-stock',
+        Icons.warning_amber_rounded,
+        'สินค้าใกล้หมด ($count)',
+        () => LowStockPage(store: store),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        if (width >= 288 && width < 560 && !largeText(context)) {
+          const captions = {
+            'receive-stock': 'รับเข้า',
+            'transfer-stock': 'ย้ายของ',
+            'add-product': 'เพิ่มใหม่',
+            'low-stock': 'ใกล้หมด',
+          };
+          return Material(
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: line),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Row(
+              children: [
+                for (final (id, icon, label, page) in actions)
+                  Expanded(
+                    child: Tooltip(
+                      message: label,
+                      child: InkWell(
+                        key: Key(id),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => page()),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          child: Column(
+                            children: [
+                              Badge(
+                                isLabelVisible: id == 'low-stock' && count > 0,
+                                label: Text('$count'),
+                                backgroundColor: amber,
+                                child: Icon(icon, color: actionBlue, size: 23),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                captions[id]!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: brand,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        }
+        final columns = largeText(context) || width < 288
+            ? 1
+            : width >= 760
+            ? 4
+            : 2;
+        final buttonWidth = (width - 8 * (columns - 1)) / columns;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (id, icon, label, page) in actions)
+              SizedBox(
+                width: buttonWidth,
+                child: OutlinedButton(
+                  key: Key(id),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 8,
+                    ),
+                    foregroundColor: actionBlue,
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: actionBlue),
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => page()),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (buttonWidth >= 205) ...[
+                        Icon(icon, size: 22),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -465,10 +845,12 @@ class _LowStockPageState extends State<LowStockPage> {
                       child: Text(
                         items.isEmpty
                             ? (shelf
-                                  ? 'บนเชลฟ์มีของพอทุกรายการ'
-                                  : 'ในกล่องมีของพอทุกรายการ')
+                                  ? 'ไม่มีรายการเตือนบนเชลฟ์'
+                                  : 'ไม่มีรายการเตือนในกล่อง')
                             : shelf
-                            ? 'เชลฟ์ใกล้หมด ${items.length} รายการ ควรเติมจากกล่อง'
+                            ? items.every((p) => p['box'] > 0)
+                                  ? 'เชลฟ์ใกล้หมด ${items.length} รายการ ควรเติมจากกล่อง'
+                                  : 'เติมจากกล่องได้ ${items.where((p) => p['box'] > 0).length} · ต้องสั่งเพิ่ม ${items.where((p) => p['box'] == 0).length}'
                             : 'กล่องใกล้หมด ${items.length} รายการ ควรสั่งเพิ่ม',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
@@ -523,7 +905,9 @@ class _LowStockPageState extends State<LowStockPage> {
                                   ? 'บนเชลฟ์มี ${p['shelf']} ${p['unit'] ?? 'ชิ้น'}'
                                   : (p['box'] as int) > 0
                                   ? 'ในกล่องมี ${p['box']} ${p['unit'] ?? 'ชิ้น'} เติมเชลฟ์ได้'
-                                  : 'ในกล่องไม่มีของ',
+                                  : remaining(p) == 0
+                                  ? 'หมดทั้งร้าน · ควรสั่งเพิ่ม'
+                                  : 'ในกล่องไม่มีของ ควรสั่งเพิ่ม',
                               style: const TextStyle(fontSize: 17),
                             ),
                             Text(
@@ -538,7 +922,7 @@ class _LowStockPageState extends State<LowStockPage> {
                                     '${shelf ? 'refill' : 'receive'}-${p['id']}',
                                   ),
                                   style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(48),
+                                    minimumSize: const Size.fromHeight(52),
                                   ),
                                   onPressed: () => openStock(
                                     context,
@@ -682,18 +1066,21 @@ class _SkuPageState extends State<SkuPage> {
       final p = store.products.where((p) => p['id'] == id).firstOrNull;
       if (p == null) {
         return PageFrame(
-          title: 'สินค้า',
+          title: 'สต็อกสินค้า',
           store: store,
           child: const EmptyState('ไม่พบสินค้านี้', 'อาจถูกลบไปแล้ว'),
         );
       }
+      final available = store.sellableShelf(p);
+      final showShelf = available != p['shelf'];
+      final reserved = (p['reserved'] as int?) ?? 0;
       final moves = store.movements
           .where((m) => m['sku'] == id)
           .toList()
           .reversed
           .take(10);
       return PageFrame(
-        title: 'สินค้า',
+        title: 'สต็อกสินค้า',
         store: store,
         child: ListView(
           padding: const EdgeInsets.all(20),
@@ -721,24 +1108,27 @@ class _SkuPageState extends State<SkuPage> {
             ),
             const SizedBox(height: 16),
             Panel(
-              color: lowStock(p) ? warningTint : null,
+              color: Colors.white,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('ขายได้จากเชลฟ์', style: TextStyle(color: muted)),
-                  if (remaining(p) == 0)
+                  if (needsOpening(p))
+                    const Text('ตรวจยอดตั้งต้น')
+                  else if (remaining(p) == 0)
                     const Text(
                       'สินค้าหมด',
                       key: Key('sku-out-of-stock'),
                       style: TextStyle(
-                        color: Colors.red,
+                        color: dangerInk,
                         fontWeight: FontWeight.w700,
                         fontSize: 22,
                       ),
                     ),
                   Text(
-                    '${store.sellableShelf(p)} ${p['unit'] ?? 'ชิ้น'}',
-                    style: const TextStyle(
+                    '$available ${p['unit'] ?? 'ชิ้น'}',
+                    style: TextStyle(
+                      color: available > 0 ? green : amber,
                       fontSize: 40,
                       fontWeight: FontWeight.w800,
                     ),
@@ -748,7 +1138,12 @@ class _SkuPageState extends State<SkuPage> {
                     style: const TextStyle(fontSize: 15, color: muted),
                   ),
                   const Divider(height: 20),
-                  for (final loc in ['shelf', 'box'])
+                  if (!showShelf && shelfLow(p) && remaining(p) > 0)
+                    Text(
+                      available == 0 ? 'เชลฟ์หมด' : 'เชลฟ์ใกล้หมด',
+                      style: const TextStyle(color: amber),
+                    ),
+                  for (final loc in [if (showShelf) 'shelf', 'box'])
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Row(
@@ -763,7 +1158,7 @@ class _SkuPageState extends State<SkuPage> {
                                 Text(
                                   dotted([
                                     loc == 'shelf' ? 'บนเชลฟ์' : 'ในกล่อง',
-                                    if (p[loc] == 0)
+                                    if (!needsOpening(p) && p[loc] == 0)
                                       'หมด'
                                     else if (lowAt(p, loc))
                                       'ใกล้หมด',
@@ -775,11 +1170,15 @@ class _SkuPageState extends State<SkuPage> {
                                 ),
                                 Text(
                                   loc == 'shelf'
-                                      ? 'ขายได้ ${store.sellableShelf(p)} ชิ้น (ไม่รวมของที่กันไว้)'
+                                      ? dotted([
+                                          if (reserved > 0)
+                                            'กันไว้ $reserved ${p['unit'] ?? 'ชิ้น'}',
+                                          if (!priceReady(p)) 'รอยืนยันราคา',
+                                        ])
                                       : 'ย้ายมาเชลฟ์ก่อน จึงขายได้',
                                   key: Key('scope-$loc'),
                                   style: const TextStyle(
-                                    fontSize: 14,
+                                    fontSize: 15,
                                     color: muted,
                                   ),
                                 ),
@@ -788,8 +1187,10 @@ class _SkuPageState extends State<SkuPage> {
                           ),
                           Text(
                             '${p[loc]}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 22,
+                              color: lowAt(p, loc) ? amber : ink,
+                              fontFeatures: AppLayout.numbers,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -800,29 +1201,40 @@ class _SkuPageState extends State<SkuPage> {
               ),
             ),
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () =>
-                        openStock(context, store, transfer: false, id: id),
-                    icon: const Icon(Icons.add_box_outlined),
-                    label: const Text('รับเข้า'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(56),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final stack = largeText(context) || constraints.maxWidth < 340;
+                final width = stack
+                    ? constraints.maxWidth
+                    : (constraints.maxWidth - 12) / 2;
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [
+                    SizedBox(
+                      width: width,
+                      child: FilledButton.icon(
+                        onPressed: () =>
+                            openStock(context, store, transfer: false, id: id),
+                        icon: const Icon(Icons.add_box_outlined),
+                        label: const Text('รับสินค้าเข้า'),
+                      ),
                     ),
-                    onPressed: () =>
-                        openStock(context, store, transfer: true, id: id),
-                    icon: const Icon(Icons.swap_horiz),
-                    label: const Text('ย้าย'),
-                  ),
-                ),
-              ],
+                    SizedBox(
+                      width: width,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(56),
+                        ),
+                        onPressed: () =>
+                            openStock(context, store, transfer: true, id: id),
+                        icon: const Icon(Icons.swap_horiz),
+                        label: const Text('ย้ายสินค้า'),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             ...[
               const SizedBox(height: 12),
@@ -901,9 +1313,7 @@ class _SkuPageState extends State<SkuPage> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         key: const Key('delete-sku'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Colors.red.shade700,
-                        ),
+                        style: TextButton.styleFrom(foregroundColor: dangerInk),
                         onPressed: busy ? null : () => remove(p),
                         icon: const Icon(Icons.delete_outline),
                         label: Text(
@@ -1481,7 +1891,9 @@ class _BulkTransferPageState extends State<BulkTransferPage> {
     }
     await Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => LabelsPage(store: s, initial: pieces)),
+      MaterialPageRoute(
+        builder: (_) => LabelsPage(store: s, initial: pieces),
+      ),
     );
   }
 
@@ -1699,76 +2111,41 @@ class _BulkTransferPageState extends State<BulkTransferPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (receive) ...[
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    modelName(p),
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  modelName(p),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
                   ),
-                  if (variantLabel(p).isNotEmpty)
-                    Text(variantLabel(p), style: const TextStyle(color: muted)),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'จำนวนที่รับ (ชิ้น)',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                ),
+                if (variantLabel(p).isNotEmpty)
+                  Text(variantLabel(p), style: const TextStyle(color: muted)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    receive ? 'จำนวนที่รับ (ชิ้น)' : 'จำนวนที่ย้าย (ชิ้น)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  QuantityPill(
-                    fieldKey: Key('qty-${l['id']}'),
-                    value: l['quantity'],
-                    min: 0,
-                    enabled: !saving,
-                    onChanged: (v) => setState(() {
-                      l['quantity'] = v;
-                      placeError = null;
-                    }),
-                  ),
-                ],
-              ),
-            ] else
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          modelName(p),
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (variantLabel(p).isNotEmpty)
-                          Text(
-                            variantLabel(p),
-                            style: const TextStyle(color: muted),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  QuantityPill(
-                    fieldKey: Key('qty-${l['id']}'),
-                    value: l['quantity'],
-                    enabled: !saving,
-                    onChanged: (v) => setState(() {
-                      l['quantity'] = v;
-                      placeError = null;
-                    }),
-                  ),
-                ],
-              ),
+                ),
+                QuantityPill(
+                  fieldKey: Key('qty-${l['id']}'),
+                  value: l['quantity'],
+                  min: receive ? 0 : 1,
+                  enabled: !saving,
+                  onChanged: (v) => setState(() {
+                    l['quantity'] = v;
+                    placeError = null;
+                  }),
+                ),
+              ],
+            ),
             if (receive)
               Padding(
                 padding: const EdgeInsets.only(top: 18, bottom: 12),
@@ -1812,7 +2189,7 @@ class _BulkTransferPageState extends State<BulkTransferPage> {
                       ? const SizedBox.shrink()
                       : Text(
                           issue ??
-                              '${place(location)} ${p[location]} → ${(p[location] as int) - (l['quantity'] as int)}',
+                              '${place(location)} ${p[location]} → เหลือ ${(p[location] as int) - (l['quantity'] as int)} ชิ้น',
                           style: TextStyle(
                             color: issue == null ? muted : amber,
                           ),
@@ -1976,7 +2353,7 @@ class _BulkTransferPageState extends State<BulkTransferPage> {
                   child: Text(
                     placeError!,
                     key: const Key('place-error'),
-                    style: const TextStyle(color: Color(0xFFB32323)),
+                    style: formErrorStyle,
                   ),
                 ),
               if (receive) ...[
@@ -2017,50 +2394,48 @@ class _BulkTransferPageState extends State<BulkTransferPage> {
                   label: Text(lines.isEmpty ? 'เลือกสินค้า' : 'เพิ่มสินค้าอีก'),
                 )
               else ...[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _way(
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final stacked =
+                        largeText(context) || constraints.maxWidth < 340;
+                    final width = stacked
+                        ? constraints.maxWidth
+                        : (constraints.maxWidth - 10) / 2;
+                    final choices = [
+                      _way(
                         const Key('add-line'),
                         Icons.add,
                         lines.isEmpty ? 'เลือกสินค้า' : 'เพิ่มสินค้าอีก',
                         saving ? null : add,
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _way(
+                      _way(
                         const Key('add-model'),
                         Icons.grid_view,
                         'เพิ่มทั้งรุ่น (ทุกไซซ์)',
                         saving ? null : addModel,
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _way(
+                      _way(
                         const Key('scan-in'),
                         Icons.qr_code_scanner,
                         'สแกนรับทีละชิ้น',
                         saving ? null : scanIn,
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _way(
+                      _way(
                         const Key('from-last'),
                         Icons.history,
                         'ดึงจากใบรับครั้งก่อน',
                         saving || supplier == null ? null : fromLast,
                       ),
-                    ),
-                  ],
+                    ];
+                    return Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        for (final choice in choices)
+                          SizedBox(width: width, child: choice),
+                      ],
+                    );
+                  },
                 ),
                 if (supplier == null && !saving)
                   const Padding(
@@ -2102,10 +2477,7 @@ class _BulkTransferPageState extends State<BulkTransferPage> {
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    error!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
+                  child: Text(error!, style: formErrorStyle),
                 ),
             ],
           ),

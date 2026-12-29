@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.16.12+47
+version: 2.19.13+69
 
 environment:
   sdk: ^3.13.2
@@ -69,6 +69,11 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  # Downloaded by the A4 print page only.
+  assets:
+    - assets/fonts/THSarabunNew-Regular.ttf
+    - assets/fonts/THSarabunNew-Bold.ttf
+    - assets/fonts/THSarabunNew-LICENSE.txt
 
 
   fonts:
@@ -81,6 +86,17 @@ flutter:
         - asset: assets/fonts/Sarabun-SemiBold.ttf
           weight: 600
         - asset: assets/fonts/Sarabun-Bold.ttf
+          weight: 700
+    # The receipt's Thai letters, round-headed like a till printer's (OFL,
+    # assets/fonts/NotoSansThaiLooped-OFL.txt). It has no digits or Latin
+    # letters: those fall back to Sarabun.
+    - family: NotoSansThaiLooped
+      fonts:
+        - asset: assets/fonts/NotoSansThaiLooped-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/NotoSansThaiLooped-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/NotoSansThaiLooped-Bold.ttf
           weight: 700
 
   # To add assets to your application, add an assets section, like this:
@@ -113,3 +129,4 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+

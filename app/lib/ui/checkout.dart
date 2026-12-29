@@ -1,27 +1,27 @@
 // ┌─ คำอธิบายไฟล์ (ภาษาไทย) ────────────────────────────────────────
 // │ ■ ฟีเจอร์
-// │   รับชำระเงิน (เงินสด หรือ QR ผ่าน Payment Gateway) และแสดงใบเสร็จ
+// │   รับชำระเงิน (เงินสด หรือโอนผ่าน QR ของร้านแล้วตรวจสลิป) และแสดงสรุปการขาย
 // │ ■ ใครใช้
 // │   พนักงานและผู้จัดการ เปิดจากหน้าขายเมื่อกด "ชำระเงิน"
 // │ ■ ขั้นตอนหลัก
 // │   เงินสด: กรอกเงินที่รับ → submit → store.checkout → ใบเสร็จ (ReceiptPage)
-// │   QR: startQr → หน้า QR รอผล → ระบบออกบิลและตัดสต็อกเองเมื่อ Gateway ยืนยันเงิน
+// │   QR: startQr → หน้ารายการโอน → แนบสลิป → คนตรวจยืนยัน → ระบบออกบิลและตัดสต็อกเอง
 // │   ก่อนส่งจะเทียบราคากับตอนเปิดหน้า ถ้าราคาเปลี่ยนหรือสินค้าถูกลบ ต้องยืนยันใหม่
 // └────────────────────────────────────────────────────────────
 
-// Taking payment (cash, or a QR through the payment gateway) and the receipt.
+// Taking payment (cash, or a transfer to the shop's QR checked by a person) and the receipt.
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
+import '../platform/save_file.dart';
 import '../store.dart';
 import 'theme.dart';
 import 'operations.dart';
 import 'payments.dart';
 import 'qr_pay.dart';
-
-import 'package:qr_flutter/qr_flutter.dart';
 
 // ▸ ━━ ส่วน: หน้าชำระเงิน ━━
 // ▸ หน้าชำระเงิน เป็น StatefulWidget เพราะเก็บวิธีชำระ เงินที่รับ และสถานะกำลังบันทึก
@@ -143,10 +143,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
     super.dispose();
   }
 
+  // ▸ เลือกสแกน QR แต่ร้านยังไม่ได้ตั้ง QR: ปุ่มกดไม่ได้และบอกเหตุผลบนปุ่ม
+  bool get qrMissing =>
+      method == 'พร้อมเพย์' && payment == null && widget.store.storeQrMissing;
+
   // ▸ ตรวจข้อมูลแล้วส่งบิลขาย (เงินสด หรือเงินที่รับไว้แล้ว)
   // ▸ ↳ เรียกเมื่อ: กดปุ่มยืนยันการขาย
   // ▸ ↳ ขั้นตอน: หยุดถ้ามีสินค้าที่ไม่พร้อมขาย → ตรวจเงินที่รับ → ส่งบิลผ่าน store.checkout
   Future<void> submit() async {
+    if (saving) return;
     if (gone.isNotEmpty) {
       setState(() => error = 'มีสินค้าที่ไม่พร้อมขายแล้ว เอาออกจากบิลก่อน');
       return;
@@ -190,11 +195,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   // ▸ สร้าง QR ให้ลูกค้าสแกน แล้วเปิดหน้า QR รอผล
-  // ▸ ↳ QR บนจอยังไม่ใช่เงินที่ได้รับ: บิลและการตัดสต็อกเกิดเมื่อ Gateway ยืนยันเงินแล้วเท่านั้น
-  /// By QR the bill is not written here. A payment is asked of the gateway
-  /// for exactly this amount; the QR page shows it, and the system writes the
-  /// bill and cuts the stock itself when the gateway confirms the money.
+  // ▸ ↳ QR บนจอและสลิปยังไม่ใช่เงินที่ได้รับ: บิลและการตัดสต็อกเกิดเมื่อคนตรวจสลิปแล้วยืนยันเท่านั้น
+  /// By transfer the bill is not written here. A transfer is started for
+  /// exactly this amount; its page shows the shop's QR and takes the slip, and
+  /// the system writes the bill and cuts the stock itself when a person has
+  /// checked the slip and confirmed the money.
   Future<void> startQr() async {
+    if (saving) return;
     setState(() {
       saving = true;
       error = null;
@@ -206,21 +213,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       );
       if (!mounted) return;
       setState(() => saving = false);
-      final result = await Navigator.push<Json>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => QrPaymentPage(store: widget.store, payment: asked),
-        ),
-      );
-      if (!mounted) return;
-      unawaited(widget.store.refreshQuietly());
-      final receipt = result?['receipt'];
-      if (receipt is Map) {
-        return Navigator.pop(context, Map<String, dynamic>.from(receipt));
-      }
-      // Money came but no bill could be written: it is now money received,
-      // and this bill can be made from it without taking money again.
-      if (result?['money'] == true) setState(() => hasPrepaid = true);
+      await showTransfer(asked);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -229,6 +222,25 @@ class _CheckoutPageState extends State<CheckoutPage> {
         });
       }
     }
+  }
+
+  // ▸ เปิดหน้ารายการโอนของบิลนี้ แล้วรับผลกลับ
+  Future<void> showTransfer(Json asked) async {
+    final result = await Navigator.push<Json>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => QrPaymentPage(store: widget.store, payment: asked),
+      ),
+    );
+    if (!mounted) return;
+    unawaited(widget.store.refreshQuietly());
+    final receipt = result?['receipt'];
+    if (receipt is Map) {
+      return Navigator.pop(context, Map<String, dynamic>.from(receipt));
+    }
+    // Money came but no bill could be written: it is now money received,
+    // and this bill can be made from it without taking money again.
+    if (result?['money'] == true) setState(() => hasPrepaid = true);
   }
 
   // ▸ คำสั่งที่ยังไม่ทราบผลคือบิลนี้เองหรือไม่
@@ -246,8 +258,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
   /// going back to the main page. A sale that was saved comes back as its
   /// receipt; one that the server refused frees the page to confirm again.
   Future<void> checkPending() async {
+    if (saving) return;
     final mine = pendingIsThisBill;
-    final sale = widget.store.pending?['path'] == '/api/sales';
+    final pending = widget.store.pending;
+    final sale = pending?['path'] == '/api/sales';
+    // The transfer of this very bill: its page (with the QR) opens.
+    final transfer =
+        pending?['path'] == '/api/transfers' &&
+        mapEquals((pending!['body'] as Map)['cart'] as Map?, widget.cart);
     setState(() {
       saving = true;
       error = null;
@@ -257,7 +275,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
       if (!mounted) return;
       if (mine) return Navigator.pop(context, result);
       setState(() => saving = false);
-      if (sale) {
+      if (transfer) {
+        await showTransfer(result);
+      } else if (sale) {
         // An earlier bill, not this one: show its receipt, then come back here.
         await Navigator.push(
           context,
@@ -306,19 +326,24 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Text(
                     !widget.store.online
-                        ? 'ยังไม่เชื่อมต่อ จึงยืนยันขายไม่ได้ ตรวจอินเทอร์เน็ตก่อน'
+                        ? 'ยังไม่เชื่อมต่อ ตรวจอินเทอร์เน็ตก่อนยืนยันขาย'
                         : widget.store.pending != null
-                        ? 'ต้องกด “ตรวจผลรายการนี้” ด้านบนก่อน จึงยืนยันขายได้'
+                        ? 'กด “ตรวจผลรายการนี้” ก่อนยืนยันขาย'
                         : 'มีสินค้าที่ไม่พร้อมขายแล้ว เอาออกจากบิลก่อน จึงยืนยันขายได้',
                     key: const Key('confirm-reason'),
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: amber, fontSize: 15),
+                    style: const TextStyle(
+                      color: amber,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               FilledButton(
                 key: const Key('confirm-sale'),
                 onPressed:
                     saving ||
+                        qrMissing ||
                         !widget.store.online ||
                         widget.store.pending != null ||
                         gone.isNotEmpty
@@ -327,8 +352,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 child: Text(
                   saving
                       ? 'กำลังบันทึก…'
+                      : qrMissing
+                      ? 'ยังรับโอนไม่ได้ ร้านยังไม่ได้ตั้ง QR'
                       : method == 'พร้อมเพย์' && payment == null
-                      ? 'สร้าง QR ให้ลูกค้าสแกน'
+                      ? 'แสดง QR ร้านให้ลูกค้าโอน'
                       : 'ยืนยันขาย',
                 ),
               ),
@@ -364,7 +391,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                           ),
                         const SizedBox(height: 4),
                         const Text(
-                          'สินค้าอาจถูกลบหรือกำลังรอผู้จัดการยืนยันราคา จึงยังยืนยันขายไม่ได้ รายการอื่นในบิลยังอยู่ครบ',
+                          'สินค้านี้อาจถูกลบหรือรอผู้จัดการยืนยันราคา จึงยังขายไม่ได้ รายการอื่นยังอยู่ครบ',
                           style: TextStyle(fontSize: 15),
                         ),
                         const SizedBox(height: 10),
@@ -413,30 +440,54 @@ class _CheckoutPageState extends State<CheckoutPage> {
                             style: const TextStyle(fontSize: 16),
                           ),
                         const Text(
-                          'ยอดที่ต้องชำระด้านล่างคิดตามราคาใหม่แล้ว บอกลูกค้าก่อนรับเงิน',
+                          'ยอดด้านล่างเป็นราคาใหม่ แจ้งลูกค้าก่อนรับเงิน',
                           style: TextStyle(fontSize: 15, color: muted),
                         ),
                       ],
                     ),
                   ),
                 ),
-              const Text(
-                'ยอดที่ต้องชำระ',
-                style: TextStyle(color: muted, fontSize: 16),
-              ),
-              Text(
-                baht(payable < 0 ? 0 : payable),
-                style: const TextStyle(
-                  fontSize: 44,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
+                ),
+                decoration: BoxDecoration(
+                  color: brand,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'ยอดที่ต้องชำระ',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      baht(payable < 0 ? 0 : payable),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 44,
+                        fontWeight: FontWeight.w700,
+                        height: 1.25,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$count ชิ้น · หยิบจาก${mixed ? 'เชลฟ์และกล่อง' : place(at(widget.cart.keys.first))}',
+                      style: const TextStyle(
+                        color: Color(0xFFDEF0FF),
+                        fontSize: 16,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              Text(
-                '$count ชิ้น · หยิบจาก${mixed ? 'เชลฟ์และกล่อง' : place(at(widget.cart.keys.first))}',
-                style: const TextStyle(color: muted, fontSize: 15),
-              ),
-              const Divider(height: 36),
+              const SizedBox(height: 18),
               const Text(
                 'วิธีชำระเงิน',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
@@ -465,6 +516,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
                         error = null;
                       }),
               ),
+              // Said before anyone picks QR, not after a press fails.
+              if (widget.store.storeQrMissing)
+                const Padding(
+                  key: Key('qr-missing'),
+                  padding: EdgeInsets.only(top: 10),
+                  child: Text(
+                    'ยังรับโอนไม่ได้: ผู้จัดการต้องตั้ง QR ของร้านก่อน '
+                    '(งานร้าน → ติดตามรายการโอน → ตั้งค่า QR ของร้าน)',
+                    style: TextStyle(fontSize: 15, color: amber),
+                  ),
+                ),
               const SizedBox(height: 20),
               if (hasPrepaid)
                 OutlinedButton.icon(
@@ -520,6 +582,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
                     children: [
                       TextField(
                         key: const Key('cash-received'),
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          color: brand,
+                        ),
                         controller: cash,
                         enabled: !saving,
                         onChanged: (_) => setState(() {}),
@@ -541,76 +608,56 @@ class _CheckoutPageState extends State<CheckoutPage> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          ActionChip(
-                            label: const Text('พอดี'),
-                            onPressed: saving
-                                ? null
-                                : () => setState(
-                                    () => cash.text = money(payable),
-                                  ),
+                      ChipTheme(
+                        data: ChipTheme.of(context).copyWith(
+                          side: const BorderSide(color: actionBlue, width: 1.3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
                           ),
-                          for (final value in {
-                            50000,
-                            100000,
-                            ((payable / 100000).ceil()) * 100000,
-                          }.where((v) => v > payable))
+                          labelStyle: const TextStyle(
+                            fontFamily: 'Sarabun',
+                            color: brand,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 18,
+                          ),
+                        ),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
                             ActionChip(
-                              label: Text(baht(value)),
+                              backgroundColor: brandTint,
+                              label: const Text('พอดี'),
                               onPressed: saving
                                   ? null
                                   : () => setState(
-                                      () => cash.text = money(value),
+                                      () => cash.text = money(payable),
                                     ),
                             ),
-                        ],
-                      ),
-                      const Divider(),
-                      // Not typed yet, not enough, exact and change due are four
-                      // different things; a plain "change 0" looked like "ready".
-                      Row(
-                        key: const Key('change-line'),
-                        children: [
-                          Expanded(
-                            child: Text(
-                              cash.text.trim().isEmpty
-                                  ? 'ยังไม่ได้กรอกเงินที่รับ'
-                                  : parseMoney(cash.text) == null
-                                  ? 'จำนวนเงินไม่ถูกต้อง'
-                                  : received < payable
-                                  ? 'ยังขาด'
-                                  : received == payable
-                                  ? 'รับพอดี ไม่มีเงินทอน'
-                                  : 'เงินทอน',
-                              style: const TextStyle(
-                                color: muted,
-                                fontSize: 16,
+                            for (final value in {
+                              50000,
+                              100000,
+                              ((payable / 100000).ceil()) * 100000,
+                            }.where((v) => v > payable))
+                              ActionChip(
+                                label: Text(baht(value)),
+                                onPressed: saving
+                                    ? null
+                                    : () => setState(
+                                        () => cash.text = money(value),
+                                      ),
                               ),
-                            ),
-                          ),
-                          Text(
-                            cash.text.trim().isEmpty ||
-                                    parseMoney(cash.text) == null
-                                ? '–'
-                                : received < payable
-                                ? baht(payable - received)
-                                : baht(received - payable),
-                            style: TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              color:
-                                  cash.text.trim().isEmpty ||
-                                      parseMoney(cash.text) == null
-                                  ? muted
-                                  : received < payable
-                                  ? amber
-                                  : green,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _CashFeedback(
+                        amount: cash.text.trim().isEmpty
+                            ? null
+                            : parseMoney(cash.text),
+                        payable: payable,
+                        empty: cash.text.trim().isEmpty,
                       ),
                     ],
                   ),
@@ -623,13 +670,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
                       Icon(Icons.qr_code_2, size: 34, color: brand),
                       SizedBox(height: 12),
                       Text(
-                        'รับเงินด้วย QR ผ่าน Payment Gateway',
+                        'รับโอนผ่าน QR ของร้าน',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       SizedBox(height: 8),
                       Text(
-                        'กด “สร้าง QR ให้ลูกค้าสแกน” ด้านล่าง เมื่อ Payment Gateway '
-                        'ยืนยันว่าเงินเข้าแล้ว ระบบจะออกบิลและตัดสต็อกให้เอง ไม่ต้องติ๊กยืนยัน',
+                        'กดปุ่มด้านล่างเพื่อแสดง QR ของร้าน ให้ลูกค้าโอนแล้วแนบสลิป '
+                        'เมื่อตรวจสลิปครบและกดยืนยันรับเงิน ระบบจะออกบิลและตัดสต็อกให้เอง',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: muted),
                       ),
@@ -639,10 +686,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 16),
-                  child: Text(
-                    error!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
+                  child: Text(error!, style: formErrorStyle),
                 ),
               if (widget.store.pending != null)
                 Padding(
@@ -713,13 +757,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                     ]),
                                     style: const TextStyle(
                                       color: muted,
-                                      fontSize: 14,
+                                      fontSize: 15,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            Text(baht(priceOf(e.key) * e.value)),
+                            Text(
+                              baht(priceOf(e.key) * e.value),
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                fontFeatures: AppLayout.numbers,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -734,319 +785,194 @@ class _CheckoutPageState extends State<CheckoutPage> {
   );
 }
 
-// ▸ ━━ ส่วน: ใบเสร็จสำหรับลูกค้า (QR) ━━
-// ▸ ที่อยู่หน้าใบเสร็จของบิลที่ลูกค้าเปิดในมือถือตัวเองได้โดยไม่ต้องเข้าสู่ระบบ
-/// Where the customer's copy of a bill opens, on the customer's own phone.
-String receiptLink(Json r) => '${PosStore.endpoint}/r/${r['receipt_token']}';
+class _CashFeedback extends StatelessWidget {
+  const _CashFeedback({
+    required this.amount,
+    required this.payable,
+    required this.empty,
+  });
+  final int? amount;
+  final int payable;
+  final bool empty;
 
-// ▸ หน้าที่หันจอให้ลูกค้าดูใบเสร็จและสแกน QR เก็บไว้ เป็น StatelessWidget เพราะแสดงอย่างเดียว
-/// The screen turned to the customer: the bill as on paper, and a QR code of
-/// its link to scan and keep the bill on their own phone. It looks like the
-/// page the link opens.
-class CustomerReceiptPage extends StatelessWidget {
-  const CustomerReceiptPage({super.key, required this.receipt});
-  final Json receipt;
-
-  // ▸ ช่องข้อมูลบิลหนึ่งช่อง (หัวข้อเล็ก ค่าตัวหนา)
-  Widget _fact(String label, String value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: const TextStyle(fontSize: 14, color: muted)),
-      Text(
-        value,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-      ),
-    ],
-  );
-
-  // ▸ แถวตัวเลขในส่วนสรุป
-  Widget _sumRow(String label, String value) => Row(
-    children: [
-      Expanded(
-        child: Text(label, style: const TextStyle(fontSize: 16, color: muted)),
-      ),
-      Text(value, style: const TextStyle(fontSize: 16, color: muted)),
-    ],
-  );
-
-  // ▸ build: สร้างหน้าจอของ widget นี้ ถูกเรียกใหม่ทุกครั้งที่ค่าเปลี่ยน
   @override
   Widget build(BuildContext context) {
-    final r = receipt;
-    final lines = (r['lines'] as List? ?? const []).cast<Map>();
-    final pieces = lines.fold<int>(0, (a, l) => a + (l['qty'] as int));
-    final cancelled = r['status'] == 'cancelled';
-    final date = dateLabel(r['date']);
-    return Scaffold(
-      backgroundColor: canvas,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x1F0A2947),
-                          blurRadius: 10,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // The shop, on its own colour.
-                        Container(
-                          color: brand,
-                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-                          child: const Row(
-                            children: [
-                              BrandLogo(width: 52),
-                              SizedBox(width: 14),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    shopName,
-                                    style: TextStyle(
-                                      color: cream,
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    'เชียงใหม่',
-                                    style: TextStyle(
-                                      color: cream,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [
-                                  const Expanded(
-                                    child: Text(
-                                      'ใบเสร็จรับเงิน',
-                                      style: TextStyle(
-                                        fontSize: 21,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: cancelled
-                                          ? const Color(0xFFFBE4E4)
-                                          : const Color(0xFFE3EFE8),
-                                      borderRadius: BorderRadius.circular(99),
-                                    ),
-                                    child: Text(
-                                      cancelled ? 'ยกเลิกแล้ว' : 'ชำระแล้ว',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: cancelled
-                                            ? const Color(0xFF9B1C1C)
-                                            : green,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: canvas,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: _fact('เลขที่บิล', '${r['id']}'),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(child: _fact('วันที่', date)),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              for (final (i, l) in lines.indexed)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    border: i == lines.length - 1
-                                        ? null
-                                        : const Border(
-                                            bottom: BorderSide(color: sage),
-                                          ),
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              modelName(l),
-                                              style: const TextStyle(
-                                                fontSize: 17,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                            Text(
-                                              dotted([
-                                                variantLabel(l),
-                                                '${l['qty']} × ${baht(l['price'])}',
-                                              ]),
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                color: muted,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        baht(
-                                          (l['price'] as int) *
-                                              (l['qty'] as int),
-                                        ),
-                                        style: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        // What was paid, set apart like the foot of a bill.
-                        Container(
-                          color: brandTint,
-                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
-                          child: Column(
-                            children: [
-                              _sumRow('จำนวน', '$pieces ชิ้น'),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  const Expanded(
-                                    child: Text(
-                                      'รวมทั้งสิ้น',
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  Text(
-                                    baht(r['total']),
-                                    key: const Key('customer-total'),
-                                    style: const TextStyle(
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.w700,
-                                      color: brand,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              _sumRow('ชำระโดย', '${r['method']}'),
-                              _sumRow('รับเงิน', baht(r['received'])),
-                              if ((r['change'] as int? ?? 0) > 0)
-                                _sumRow('เงินทอน', baht(r['change'])),
-                            ],
-                          ),
-                        ),
-                        // The QR code: the same bill, kept on the customer's phone.
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-                          child: Column(
-                            children: [
-                              const Text(
-                                'สแกนเพื่อเก็บใบเสร็จไว้ในมือถือ',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              QrImageView(
-                                key: const Key('customer-qr'),
-                                data: receiptLink(r),
-                                size: 220,
-                                backgroundColor: Colors.white,
-                              ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'ใช้กล้องมือถือสแกน ไม่ต้องลงแอป\nไม่ใช่ใบกำกับภาษี · เก็บไว้ใช้ตอนขอเปลี่ยนไซซ์หรือสี',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: muted,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    key: const Key('customer-done'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(56),
-                    ),
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('เสร็จ'),
-                  ),
-                ],
-              ),
+    final difference = (amount ?? 0) - payable;
+    final label = empty
+        ? 'ยังไม่ได้กรอกเงินที่รับ'
+        : amount == null
+        ? 'จำนวนเงินไม่ถูกต้อง'
+        : difference < 0
+        ? 'ยังขาด'
+        : difference == 0
+        ? 'รับพอดี ไม่มีเงินทอน'
+        : 'เงินทอน';
+    final ready = amount != null && difference >= 0;
+    final color = empty
+        ? muted
+        : ready
+        ? green
+        : amber;
+    return Container(
+      key: const Key('change-line'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: empty
+            ? canvas
+            : ready
+            ? successTint
+            : warningTint,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
             ),
           ),
-        ),
+          Text(
+            amount == null ? '–' : baht(difference.abs()),
+            style: TextStyle(
+              color: color,
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
+class _SaleSummary extends StatelessWidget {
+  const _SaleSummary(this.bill, {required this.justSold});
+  final bool justSold;
+  final Json bill;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = bill['total'] as int;
+    final pieces = (bill['lines'] as List).fold<int>(
+      0,
+      (sum, line) => sum + (line['qty'] as int),
+    );
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('ยอดขาย · $pieces ชิ้น', style: const TextStyle(fontSize: 17)),
+          Text(
+            baht(total),
+            key: const Key('receipt-total'),
+            style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
+          ),
+          if (bill['method'] == 'เงินสด')
+            Text(
+              justSold
+                  ? 'รับเงินสด ${baht(bill['received'] ?? total)}'
+                  : 'รับเงินสด ${baht(bill['received'] ?? total)} · ทอน ${baht(bill['change'] ?? 0)}',
+            )
+          else
+            Text('ชำระด้วย${methodLabel(bill['method'])}'),
+          const Divider(height: 24),
+          Text(
+            '${bill['id']}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          Text(dateLabel(bill['date'])),
+          if (bill['actor'] != null) Text('พนักงานขาย ${bill['actor']}'),
+          for (final e in bill['exchanges'] as List? ?? const [])
+            Text('เปลี่ยนสินค้า ${e['number']} · ${dateLabel(e['date'])}'),
+        ],
+      ),
+    );
+  }
+}
+
+Future<bool> Function(Uint8List bytes, String name) saveReceiptFile = (
+  bytes,
+  name,
+) => saveFile(bytes, name, 'application/pdf');
+
+class ReceiptPdfButton extends StatefulWidget {
+  const ReceiptPdfButton({super.key, required this.store, required this.bill});
+  final PosStore store;
+  final Json bill;
+
+  @override
+  State<ReceiptPdfButton> createState() => _ReceiptPdfButtonState();
+}
+
+class _ReceiptPdfButtonState extends State<ReceiptPdfButton> {
+  bool saving = false;
+
+  Future<void> download() async {
+    if (saving) return;
+    setState(() => saving = true);
+    final name = "${widget.bill['id']}.pdf";
+    try {
+      final bytes = await widget.store.receiptPdf(widget.bill['uuid']);
+      if (!mounted) return;
+      final saved = await saveReceiptFile(
+        bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+        name,
+      );
+      if (mounted) {
+        toast(
+          context,
+          saved
+              ? 'เปิดไฟล์ $name ในรายการดาวน์โหลด แล้วเลือกพิมพ์ A4'
+              : 'ยังไม่ได้บันทึกไฟล์ใบเสร็จ',
+        );
+      }
+    } on PosError catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'บันทึกไฟล์ใบเสร็จไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    onPressed: saving ? null : download,
+    icon: const Icon(Icons.picture_as_pdf_outlined),
+    style: FilledButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      minimumSize: const Size(48, 56),
+    ),
+    label: Text(
+      saving ? 'กำลังสร้างไฟล์…' : 'สร้างไฟล์ใบเสร็จ PDF',
+      textAlign: TextAlign.center,
+    ),
+  );
+}
+
+// Compare calendar days in Bangkok, independent of the device time zone.
+String? exchangeTimeLeft(Json r, DateTime now) {
+  if (r['status'] == 'cancelled' || r['exchange_until'] == null) return null;
+  final end = DateTime.tryParse("${r['exchange_until']}T00:00:00Z");
+  if (end == null) return null;
+  final local = now.toUtc().add(const Duration(hours: 7));
+  final days = end
+      .difference(DateTime.utc(local.year, local.month, local.day))
+      .inDays;
+  if (days < 0) return 'พ้นกำหนดเปลี่ยนสินค้าแล้ว';
+  if (days == 0) return 'วันนี้เป็นวันสุดท้ายที่เปลี่ยนสินค้าได้';
+  return 'เหลือเวลาเปลี่ยนสินค้าอีก $days วัน';
+}
+
 // ▸ ━━ ส่วน: หน้าใบเสร็จ ━━
-// ▸ หน้าใบเสร็จ เป็น StatefulWidget เพราะข้อมูลบิลเปลี่ยนได้ (เช่น หลังยกเลิกบิล) และมีสถานะบันทึกรูป
+// ▸ หน้าใบเสร็จ เป็น StatefulWidget เพราะข้อมูลบิลเปลี่ยนได้ (เช่น หลังยกเลิกบิล)
 class ReceiptPage extends StatefulWidget {
   const ReceiptPage({
     super.key,
@@ -1075,62 +1001,74 @@ class _ReceiptPageState extends State<ReceiptPage> {
   @override
   Widget build(BuildContext context) {
     final cancelled = r['status'] == 'cancelled';
-    // Bills saved before line locations existed carry only the bill's place.
-    final places = {
-      for (final l in r['lines'] as List) '${l['location'] ?? r['location']}',
-    };
     // ▸ ใช้ PageFrame โครงหน้ามาตรฐาน
     return PageFrame(
       title: 'ใบเสร็จ',
       store: widget.store,
-      bottom: FilledButton(
-        key: const Key('receipt-close'),
-        onPressed: () => Navigator.pop(context),
-        child: Text(widget.justSold ? 'กลับไปขายสินค้า' : 'กลับรายการบิล'),
+      bottom: Builder(
+        builder: (context) {
+          final back = OutlinedButton(
+            key: const Key('receipt-close'),
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              widget.justSold ? 'กลับไปขายสินค้า' : 'กลับรายการบิล',
+              textAlign: TextAlign.center,
+            ),
+          );
+          if (r['uuid'] == null) return back;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ReceiptPdfButton(
+                key: const Key('receipt-pdf'),
+                store: widget.store,
+                bill: r,
+              ),
+              const SizedBox(height: 8),
+              back,
+            ],
+          );
+        },
       ),
       child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
           if (widget.justSold && !cancelled)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Panel(
-                key: const Key('sold-banner'),
-                color: const Color(0xFFEAF3EE),
-                child: Column(
-                  children: [
-                    const Text(
-                      'ขายสำเร็จ',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: green,
-                      ),
+            Panel(
+              key: const Key('sold-banner'),
+              color: successTint,
+              child: Column(
+                children: [
+                  const Text(
+                    'ขายสำเร็จ',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: green,
                     ),
-                    Text(
-                      r['method'] != 'เงินสด'
-                          ? 'รับ${r['method']} ${baht(r['total'])} ครบแล้ว'
-                          : (r['change'] as int? ?? 0) > 0
-                          ? 'ทอนเงิน ${baht(r['change'])}'
-                          : 'รับเงินพอดี ไม่ต้องทอน',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                      ),
+                  ),
+                  Text(
+                    r['method'] != 'เงินสด'
+                        ? 'รับ${methodLabel(r['method'])} ${baht(r['total'])} ครบแล้ว'
+                        : (r['change'] as int? ?? 0) > 0
+                        ? 'ทอนเงิน ${baht(r['change'])}'
+                        : 'รับเงินพอดี ไม่ต้องทอน',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           if (cancelled)
             Text(
               'ยกเลิกบิลแล้ว · ${r['cancellation']?['reason'] ?? ''}',
-              style: TextStyle(color: Colors.red.shade700),
+              style: TextStyle(color: dangerInk),
             )
-          else ...[
-            const Center(child: SuccessStamp()),
-            const SizedBox(height: 6),
+          else if (!widget.justSold) ...[
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -1149,133 +1087,20 @@ class _ReceiptPageState extends State<ReceiptPage> {
             ),
           ],
           const SizedBox(height: 18),
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Center(child: BrandLogo(width: 64)),
-                const SizedBox(height: 8),
-                const Text(
-                  shopName,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                const Text(
-                  'เชียงใหม่ · ใบเสร็จรับเงิน',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14, color: muted),
-                ),
-                const SizedBox(height: 24),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 12,
-                  children: [
-                    Text(
-                      r['id'],
-                      style: const TextStyle(fontSize: 14, color: muted),
-                    ),
-                    Text(
-                      dateLabel(r['date']),
-                      style: const TextStyle(fontSize: 14, color: muted),
-                    ),
-                  ],
-                ),
-                const Divider(),
-                for (final l in r['lines'] as List)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                modelName(l),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                dotted([
-                                  variantLabel(l),
-                                  '${l['qty']} ชิ้น × ${baht(l['price'])}',
-                                  if (places.length > 1)
-                                    'จาก${place('${l['location'] ?? r['location']}')}',
-                                ]),
-                                style: const TextStyle(
-                                  color: muted,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          baht(l['price'] * l['qty']),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                  ),
-                const Divider(),
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'รวมทั้งสิ้น',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(
-                      baht(r['total']),
-                      style: const TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text('ชำระโดย ${r['method']} · รับ ${baht(r['received'])}'),
-                Text('เงินทอน ${baht(r['change'])}'),
-                const SizedBox(height: 24),
-                Text(
-                  'พนักงาน: ${r['actor']}\nหยิบจาก${places.length > 1 ? 'เชลฟ์และกล่อง' : place(places.first)}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: muted, fontSize: 14),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'ไม่ใช่ใบกำกับภาษี\nเก็บบิลนี้ไว้ใช้ตอนขอเปลี่ยนไซซ์หรือสี',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: muted, fontSize: 14),
-                ),
-              ],
-            ),
-          ),
+          _SaleSummary(r, justSold: widget.justSold && !cancelled),
           const SizedBox(height: 16),
-          // The shop prints nothing: the customer scans the bill's QR code
-          // and keeps the bill on their own phone (owner, 2026-10-22).
-          if (r['receipt_token'] != null) ...[
-            FilledButton.icon(
-              key: const Key('receipt-show-customer'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(56),
-              ),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => CustomerReceiptPage(receipt: r),
+          if (exchangeTimeLeft(r, DateTime.now()) case final String message)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              icon: const Icon(Icons.qr_code_2),
-              label: const Text('แสดงใบเสร็จให้ลูกค้า'),
             ),
-            const SizedBox(height: 10),
-          ],
           // For the shop, not the customer. Money
           // came in, so each line says what left which place and what is
           // left there (recorded with the sale, not today's figure).
@@ -1309,11 +1134,20 @@ class _ReceiptPageState extends State<ReceiptPage> {
                 for (final l in r['lines'] as List)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      '${productLabel(l)}\n'
-                      'ออกจาก${place('${l['location'] ?? r['location']}')} ${l['qty']} ชิ้น'
-                      '${l['left'] == null ? '' : ' · เหลือ ${l['left']} ชิ้น'}',
-                      style: const TextStyle(fontSize: 16, height: 1.4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${productLabel(l)}\n'
+                          'ออกจาก${place('${l['location'] ?? r['location']}')} ${l['qty']} ชิ้น'
+                          '${l['left'] == null ? '' : ' · เหลือ ${l['left']} ชิ้น'}',
+                          style: const TextStyle(fontSize: 16, height: 1.4),
+                        ),
+                        if (l['price'] != null)
+                          Text(
+                            "${baht(l['price'])} × ${l['qty']} = ${baht(l['net'] ?? l['price'] * l['qty'])}",
+                          ),
+                      ],
                     ),
                   ),
               ],

@@ -49,19 +49,24 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = switch (status) {
       'approved' || 'completed' => green,
-      'rejected' || 'cancelled' => Colors.red.shade700,
+      'rejected' || 'cancelled' => dangerInk,
       'pending' || 'submitted' => amber,
       _ => brand,
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: .1),
+        color: switch (color) {
+          dangerInk => dangerTint,
+          green => successTint,
+          amber => warningTint,
+          _ => brandTint,
+        },
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         statusLabel[status] ?? status,
-        style: TextStyle(color: color, fontSize: 14),
+        style: TextStyle(color: color, fontSize: 15),
       ),
     );
   }
@@ -177,6 +182,9 @@ Future<(int, String)?> askMoney(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, update) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         title: Text(title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -204,8 +212,7 @@ Future<(int, String)?> askMoney(
                 labelText: needReason ? reasonLabel : '$reasonLabel (ถ้ามี)',
               ),
             ),
-            if (error != null)
-              Text(error!, style: const TextStyle(color: Colors.red)),
+            if (error != null) Text(error!, style: formErrorStyle),
           ],
         ),
         actions: [
@@ -420,10 +427,19 @@ class EvidenceField extends StatefulWidget {
     required this.onChanged,
     this.label = 'แนบรูปหลักฐาน',
     this.picker,
+    this.imagesOnly = false,
+    this.check,
   });
   final PosStore store;
   final ValueChanged<String?> onChanged;
   final String label;
+
+  /// Slips and the shop's QR are pictures only (JPEG or PNG), not PDF.
+  final bool imagesOnly;
+
+  // ▸ ตรวจรูปก่อนส่ง ถ้าใช้ไม่ได้ให้ throw PosError
+  /// Looks at the picture before it is sent; throws a [PosError] to refuse it.
+  final Future<void> Function(Uint8List data)? check;
 
   /// Where the picture comes from; the camera or the gallery when null.
   /// Tests give their own.
@@ -444,6 +460,8 @@ class _EvidenceFieldState extends State<EvidenceField> {
   Uint8List? waiting;
   // ▸ uploading = กำลังส่งรูปอยู่หรือไม่
   bool uploading = false;
+  // ▸ checking = กำลังตรวจรูปก่อนส่ง
+  bool checking = false;
   // ▸ ส่งรูปไม่สำเร็จหรือไม่
   bool get failed => waiting != null && !uploading;
 
@@ -459,12 +477,25 @@ class _EvidenceFieldState extends State<EvidenceField> {
     return file?.readAsBytes();
   }
 
+  // ▸ ตรวจรูปก่อนส่ง ระหว่างนั้นเลือกรูปอื่นไม่ได้
+  Future<void> _check(Uint8List data) async {
+    final check = widget.check;
+    if (check == null) return;
+    setState(() => checking = true);
+    try {
+      await check(data);
+    } finally {
+      if (mounted) setState(() => checking = false);
+    }
+  }
+
   // ▸ เลือกรูปแล้วส่ง
   Future<void> pick(ImageSource source) async {
     try {
       final data = await _take(source);
       if (data == null || !mounted) return;
-      await send(data);
+      await _check(data);
+      if (mounted) await send(data);
     } catch (e) {
       if (mounted) toast(context, e);
     }
@@ -474,11 +505,17 @@ class _EvidenceFieldState extends State<EvidenceField> {
     try {
       final file = await openFile(
         acceptedTypeGroups: [
-          const XTypeGroup(
-            label: 'JPEG PNG PDF',
-            extensions: ['jpg', 'jpeg', 'png', 'pdf'],
-            mimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
-          ),
+          widget.imagesOnly
+              ? const XTypeGroup(
+                  label: 'JPEG PNG',
+                  extensions: ['jpg', 'jpeg', 'png'],
+                  mimeTypes: ['image/jpeg', 'image/png'],
+                )
+              : const XTypeGroup(
+                  label: 'JPEG PNG PDF',
+                  extensions: ['jpg', 'jpeg', 'png', 'pdf'],
+                  mimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
+                ),
         ],
       );
       if (file == null || !mounted) return;
@@ -486,6 +523,10 @@ class _EvidenceFieldState extends State<EvidenceField> {
         throw const PosError('แนบไฟล์ไม่เกิน 5 MB');
       }
       final data = await file.readAsBytes();
+      if (widget.imagesOnly && evidencePdf(data)) {
+        throw const PosError('ต้องเป็นรูป JPEG หรือ PNG เท่านั้น');
+      }
+      await _check(data);
       if (mounted) await send(data);
     } catch (e) {
       if (mounted) toast(context, e);
@@ -596,22 +637,31 @@ class _EvidenceFieldState extends State<EvidenceField> {
           children: [
             TextButton.icon(
               key: const Key('evidence-camera'),
-              onPressed: uploading ? null : () => pick(ImageSource.camera),
+              onPressed: uploading || checking
+                  ? null
+                  : () => pick(ImageSource.camera),
               icon: const Icon(Icons.photo_camera_outlined),
               label: Text(bytes == null ? 'ถ่ายรูป' : 'ถ่ายรูปใหม่'),
             ),
             TextButton.icon(
-              onPressed: uploading ? null : () => pick(ImageSource.gallery),
+              key: const Key('evidence-gallery'),
+              onPressed: uploading || checking
+                  ? null
+                  : () => pick(ImageSource.gallery),
               icon: const Icon(Icons.photo_library_outlined),
               label: const Text('เลือกรูปในเครื่อง'),
             ),
-            TextButton.icon(
-              key: const Key('evidence-file'),
-              onPressed: uploading ? null : pickFile,
-              icon: const Icon(Icons.attach_file),
-              label: const Text('เลือกไฟล์ JPEG PNG หรือ PDF'),
-            ),
-            if (bytes != null && !uploading)
+            // Pictures only (slip, shop QR): two buttons, take or choose.
+            // The file button is for PDF evidence; for pictures it opened
+            // nearly the same list as the one above, without shrinking them.
+            if (!widget.imagesOnly)
+              TextButton.icon(
+                key: const Key('evidence-file'),
+                onPressed: uploading || checking ? null : pickFile,
+                icon: const Icon(Icons.attach_file),
+                label: const Text('เลือกไฟล์ JPEG PNG หรือ PDF'),
+              ),
+            if (bytes != null && !uploading && !checking)
               TextButton.icon(
                 key: const Key('evidence-remove'),
                 onPressed: remove,

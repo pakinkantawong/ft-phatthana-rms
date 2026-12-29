@@ -18,11 +18,10 @@ import 'visuals.dart';
 export 'visuals.dart';
 
 // ▸ สีหลักของแอป: brand น้ำเงินกรมท่า, cream ครีม, sage เขียวเทา, brown น้ำตาล
-// The shop's four colours (given by the owner on 9 Oct 2026): navy
-// #0A2947 for the brand and everything that is pressed, cream #F3E4C9 for
-// the warm page and for notices, sage #D3D4C0 for lines and quiet surfaces,
-// brown #8B5E3C for what needs a look. Text is near-black navy on white
-// cards: the people using this are 40-70 and contrast comes first.
+// The shop mark keeps its original four colours.
+// Navy anchors the shop mark and the bill total. Blue is for actions,
+// green for settled money and amber for warnings. Keep the text dark on
+// light backgrounds so prices and stock counts are easy to read.
 // Colour is never the only sign: a state also has its word or its symbol
 // (chosen, done, to be checked, delete).
 const brand = Color(0xFF0A2947);
@@ -30,28 +29,40 @@ const cream = Color(0xFFF3E4C9);
 const sage = Color(0xFFD3D4C0);
 const brown = Color(0xFF8B5E3C);
 // ▸ canvas = สีพื้นหลังของหน้า, ink = สีตัวอักษร, muted = สีตัวอักษรรอง, line = สีเส้นคั่น
-const canvas = Color(0xFFF5F0E6);
+const canvas = Color(0xFFF1F5F9);
 const ink = Color(0xFF17222E);
-const muted = Color(0xFF525860);
-const line = sage;
+const muted = Color(0xFF42556B);
+const line = Color(0xFFC6D3E0);
+const actionBlue = Color(0xFF1056A2);
+const disabledInk = Color(0xFF526173);
+const disabledFill = Color(0xFFDFE6EE);
+const dangerInk = Color(0xFFA61B2B);
+const dangerTint = Color(0xFFFFE8EB);
+const formErrorStyle = TextStyle(
+  color: dangerInk,
+  fontSize: 17,
+  height: 1.45,
+  fontWeight: FontWeight.w600,
+);
+const successTint = Color(0xFFE0F5EC);
 
 // ▸ fieldLine = สีกรอบของช่องกรอก
 /// The outline of a field: darker than a card's edge, so a place to type is
 /// seen as one on a white card as well as on the page.
-const fieldLine = Color(0xFF8C8E79);
+const fieldLine = Color(0xFF697F96);
 // ▸ green = สีของสิ่งที่สำเร็จ/เงินเข้า
-const green = Color(0xFF21644E);
+const green = Color(0xFF006249);
 
 // ▸ amber = สีเตือน
 /// The brown, a little darker than the palette's so that words in it read on
 /// the cream of a notice.
-const amber = Color(0xFF7B5233);
+const amber = Color(0xFF85400B);
 
 // ▸ brandTint = พื้นสีอ่อนของสิ่งที่เลือก, warningTint = พื้นสีของกล่องเตือน
 /// Behind something chosen or something to press that is not the main
-/// action: a light sage, with the navy on it.
-const brandTint = Color(0xFFE7E9DA);
-const warningTint = cream;
+/// action: a light blue, with the navy on it.
+const brandTint = Color(0xFFE0EEFC);
+const warningTint = Color(0xFFFFEED0);
 
 // ▸ จำกัดการขยายตัวอักษรของเครื่องไม่ให้เกิน 200%
 /// The app follows the phone's own text-size setting up to twice the normal
@@ -77,11 +88,23 @@ ThemeData posTheme() => ThemeData(
     surface: Colors.white,
     onSurface: ink,
     onSurfaceVariant: muted,
-    outline: line,
-    error: const Color(0xFFB32323),
+    outline: fieldLine,
+    error: dangerInk,
+  ),
+  snackBarTheme: const SnackBarThemeData(
+    backgroundColor: brand,
+    contentTextStyle: TextStyle(
+      fontFamily: 'Sarabun',
+      fontSize: 17,
+      height: 1.45,
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+    ),
+    actionTextColor: cream,
   ),
   appBarTheme: const AppBarTheme(
-    backgroundColor: cream,
+    backgroundColor: Colors.white,
+    shape: Border(bottom: BorderSide(color: line)),
     surfaceTintColor: Colors.transparent,
     elevation: 0,
     scrolledUnderElevation: 0,
@@ -117,22 +140,46 @@ ThemeData posTheme() => ThemeData(
       fontWeight: FontWeight.w600,
       color: ink,
     ),
-    bodyLarge: TextStyle(fontSize: 18, height: 1.5, color: ink),
-    bodyMedium: TextStyle(fontSize: 17, height: 1.5, color: ink),
-    bodySmall: TextStyle(fontSize: 15, height: 1.5, color: muted),
+    bodyLarge: TextStyle(
+      fontSize: 18,
+      height: 1.5,
+      color: ink,
+      fontFeatures: AppLayout.numbers,
+    ),
+    bodyMedium: TextStyle(
+      fontSize: 18,
+      height: 1.5,
+      color: ink,
+      fontFeatures: AppLayout.numbers,
+    ),
+    bodySmall: TextStyle(fontSize: 16, height: 1.5, color: muted),
   ),
   cardTheme: CardThemeData(
     color: Colors.white,
     elevation: 0,
     margin: EdgeInsets.zero,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       side: const BorderSide(color: line),
     ),
   ),
   inputDecorationTheme: InputDecorationTheme(
     filled: true,
     fillColor: Colors.white,
+    errorMaxLines: 4,
+    errorStyle: const TextStyle(
+      color: dangerInk,
+      fontSize: 16,
+      height: 1.4,
+      fontWeight: FontWeight.w600,
+    ),
+    hintStyle: const TextStyle(color: muted, fontSize: 17),
+    labelStyle: const TextStyle(color: muted, fontSize: 17),
+    floatingLabelStyle: const TextStyle(
+      color: brand,
+      fontSize: 20,
+      fontWeight: FontWeight.w600,
+    ),
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     // Every field has a drawn outline: without one, a field on a white card
     // read as a line of text. The label sits in a gap of the outline.
@@ -154,53 +201,36 @@ ThemeData posTheme() => ThemeData(
     ),
     errorBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
-      borderSide: const BorderSide(color: Color(0xFFB32323), width: 1.5),
+      borderSide: const BorderSide(color: dangerInk, width: 1.5),
     ),
     focusedErrorBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
-      borderSide: const BorderSide(color: Color(0xFFB32323), width: 2),
+      borderSide: const BorderSide(color: dangerInk, width: 2),
     ),
-    floatingLabelStyle: const TextStyle(color: muted),
   ),
   filledButtonTheme: FilledButtonThemeData(
-    style:
-        FilledButton.styleFrom(
-          minimumSize: const Size(48, 56),
-          backgroundColor: Colors.transparent,
-          disabledBackgroundColor: const Color(0xFFE3E4D8),
-          disabledForegroundColor: const Color(0xFF85877A),
-          textStyle: const TextStyle(
-            fontFamily: 'Sarabun',
-            fontWeight: FontWeight.w600,
-            fontSize: 17,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
-          ),
-        ).copyWith(
-          // Primary actions use the brand gradient; disabled ones stay flat.
-          backgroundBuilder: (context, states, child) =>
-              states.contains(WidgetState.disabled)
-              ? child ?? const SizedBox.shrink()
-              : DecoratedBox(
-                  // The builder is not clipped to the button shape, so the
-                  // gradient carries the same radius itself.
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(28),
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF0A2947), Color(0xFF16406A)],
-                    ),
-                  ),
-                  child: child,
-                ),
-        ),
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(48, 56),
+      backgroundColor: actionBlue,
+      foregroundColor: Colors.white,
+      disabledBackgroundColor: disabledFill,
+      disabledForegroundColor: disabledInk,
+      textStyle: const TextStyle(
+        fontFamily: 'Sarabun',
+        fontWeight: FontWeight.w700,
+        fontSize: 18,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
   ),
   outlinedButtonTheme: OutlinedButtonThemeData(
     style: OutlinedButton.styleFrom(
-      minimumSize: const Size(48, 48),
+      disabledForegroundColor: disabledInk,
+      disabledBackgroundColor: disabledFill,
+      minimumSize: const Size(48, 52),
       foregroundColor: brand,
       backgroundColor: Colors.white,
-      side: const BorderSide(color: Color(0xFF9CACBA), width: 1.2),
+      side: const BorderSide(color: fieldLine, width: 1.2),
       textStyle: const TextStyle(
         fontFamily: 'Sarabun',
         fontWeight: FontWeight.w600,
@@ -211,6 +241,8 @@ ThemeData posTheme() => ThemeData(
   ),
   textButtonTheme: TextButtonThemeData(
     style: TextButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      disabledForegroundColor: disabledInk,
       foregroundColor: brand,
       textStyle: const TextStyle(
         fontFamily: 'Sarabun',
@@ -221,20 +253,21 @@ ThemeData posTheme() => ThemeData(
   ),
   segmentedButtonTheme: SegmentedButtonThemeData(
     style: SegmentedButton.styleFrom(
-      backgroundColor: Colors.white.withValues(alpha: .7),
+      minimumSize: const Size(48, 48),
+      backgroundColor: Colors.white,
       foregroundColor: ink,
-      // The sage; the chosen side also carries a tick, so colour is not the
+      // The chosen side also carries a tick, so colour is not the
       // only sign.
-      selectedBackgroundColor: brand,
+      selectedBackgroundColor: actionBlue,
       selectedForegroundColor: Colors.white,
-      side: const BorderSide(color: line),
+      side: const BorderSide(color: fieldLine),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       textStyle: const TextStyle(fontFamily: 'Sarabun', fontSize: 17),
     ),
   ),
   chipTheme: ChipThemeData(
     backgroundColor: Colors.white,
-    side: const BorderSide(color: line),
+    side: const BorderSide(color: fieldLine),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     labelStyle: const TextStyle(
       fontFamily: 'Sarabun',
@@ -244,10 +277,10 @@ ThemeData posTheme() => ThemeData(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
   ),
   navigationBarTheme: NavigationBarThemeData(
-    height: 76,
-    backgroundColor: const Color(0xCFFFFFFF),
+    height: 80,
+    backgroundColor: Colors.white,
     surfaceTintColor: Colors.transparent,
-    indicatorColor: brand,
+    indicatorColor: actionBlue,
     iconTheme: WidgetStateProperty.resolveWith(
       (s) => IconThemeData(
         color: s.contains(WidgetState.selected) ? Colors.white : muted,
@@ -256,7 +289,7 @@ ThemeData posTheme() => ThemeData(
     labelTextStyle: WidgetStateProperty.resolveWith(
       (s) => TextStyle(
         fontFamily: 'Sarabun',
-        fontSize: 15,
+        fontSize: 16,
         fontWeight: s.contains(WidgetState.selected)
             ? FontWeight.w700
             : FontWeight.w400,
@@ -271,6 +304,18 @@ ThemeData posTheme() => ThemeData(
   ),
   dialogTheme: const DialogThemeData(
     backgroundColor: Colors.white,
+    titleTextStyle: TextStyle(
+      fontFamily: 'Sarabun',
+      color: ink,
+      fontSize: 23,
+      fontWeight: FontWeight.w700,
+    ),
+    contentTextStyle: TextStyle(
+      fontFamily: 'Sarabun',
+      color: ink,
+      fontSize: 18,
+      height: 1.5,
+    ),
     surfaceTintColor: Colors.transparent,
   ),
   // The calendar on white like every other dialog, not the pink Material
@@ -281,6 +326,20 @@ ThemeData posTheme() => ThemeData(
   ),
   dividerTheme: const DividerThemeData(color: line, thickness: 1, space: 24),
 );
+
+// ▸ ชื่อคนพร้อมคำว่า "คุณ" ข้างหน้าหนึ่งครั้ง
+/// A person's name with "คุณ" before it, once: some accounts were saved with
+/// the word already in the name ("คุณวรวัฒน์").
+String personName(Object? value) {
+  final name = '${value ?? ''}'.trim();
+  return name.isEmpty || name.startsWith('คุณ') ? name : 'คุณ$name';
+}
+
+// ▸ ชื่อวิธีชำระที่คนอ่าน: ค่าที่เก็บ 'พร้อมเพย์' แสดงเป็น "โอน QR" ให้ตรงกับปุ่ม "สแกน QR"
+/// How a payment method reads on screen: the stored 'พร้อมเพย์' (a transfer
+/// to the shop's QR) reads "โอน QR", the same words as the checkout button.
+String methodLabel(Object? method) =>
+    method == 'พร้อมเพย์' ? 'โอน QR' : '${method ?? ''}';
 
 // ▸ ━━ ส่วน: ตัวช่วยเขียนเงิน ที่เก็บ และวันเวลา ━━
 // ▸ แปลงสตางค์เป็นข้อความเงินบาท เช่น ฿1,060
@@ -334,15 +393,25 @@ bool isToday(Json sale) {
 // ▸ จำนวนคงเหลือรวม กล่อง + เชลฟ์
 int remaining(Json p) => (p['box'] as int) + (p['shelf'] as int);
 
-// ▸ เชลฟ์ใกล้หมดหรือไม่ (ไม่เกินจุดเตือน)
-/// The shelf and the box are warned about separately, each against its own
-/// alert point: a low shelf is refilled from the box, a low box means
-/// ordering more. Plenty in one never hides the other running out.
-bool shelfLow(Json p) => (p['shelf'] as int) <= (p['threshold'] as int);
+/// Only exclude an unverified zero when the server explicitly reports it.
+/// Older snapshots retain their existing stock alerts.
+bool needsOpening(Json p) => p['stock_started'] == false && remaining(p) == 0;
+
+String? stockTask(Json p) {
+  if (needsOpening(p)) return 'opening';
+  if (remaining(p) == 0) return 'empty';
+  if (shelfLow(p) && p['box'] > 0) return 'refill';
+  if (boxLow(p) || shelfLow(p)) return 'order';
+  return null;
+}
+
+bool shelfLow(Json p) =>
+    !needsOpening(p) && (p['shelf'] as int) <= (p['threshold'] as int);
 
 // ▸ กล่องใกล้หมดหรือไม่
 /// A backend older than 1.8 has no alert point for the box, so no box alert.
 bool boxLow(Json p) =>
+    !needsOpening(p) &&
     p['box_threshold'] != null &&
     (p['box'] as int) <= (p['box_threshold'] as int);
 // ▸ ตำแหน่งที่ระบุใกล้หมดหรือไม่
@@ -426,6 +495,48 @@ String variantOrName(Map p) {
 String productLabel(Map p) =>
     dotted([modelName(p), colorOf(p), sizeOf(p)], ' ');
 
+/// Card identity only. Always use the original SKU and model for writes.
+/// Check the full catalogue before filtering so a search cannot hide conflicts.
+Map<String, String> displayModels(List<Json> products) {
+  final families = <(Object?, Object?, Object?, Object?), List<Json>>{};
+  final counts = <String, int>{};
+  for (final p in products) {
+    final id = p['model_id'] as String?;
+    if (id == null) continue;
+    counts[id] = (counts[id] ?? 0) + 1;
+    final key = (p['supplier_id'], p['name'], p['category'], p['unit']);
+    families.putIfAbsent(key, () => []).add(p);
+  }
+  final result = <String, String>{};
+  for (final rows in families.values) {
+    if (rows.length < 2 ||
+        rows.first['supplier_id'] == null ||
+        optionText(rows.first['name']).isEmpty) {
+      continue;
+    }
+    final ids = rows.map((p) => p['model_id'] as String).toSet();
+    if (ids.length < 2 ||
+        ids.fold<int>(0, (n, id) => n + counts[id]!) != rows.length) {
+      continue;
+    }
+    final variants = <(String, String)>{};
+    if (rows.any(
+      (p) =>
+          sizeOf(p).isEmpty ||
+          !variants.add((colorOf(p).toLowerCase(), sizeOf(p).toLowerCase())),
+    )) {
+      continue;
+    }
+    for (final id in ids) {
+      result[id] = ids.first;
+    }
+  }
+  return result;
+}
+
+String displayKey(Json p, Map<String, String> models) =>
+    models[p['model_id']] ?? p['model_id'] ?? p['name'];
+
 // ▸ ชื่อรุ่นพร้อมชื่อบริษัทข้างหน้า (ถ้ารู้)
 /// The product's name with its company before it, when known: the names in
 /// the shop's file are the companies' own model codes ("ลีก้า · L-105").
@@ -447,6 +558,8 @@ int compareVariants(Map a, Map b) {
     final size = sizeOf(p).toUpperCase().replaceAll(' ', '');
     final n = num.tryParse(size);
     if (n != null) return ('', n, '');
+    final large = RegExp(r'^(\d+)X?L$').firstMatch(size);
+    if (large != null) return ('\u0001', 6 + int.parse(large[1]!), size);
     final m = RegExp(
       r'^(.*?)(XXXS|XXS|XS|SS|S|M|L|XL|XXL|2XL|XXXL|3XL|4XL|5XL)$',
     ).firstMatch(size);
@@ -529,7 +642,7 @@ class PageBackdrop extends StatelessWidget {
   const PageBackdrop({super.key, required this.child});
   final Widget child;
   // ▸ build: สร้างหน้าจอของ widget นี้ ถูกเรียกใหม่ทุกครั้งที่ค่าเปลี่ยน
-  // The page behind every screen is one calm warm white, painted by the
+  // The page behind every screen is one calm blue-grey, painted by the
   // Scaffold itself (scaffoldBackgroundColor). This widget used to draw a
   // gradient; it stays as the one place to change the backdrop, and
   // paints nothing, because list rows draw their ink on what is behind them.
@@ -541,6 +654,18 @@ class PageBackdrop extends StatelessWidget {
 /// The shop's name, said the same everywhere.
 const shopName = 'F.T. พัฒนา';
 const systemName = 'F.T. พัฒนา Cloud RMS';
+
+// ▸ ผู้ออกใบเสร็จตามมาตรา 105 ทวิ: ชื่อนิติบุคคล ที่อยู่ และเลขประจำตัวผู้เสียภาษี
+/// Who issues the receipts, as the Revenue Code asks of a receipt (มาตรา
+/// 105 ทวิ): the partnership's name, its address and its tax number.
+const shopLegalName = 'ห้างหุ้นส่วนจำกัด เอฟ.ที.พัฒนา 2556';
+const shopAddress = '20/1 ถ.วิชยานนท์ ต.ช้างม่อย\nอ.เมือง จ.เชียงใหม่ 50300';
+const shopTaxId = '0503556006443';
+const shopPhone = '083-152-1326';
+
+/// The issuer's lines as printed under the shop's name.
+const shopIssuer =
+    '$shopLegalName\n$shopAddress\nเลขประจำตัวผู้เสียภาษี $shopTaxId\nโทร $shopPhone';
 
 // ▸ โลโก้ของร้าน เป็น StatelessWidget
 /// The shop's mark: "F.T." in cream on a navy badge, with sage dots and a
@@ -598,7 +723,13 @@ class _MarkPainter extends CustomPainter {
 
 // ▸ ป้ายสถานะเล็ก ๆ เป็น StatelessWidget
 class StatusTag extends StatelessWidget {
-  const StatusTag(this.label, {super.key, this.warning = false});
+  const StatusTag(
+    this.label, {
+    super.key,
+    this.warning = false,
+    this.cancelled = false,
+  });
+  final bool cancelled;
   // ▸ label = ข้อความบนป้าย
   final String label;
   // ▸ warning = ใช้สีเตือนหรือไม่
@@ -608,14 +739,22 @@ class StatusTag extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
     decoration: BoxDecoration(
-      color: warning ? warningTint : const Color(0xFFEAF3EE),
+      color: cancelled
+          ? dangerTint
+          : warning
+          ? warningTint
+          : successTint,
       borderRadius: BorderRadius.circular(6),
     ),
     child: Text(
       label,
       style: TextStyle(
-        fontSize: 14,
-        color: warning ? amber : green,
+        fontSize: 16,
+        color: cancelled
+            ? dangerInk
+            : warning
+            ? amber
+            : green,
         fontWeight: FontWeight.w600,
       ),
     ),
@@ -641,7 +780,7 @@ class InfoNote extends StatelessWidget {
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(fontSize: 15, color: muted, height: 1.6),
+            style: const TextStyle(fontSize: 16, color: muted, height: 1.55),
           ),
         ),
       ],
@@ -654,9 +793,9 @@ class InfoNote extends StatelessWidget {
 /// Why nothing can be saved right now, as what to do about it: no connection,
 /// or an earlier command whose result is not known yet. Null when it can.
 String? saveBlocked(PosStore s) => !s.online
-    ? 'ยังไม่เชื่อมต่อ จึงบันทึกไม่ได้ ตรวจอินเทอร์เน็ตก่อน'
+    ? 'ยังไม่เชื่อมต่อ ตรวจอินเทอร์เน็ตก่อนบันทึก'
     : s.pending != null
-    ? 'รายการก่อนหน้ายังไม่ทราบผล กด “ตรวจผลรายการนี้” ด้านบนก่อน'
+    ? 'กด “ตรวจผลรายการนี้” ก่อนบันทึกอีกครั้ง'
     : null;
 
 // ▸ ตัวหุ้มปุ่มที่บอกเหตุผลเมื่อปุ่มกดไม่ได้ เป็น StatelessWidget
@@ -675,13 +814,22 @@ class WhyNot extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (reason != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: warningTint,
+            borderRadius: BorderRadius.circular(10),
+          ),
           child: Text(
             reason!,
             key: const Key('why-not'),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: amber, fontSize: 15),
+            style: const TextStyle(
+              color: amber,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       child,
@@ -716,7 +864,7 @@ class SectionLabel extends StatelessWidget {
     this.text, {
     super.key,
     this.trailing,
-    this.padding = const EdgeInsets.only(top: 24, bottom: 12),
+    this.padding = const EdgeInsets.only(top: 24, bottom: 14),
   });
   // ▸ text = ข้อความหัวข้อ
   final String text;
@@ -734,7 +882,7 @@ class SectionLabel extends StatelessWidget {
           height: 24,
           margin: const EdgeInsets.only(right: 10),
           decoration: BoxDecoration(
-            color: brown,
+            color: actionBlue,
             borderRadius: BorderRadius.circular(3),
           ),
         ),
@@ -833,12 +981,14 @@ class EmptyState extends StatelessWidget {
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: muted, fontSize: 15),
-          ),
+          if (message.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: muted, fontSize: 15),
+            ),
+          ],
           if (action != null) ...[const SizedBox(height: 16), action!],
         ],
       ),
@@ -904,7 +1054,7 @@ class OnlineBadge extends StatelessWidget {
               time,
               key: const Key('synced-at'),
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 15,
                 color: muted,
                 fontWeight: FontWeight.w400,
               ),
@@ -937,33 +1087,81 @@ class StepperControl extends StatelessWidget {
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       color: Colors.white,
-      border: Border.all(color: line),
+      border: Border.all(color: fieldLine),
       borderRadius: BorderRadius.circular(24),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
+        _StepButton(
           tooltip: 'ลดจำนวน',
-          onPressed: enabled && value > min ? () => onChanged(value - 1) : null,
-          icon: const Icon(Icons.remove, size: 18),
+          word: 'ลด',
+          icon: Icons.remove,
+          onTap: enabled && value > min ? () => onChanged(value - 1) : null,
         ),
         SizedBox(
           width: 36,
           child: Text(
             '$value',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
         ),
-        IconButton(
+        _StepButton(
           tooltip: 'เพิ่มจำนวน',
-          onPressed: enabled && value < max ? () => onChanged(value + 1) : null,
-          icon: const Icon(Icons.add, size: 18),
+          word: 'เพิ่ม',
+          icon: Icons.add,
+          onTap: enabled && value < max ? () => onChanged(value + 1) : null,
         ),
       ],
     ),
   );
+}
+
+// ▸ ปุ่ม − / + ที่มีคำกำกับใต้ไอคอน ("ลด" "เพิ่ม") และพื้นที่กดใหญ่ 52 จุด
+/// A − or + with its word under it and a 52-point target, for older hands.
+class _StepButton extends StatelessWidget {
+  const _StepButton({
+    required this.tooltip,
+    required this.word,
+    required this.icon,
+    required this.onTap,
+  });
+  final String tooltip, word;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = onTap == null ? disabledInk : actionBlue;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        // At least 52 points; it grows with large text instead of cutting it.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 22, color: color),
+              Text(
+                word,
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ▸ ช่องจำนวนที่พิมพ์หรือกด − + ได้ เป็น StatefulWidget เพราะมีช่องกรอกและข้อความผิดพลาดของตัวเอง
@@ -1082,7 +1280,7 @@ class _QuantityPillState extends State<QuantityPill> {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(color: line),
+        border: Border.all(color: fieldLine),
         borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
@@ -1119,14 +1317,11 @@ class _QuantityPillState extends State<QuantityPill> {
                   ),
                   border: edge(fieldLine, 1.2),
                   enabledBorder: edge(
-                    wrong ? const Color(0xFFB32323) : fieldLine,
+                    wrong ? dangerInk : fieldLine,
                     wrong ? 1.8 : 1.2,
                   ),
                   disabledBorder: edge(line, 1.2),
-                  focusedBorder: edge(
-                    wrong ? const Color(0xFFB32323) : brand,
-                    2,
-                  ),
+                  focusedBorder: edge(wrong ? dangerInk : brand, 2),
                 ),
               ),
             ),
@@ -1178,7 +1373,7 @@ class ProductThumb extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: sage,
+        color: brandTint,
         borderRadius: BorderRadius.circular(16),
       ),
       child: kind < 0
@@ -1316,13 +1511,17 @@ class _PendingStripState extends State<PendingStrip> {
               : mine
               ? 'ยังไม่ทราบผลของรายการที่เพิ่งบันทึกในหน้านี้'
               : 'รายการก่อนหน้ายังไม่ทราบผล',
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+          style: const TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 17,
+            color: amber,
+          ),
         ),
         Text(
           mine
-              ? 'อย่าบันทึกซ้ำ กดตรวจผลก่อน ถ้าบันทึกไปแล้วจะไม่เกิดรายการซ้ำ'
-              : 'ต้องตรวจผลรายการนั้นก่อน จึงบันทึกรายการใหม่ได้',
-          style: const TextStyle(fontSize: 15),
+              ? 'อย่าบันทึกซ้ำ ให้กด “ตรวจผลรายการนี้”'
+              : 'กด “ตรวจผลรายการนี้” ก่อนเริ่มรายการใหม่',
+          style: const TextStyle(fontSize: 16, height: 1.5),
         ),
         if (note != null)
           Text(
@@ -1330,7 +1529,7 @@ class _PendingStripState extends State<PendingStrip> {
             key: const Key('pending-note'),
             style: const TextStyle(fontSize: 15, color: amber),
           ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
         FilledButton(
           key: const Key('check-pending-here'),
           onPressed: checking || !widget.store.online ? null : check,
@@ -1338,7 +1537,7 @@ class _PendingStripState extends State<PendingStrip> {
             checking
                 ? 'กำลังตรวจ…'
                 : !widget.store.online
-                ? 'รออินเทอร์เน็ต แล้วจึงตรวจผลได้'
+                ? 'รอเชื่อมต่ออินเทอร์เน็ต'
                 : 'ตรวจผลรายการนี้',
           ),
         ),
@@ -1688,7 +1887,7 @@ class PageFrame extends StatelessWidget {
         : KeyboardDock(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: .85),
+                color: Colors.white,
                 border: const Border(top: BorderSide(color: line)),
               ),
               child: SafeArea(
@@ -1704,7 +1903,7 @@ class PageFrame extends StatelessWidget {
                             const Padding(
                               padding: EdgeInsets.only(bottom: 6),
                               child: Text(
-                                'กำลังส่งรูป รอให้เสร็จก่อนจึงบันทึกได้',
+                                'รอส่งรูปเสร็จก่อนบันทึก',
                                 key: Key('evidence-wait'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: amber, fontSize: 15),
